@@ -28,6 +28,7 @@ pub use npm_manifest::verify_package_locks;
 pub use slots::remove::{
     Removal, RemovalOutcome, preview as preview_removal, preview_for as preview_removal_for,
 };
+pub use slots::revert::rollback_channel;
 use xingmang_tool_planner::Tool;
 type Result<T> = std::result::Result<T, &'static str>;
 
@@ -37,6 +38,7 @@ pub mod launch_args;
 mod slots;
 pub use install::{
     Completion, Setup, Stage, active_channel, check, check_for, install, install_with,
+    rollback_with,
 };
 mod fingerprint;
 mod probe;

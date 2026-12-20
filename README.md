@@ -101,7 +101,7 @@ cargo run --locked --release --features ui-tests -- --measure frame-check
 
 ## 独立试装
 
-1. 在「账号」完成练习登录。进入「安装与配置」，选择 Claude Code 2.1.347、Codex CLI 0.177.4、Grok CLI 1.0.112 或 Antigravity CLI 1.6.1。Windows x64 上前三款还可试另一个已验证版本，切换已有版本需另行确认。
+1. 在「账号」完成练习登录。进入「安装与配置」，选择 Claude Code 2.1.347、Codex CLI 0.177.4、Grok CLI 1.0.112 或 Antigravity CLI 1.6.1。Windows x64 上前三款还可试另一个已验证版本，切换已有版本需另行确认。通过星芒升到新版后，14 天内可以在安装卡片下方点「回退到 v…」。重新打开应用时，先点「复检已装版本」。只在现用包和记录都匹配、旧版仍然可用时提供回退。确认后重新下载和核验旧版，保留配置、会话和备份。
 2. 点击「下载安装」或「选择安装包」，核对版本、下载顺序和空间，确认后才会写入。Claude 和 Codex 可切换镜像优先或 npm 优先，macOS 和 Linux 上的 Grok 也使用这两条路径。自动判断可能访问 Cloudflare、IPIP、ipapi.co 和 ipinfo.io 获取出口地区。练习账号不使用星芒授权下载地址。在 Windows x64 上，Claude Code 和 Codex CLI 还可从独立包切到「托管 npm 安装」，将临时下载并核对 Node、npm 及依赖，在独立目录离线执行安装，完成后不保留 npm 前缀。
 3. 安装和配置都在 `%LOCALAPPDATA%\XingmangRust-Tools-v1`（Windows），macOS 和 Linux 使用 `~/.xingmang-rust-tools-v1`。会复核安装包、完整文件和架构。Windows 和 macOS 还会检查发布者签名。验证通过后，在隔离环境运行 `--version`。可复检或移除当前预览程序，保留配置、备份与其他版本。不会修改系统 PATH，不会接管原版安装。
 4. 用当前账号安装后会核对登录、分组、密钥及可用型号，只自动更新这次安装的工具。允许自动更新的只有空白且无备份的配置，以及本次登录已自动关联、没有外部改动的配置。可单独重新关联，或点「选择已有密钥和型号」，选一个分组下的密钥，再选型号。确认时会复核账号、记录、型号和原配置。手选的密钥不随自动安装改回默认。
@@ -113,9 +113,9 @@ cargo run --locked --release --features ui-tests -- --measure frame-check
 
 [原版安装途径对照](docs/parity/sources.md)列出了按平台区分的下载源和账号关联条件。[预览清单](crates/distribution/src/spec.rs)固定每个可安装版本。[macOS 和 Linux 清单](crates/distribution/src/spec/unix.rs)分别固定 Intel 与 ARM 版本。下载和本地文件执行相同的大小、摘要、目录和平台校验。若中断发生在版本复核期间，下次检查会恢复上一个版本指针，未确认的文件保留供排查。配置写入检查外部改动并记录恢复信息。
 
-开发者可在 Windows x64 使用 `cargo run --locked --release -p xingmang-distribution --example local_trial -- <本地官方包目录的绝对路径>` 测试独立安装、复检和重复安装。将目录换为 `--official-download` 或 `--mirror-download` 可选择官网优先或镜像优先，主动下载四份程序。`versions` 示例接受推荐版和其他版两个绝对目录，检查切换确认、账号变化和移除前的版本复核。默认测试和推送检查不运行这个联网示例。参数 `--managed-official` 和 `--managed-mirror` 分别对 Claude Code 与 Codex CLI 走一次指定顺序的托管 npm 安装。
+开发者可在 Windows x64 使用 `cargo run --locked --release -p xingmang-distribution --example local_trial -- <本地官方包目录的绝对路径>` 测试独立安装、复检和重复安装。将目录换为 `--official-download` 或 `--mirror-download` 可选择官网优先或镜像优先，主动下载四份程序。`versions` 示例接受推荐版和其他版两个绝对目录，检查切换确认、账号变化、升级记录、回退和移除前的版本复核。默认测试和推送检查不运行这个联网示例。参数 `--managed-official` 和 `--managed-mirror` 分别对 Claude Code 与 Codex CLI 走一次指定顺序的托管 npm 安装。
 
-[原生程序验收](.github/workflows/native-trial.yml)只支持手动运行。用 `cargo run --locked --release -p xingmang-cli-trial -- --native-downloads` 可复现同一台机器上的下载、复检、重复安装、两套模拟账号问答和移除。也可改用 `--native-directory <本地官方包目录绝对路径>`，不从网络取包。测试使用临时目录，保留和移除只涉及这次临时操作的文件。各系统的实际通过情况以任务日志为准。
+[原生程序验收](.github/workflows/native-trial.yml)只支持手动运行。用 `cargo run --locked --release -p xingmang-cli-trial -- --native-downloads` 可复现同一台机器上的下载、复检、重复安装、两套模拟账号问答和移除。也可改用 `--native-directory <本地官方包目录绝对路径>`，不从网络取包。测试使用临时目录，保留和移除只涉及这次临时操作的文件。各系统的实际通过情况见[原生程序验证记录](docs/parity/native.md)与关联的任务日志。
 
 在 Windows x64 上运行 `cargo run --locked --release -p xingmang-cli-trial -- <推荐版官方包目录绝对路径> all both` 会在临时目录实际执行四个签名程序。也可把 `all` 换成 `claude`、`codex`、`grok` 或 `agy`，把 `both` 换成 `xm` 或 `legacy`。程序从练习账号生成配置，再把服务地址替换为本机回环地址，核对模拟密钥、模型、协议和固定回答。请使用隔离的测试机。该用例不验证真实站点登录、模型推理或计费。
 

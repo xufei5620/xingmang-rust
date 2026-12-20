@@ -5,6 +5,12 @@ use crate::desk::checks::{Report, click, key};
 use crate::probe::draw;
 use std::io::Error;
 
+pub(super) fn rollback_fixture(tool: Tool, channel: Channel) -> Option<PathBuf> {
+    let folder = PathBuf::from(std::env::var_os("XINGMANG_TRIAL_PACKAGES")?);
+    let pkg = distribution::package_for(tool, channel).ok()?;
+    folder.is_absolute().then(|| folder.join(pkg.archive))
+}
+
 async fn settled(desk: &Entity<Desk>, cx: &mut AsyncApp) -> gpui::Result<()> {
     for _ in 0..5000 {
         if !cx.update(|c| desk.read(c).manager.busy()) {
@@ -729,6 +735,7 @@ pub(in crate::desk) async fn exercise(
                 Ok(())
             })??;
             changed_model(main, desk, report, tool, cx).await?;
+            revert_version(main, desk, report, &empty, tool, cx).await?;
             main.update(cx, |_, w, c| {
                 desk.update(c, |s, c| s.work_on_tool(Work::ReviewRemoval, w, c))
             })?;
@@ -781,6 +788,137 @@ pub(in crate::desk) async fn exercise(
     report.test(
         !private.exists(),
         "temporary program files and profiles removed",
+    )?;
+    Ok(())
+}
+
+/// Optional drill with two published, pinned packages. Only substitute the
+/// paths returned by file dialogs and the network, never an installed result.
+async fn revert_version(
+    main: AnyWindowHandle,
+    desk: &Entity<Desk>,
+    report: &mut Report<'_>,
+    root: &Path,
+    tool: Tool,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    use Channel::{Alternate, Recommended};
+    use xingmang_storage::profile_tx::{ConfigStore, Profile};
+    let Some(path) = std::env::var_os("XINGMANG_TRIAL_ALTERNATE") else {
+        return Ok(());
+    };
+    let kind = match tool {
+        Tool::Codex => Profile::Codex,
+        Tool::Claude => Profile::Claude,
+        Tool::Grok => Profile::Grok,
+        _ => return Ok(()),
+    };
+    let Ok(package) = distribution::package_for(tool, Alternate) else {
+        return Err(Error::other("alternate fixture not supported").into());
+    };
+    let alternate = PathBuf::from(path);
+    if !alternate.is_absolute() {
+        return Err(Error::other("absolute alternate directory required").into());
+    }
+    let store = ConfigStore::new(root.to_owned(), kind);
+    let before = store.snapshot().map_err(Error::other)?.pin();
+    main.update(cx, |_, w, c| {
+        desk.update(c, |s, c| {
+            s.manager.channel = Alternate;
+            s.manager.mode = ProfileMode::Manual;
+            s.manager.pending = Some(Pending::Install(Some(alternate.join(package.archive))));
+            s.approve_tool(w, c);
+        });
+    })?;
+    settled(desk, cx).await?;
+    main.update(cx, |_, w, c| -> gpui::Result<()> {
+        report.test(
+            matches!(&desk.read(c).manager.pending,Some(Pending::Switch(job))
+            if job.previous==Some(Recommended) && job.channel==Alternate && !job.auto),
+            &format!("{tool:?} upgrade needs confirmation of both versions"),
+        )?;
+        desk.update(c, |s, c| s.approve_tool(w, c));
+        Ok(())
+    })??;
+    settled(desk, cx).await?;
+    main.update(cx, |_, w, c| -> gpui::Result<()> {
+        let m = &desk.read(c).manager;
+        if let Some((msg, true)) = m.status {
+            return Err(Error::other(msg).into());
+        }
+        report.test(
+            m.channel == Alternate && m.reversion == Some((Alternate, Recommended)),
+            &format!("{tool:?} rollback available only after upgrade"),
+        )?;
+        report.capture(&format!("tools-upgraded-{tool:?}"), w, c)?;
+        desk.update(c, |s, c| {
+            s.manager.reversion = None;
+            s.work_on_tool(Work::Check, w, c)
+        });
+        Ok(())
+    })??;
+    settled(desk, cx).await?;
+    main.update(cx, |_, w, c| -> gpui::Result<()> {
+        report.test(
+            desk.read(c).manager.reversion == Some((Alternate, Recommended)),
+            "recheck restores the persistent previous version",
+        )?;
+        let wide = w.viewport_size().width >= px(1010.);
+        draw(w, c);
+        if wide {
+            click(577., 789., w, c);
+        } else {
+            desk.update(c, |s, c| s.request_rollback(Alternate, Recommended, w, c));
+        }
+        report.test(
+            matches!(
+                desk.read(c).manager.pending,
+                Some(Pending::Revert(Alternate, Recommended))
+            ),
+            &format!("{tool:?} rollback requires a separate confirmation"),
+        )?;
+        report.capture(&format!("tools-rollback-{tool:?}"), w, c)?;
+        key("escape", w, c);
+        report.test(
+            !desk.read(c).manager.confirming()
+                && !desk.read(c).manager.busy()
+                && desk.read(c).manager.channel == Alternate,
+            "escape cancels rollback without a switch",
+        )?;
+        desk.update(c, |s, c| {
+            s.manager.mode = ProfileMode::Account;
+            s.request_rollback(Alternate, Recommended, w, c);
+        });
+        draw(w, c);
+        if wide {
+            click(293., 457., w, c);
+        } else {
+            desk.update(c, |s, c| s.approve_tool(w, c));
+        }
+        report.test(
+            desk.read(c).manager.busy(),
+            "approved rollback starts the shared installer",
+        )?;
+        Ok(())
+    })??;
+    settled(desk, cx).await?;
+    main.update(cx, |_, w, c| -> gpui::Result<()> {
+        let m = &desk.read(c).manager;
+        if let Some((msg, true)) = m.status {
+            return Err(Error::other(msg).into());
+        }
+        report.test(
+            m.channel == Recommended
+                && m.reversion.is_none()
+                && m.last_source == Some(distribution::Origin::Local),
+            &format!("{tool:?} approved rollback consumed the exact history"),
+        )?;
+        report.capture(&format!("tools-reverted-{tool:?}"), w, c)?;
+        Ok(())
+    })??;
+    report.test(
+        store.snapshot().map_err(Error::other)?.pin() == before,
+        &format!("{tool:?} rollback kept profile, auth, backup and ownership unchanged"),
     )?;
     Ok(())
 }

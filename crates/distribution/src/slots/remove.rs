@@ -170,7 +170,7 @@ pub struct Removal {
 
 // Slots::open recovers an interrupted switch. Merely requesting a removal
 // preview must never do that, create a tool directory, or adopt a pending ID.
-fn current<'a>(root: &'a Path, spec: &Spec) -> Result<Slots<'a>> {
+pub(super) fn current<'a>(root: &'a Path, spec: &Spec) -> Result<Slots<'a>> {
     let tool = root.join("apps").join(spec.id());
     tools::check_directory(&tool)?;
     let lock = Lock::acquire(root)?;
@@ -351,6 +351,7 @@ impl Removal {
         let disabled = Pinned::open(slots.tool.join("state")).map_err(|_| UNCERTAIN)?;
         check_disabled(&slots, &disabled).map_err(|_| UNCERTAIN)?;
 
+        let _ = slots.forget_history();
         self.finish(&slots, &disabled, bundle, directories)
     }
 

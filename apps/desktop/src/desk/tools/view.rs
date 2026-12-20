@@ -606,6 +606,11 @@ impl Desk {
                                 .min_w_0(),
                             ),
                     );
+                if let Some((from, to)) = m.reversion
+                    && let Some(action) = revert::action(t, from, to, cx)
+                {
+                    card = card.child(rule()).child(action);
+                }
                 if let Some(origin) = m.last_source {
                     card = card.child(
                         small(format!("本次安装来源 · {}", origin.label())).text_color(rgb(MINT)),
@@ -1082,6 +1087,7 @@ impl Desk {
                 },
                 "确认关联",
             ),
+            Pending::Revert(from, to) => return revert::confirm(t, *from, *to, cx),
             Pending::Switch(job) => {
                 let Some((old, new)) = job
                     .previous

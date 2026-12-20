@@ -8,7 +8,7 @@ use std::{
 use xingmang_distribution::{
     Channel::{Alternate, Recommended},
     Completion, RemovalOutcome, Setup, Stage, Trial, active_channel, check_for, install_with,
-    package_for, preview_removal_for,
+    package_for, preview_removal_for, rollback_channel, rollback_with,
 };
 use xingmang_install_core::{Eligibility, Policy, Tool};
 type Result<T> = std::result::Result<T, &'static str>;
@@ -66,6 +66,33 @@ fn exercise(root: &Path, recommended: &Path, alternate: &Path, tool: Tool) -> Re
         return Err("过期的移除确认仍然有效");
     }
     check_for(root, tool, Recommended, &stop)?;
+    if rollback_channel(root, tool, Recommended, &stop)?.is_some() {
+        return Err("降级后不应提示回退");
+    }
+    let upgrade = || Setup {
+        archive: Some(&original_file),
+        channel: Alternate,
+        switch_version: true,
+        ..Setup::default()
+    };
+    if rollback_with(root, tool, upgrade(), &stop, policy, |_| {}).is_ok() {
+        return Err("没有有效记录却允许回退");
+    }
+    install_with(root, tool, upgrade(), &stop, policy, |_| {})?;
+    if !before() || rollback_channel(root, tool, Alternate, &stop)? != Some(Recommended) {
+        return Err("升级后缺少原版本记录");
+    }
+    if rollback_with(root, tool, setup(false), &stop, policy, |_| {}).is_ok() || !before() {
+        return Err("未确认就回退了版本");
+    }
+    let rollback = rollback_with(root, tool, setup(true), &stop, policy, |_| {})?;
+    if rollback != Completion::Repaired
+        || active_channel(root, tool, &stop)? != Some(Recommended)
+        || rollback_channel(root, tool, Recommended, &stop)?.is_some()
+    {
+        return Err("回退后程序版本或记录不符");
+    }
+    check_for(root, tool, Recommended, &stop)?;
     let choice = preview_removal_for(root, tool, Recommended, &stop)?;
     if choice.apply(&stop)? != RemovalOutcome::Removed
         || active_channel(root, tool, &stop)?.is_some()
@@ -73,7 +100,7 @@ fn exercise(root: &Path, recommended: &Path, alternate: &Path, tool: Tool) -> Re
         return Err("未正确移除当前版本");
     }
     println!(
-        "{tool:?} {} -> {} verified: confirmation / sign-out / activation / stale removal / removal",
+        "{tool:?} {} -> {} verified: confirmation / sign-out / activation / stale removal / upgrade / rollback / removal",
         original.version, target.version
     );
     Ok(())

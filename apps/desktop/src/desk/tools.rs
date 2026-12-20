@@ -8,6 +8,7 @@ mod picker;
 mod progress;
 #[cfg(feature = "ui-tests")]
 pub(super) mod proof;
+mod revert;
 mod source_menu;
 mod view;
 
@@ -122,6 +123,7 @@ enum Pending {
     Choose(Box<picker::Choice>),
     Install(Option<PathBuf>),
     Switch(Box<install::Job>),
+    Revert(Channel, Channel),
     Associate(Box<install::Association>),
     Remove(Box<distribution::Removal>),
     Write(Box<profiles::Prepared>),
@@ -214,6 +216,7 @@ pub(super) struct Manager {
     managed_npm: bool,
     channel: Channel,
     last_source: Option<distribution::Origin>,
+    reversion: Option<(Channel, Channel)>,
     mode: ProfileMode,
     international: bool,
     finished: Vec<(Tool, Completion)>,
@@ -237,6 +240,7 @@ impl Manager {
             managed_npm: false,
             channel: Channel::Recommended,
             last_source: None,
+            reversion: None,
             mode: ProfileMode::Account,
             international: false,
             finished: Vec::new(),
@@ -269,6 +273,7 @@ impl Manager {
         self.fields = Fields::new(w, cx);
         self.mode = ProfileMode::Account;
         self.desktop_version = None;
+        self.reversion = None;
         self.pending = None;
         if let Some(job) = self.active.as_ref()
             && matches!(
@@ -352,7 +357,7 @@ enum Receipt {
     Running(distribution::launch::Session),
     Verified(&'static str),
     EditNotes(Box<profiles::instructions::Editor>),
-    Installed(Completion, Channel),
+    Installed(Completion, Channel, Option<Channel>),
     Completed(install::Done),
     Removed(distribution::RemovalOutcome),
     Pending(Pending),
@@ -488,8 +493,9 @@ impl Work {
             Work::Check => {
                 let channel = distribution::active_channel(root, tool, stop)?
                     .ok_or("未找到这个工具的完整已验证版本。")?;
-                distribution::check_for(root, tool, channel, stop)
-                    .map(|done| Receipt::Installed(done, channel))
+                let done = distribution::check_for(root, tool, channel, stop)?;
+                let previous = distribution::rollback_channel(root, tool, channel, stop)?;
+                Ok(Receipt::Installed(done, channel, previous))
             }
             Work::ReviewRemoval => {
                 let channel = distribution::active_channel(root, tool, stop)?
@@ -610,7 +616,11 @@ impl Desk {
         let job = m.active.take().expect("active work");
         match out {
             Err(error) => {
-                if matches!(job.status, Activity::Check | Activity::Install) {
+                if matches!(
+                    job.status,
+                    Activity::Check | Activity::Install | Activity::Remove
+                ) {
+                    m.reversion = None;
                     m.finished.retain(|(tool, _)| *tool != m.tool);
                 }
                 if job.status == Activity::Commit {
@@ -655,6 +665,8 @@ impl Desk {
             Ok(Receipt::Completed(done)) => {
                 m.finished.retain(|(tool, _)| *tool != m.tool);
                 m.finished.push((m.tool, done.completion));
+                m.channel = done.channel;
+                m.reversion = done.revert.map(|ch| (done.channel, ch));
                 m.last_source = done.origin;
                 m.summary = done.summary;
                 let (msg, bad) = done.note.unwrap_or(match done.completion {
@@ -667,6 +679,7 @@ impl Desk {
             Ok(Receipt::Removed(outcome)) => {
                 m.finished.retain(|(tool, _)| *tool != m.tool);
                 m.last_source = None;
+                m.reversion = None;
                 match outcome {
                     distribution::RemovalOutcome::Removed => {
                         m.mark("预览区当前程序已移除，配置和备份已保留。", false)
@@ -676,7 +689,8 @@ impl Desk {
                     }
                 }
             }
-            Ok(Receipt::Installed(done, channel)) => {
+            Ok(Receipt::Installed(done, channel, previous)) => {
+                m.reversion = previous.map(|ch| (channel, ch));
                 m.channel = channel;
                 m.finished.retain(|(tool, _)| *tool != m.tool);
                 m.finished.push((m.tool, done));
@@ -952,7 +966,19 @@ impl Desk {
                 self.dismiss_tool(w, cx);
                 return;
             }
-            Pending::Install(source) => {
+            selection @ (Pending::Install(_) | Pending::Revert(..)) => {
+                let (source, previous, channel) = match selection {
+                    Pending::Install(source) => (source, None, self.manager.channel),
+                    Pending::Revert(from, to) if self.manager.reversion == Some((from, to)) => {
+                        #[cfg(feature = "ui-tests")]
+                        let archive = proof::rollback_fixture(self.manager.tool, to);
+                        #[cfg(not(feature = "ui-tests"))]
+                        let archive = None;
+                        (archive, Some(from), to)
+                    }
+                    _ => return,
+                };
+                let rollback = previous.is_some();
                 let Some((session, account_generation, online)) = self.account.installation()
                 else {
                     self.require_install_login(w, cx);
@@ -965,9 +991,10 @@ impl Desk {
                     m.line
                 };
                 Work::Install(Box::new(install::Job {
-                    managed_npm: source.is_none()
+                    managed_npm: !rollback
+                        && source.is_none()
                         && m.managed_npm
-                        && distribution::package_for(m.tool, m.channel)
+                        && distribution::package_for(m.tool, channel)
                             .is_ok_and(|pkg| pkg.managed_npm),
                     path: source,
                     session,
@@ -975,10 +1002,11 @@ impl Desk {
                     generation: m.serial.wrapping_add(1),
                     online,
                     order: m.order,
-                    channel: m.channel,
-                    previous: None,
+                    channel,
+                    previous,
+                    rollback,
                     line,
-                    auto: !m.mode.manual(),
+                    auto: !rollback && !m.mode.manual(),
                 }))
             }
             Pending::Picker(dialog) => {

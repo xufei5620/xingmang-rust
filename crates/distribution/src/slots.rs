@@ -7,6 +7,7 @@ use tempfile::TempDir;
 use xingmang_storage::tools::{self, Lock};
 
 pub(crate) mod remove;
+pub(super) mod revert;
 
 const PREFIX: &str = "version-";
 const NONE: &[u8] = b"disabled\n";
@@ -135,6 +136,7 @@ impl<'a> Slots<'a> {
         let id = self.staged_name()?;
         tools::check_directory(&self.tool.join(id))?;
         tools::switch(&self.tool, Some(&self.pending()?), id.as_bytes())?;
+        self.previous = Some(id.as_bytes().to_vec());
         self.keep();
         Ok(())
     }

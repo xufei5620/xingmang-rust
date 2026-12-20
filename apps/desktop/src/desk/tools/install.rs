@@ -38,10 +38,13 @@ pub(super) struct Job {
     pub order: Order,
     pub managed_npm: bool,
     pub previous: Option<Channel>,
+    pub rollback: bool,
 }
 
 pub(super) struct Done {
     pub completion: Completion,
+    pub channel: Channel,
+    pub revert: Option<Channel>,
     pub origin: Option<Origin>,
     pub summary: Option<Summary>,
     pub note: Option<(&'static str, bool)>,
@@ -74,6 +77,9 @@ impl Job {
             Eligibility::Allowed | Eligibility::Unknown => (),
         }
         let prior = distribution::active_channel(root, tool, stop)?;
+        if self.rollback && (self.previous.is_none() || self.auto) {
+            return Err("请重新确认回退版本。");
+        }
         if self.previous.is_some() && self.previous != prior {
             return Err("当前版本已变化，请重新检查。");
         }
@@ -92,26 +98,30 @@ impl Job {
             managed_npm: self.managed_npm,
             switch_version: self.previous.is_some(),
         };
-        let completion = distribution::install_with(
-            root,
-            tool,
-            setup,
-            stop,
-            || self.policy(),
-            |stage| {
-                if let Stage::Downloading(which, _) = stage {
-                    origin = Some(which);
-                }
-                if let Ok(mut current) = stats.lock() {
-                    *current = stage;
-                }
-            },
-        )?;
+        let report = |stage| {
+            if let Stage::Downloading(which, _) = stage {
+                origin = Some(which);
+            }
+            if let Ok(mut current) = stats.lock() {
+                *current = stage;
+            }
+        };
+        let completion = if self.rollback {
+            distribution::rollback_with(root, tool, setup, stop, || self.policy(), report)?
+        } else {
+            distribution::install_with(root, tool, setup, stop, || self.policy(), report)?
+        };
         let mut done = Done {
             completion,
+            channel: self.channel,
+            revert: distribution::rollback_channel(root, tool, self.channel, stop)
+                .ok()
+                .flatten(),
             origin,
             summary: None,
-            note: None,
+            note: self
+                .rollback
+                .then_some(("已回退到更新前的版本，配置和历史会话保持不变。", false)),
         };
         if completion == Completion::AlreadyInstalled {
             done.origin = None;

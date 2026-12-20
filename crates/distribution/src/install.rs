@@ -124,7 +124,35 @@ pub fn install_with(
     setup: Setup<'_>,
     cancel: &AtomicBool,
     policy: impl Fn() -> Policy,
+    progress: impl FnMut(Stage),
+) -> Result<Completion> {
+    perform(root, tool, setup, cancel, policy, progress, false)
+}
+
+/// Only for an explicitly approved previous version. The history is checked
+/// under the installation lock before fetching and immediately before activation.
+pub fn rollback_with(
+    root: &Path,
+    tool: Tool,
+    setup: Setup<'_>,
+    cancel: &AtomicBool,
+    policy: impl Fn() -> Policy,
+    progress: impl FnMut(Stage),
+) -> Result<Completion> {
+    if !setup.switch_version {
+        return Err("请先确认要回退的版本。");
+    }
+    perform(root, tool, setup, cancel, policy, progress, true)
+}
+
+fn perform(
+    root: &Path,
+    tool: Tool,
+    setup: Setup<'_>,
+    cancel: &AtomicBool,
+    policy: impl Fn() -> Policy,
     mut progress: impl FnMut(Stage),
+    rollback: bool,
 ) -> Result<Completion> {
     let spec = Spec::selected(tool, setup.channel)?;
     if setup.managed_npm
@@ -155,6 +183,8 @@ pub fn install_with(
     let mut package = None;
     let mut cause = LOGIC;
     let mut repair = false;
+    let mut previous = None;
+    let stale = "已安装的版本发生变化，请重新检查。";
     let verified = || Event::Verified {
         version: spec.version.clone(),
         entry_usable: true,
@@ -181,24 +211,35 @@ pub fn install_with(
                 if let Some(current) = slots.previous()? {
                     progress(Stage::Testing);
                     if slots.verify_current(&spec, cancel).is_ok() {
-                        return Ok(Completion::AlreadyInstalled);
+                        return if setup.switch_version {
+                            Err(stale)
+                        } else {
+                            Ok(Completion::AlreadyInstalled)
+                        };
                     }
                     running(cancel)?;
-                    if !setup.switch_version {
-                        let other = match setup.channel {
-                            Channel::Recommended => Channel::Alternate,
-                            Channel::Alternate => Channel::Recommended,
-                        };
-                        if let Ok(prior) = Spec::selected(tool, other)
-                            && prior.version != spec.version
-                            && fingerprint::digest(&current, cancel)
-                                .is_ok_and(|hash| hash == prior.tree)
-                        {
+                    let other = match setup.channel {
+                        Channel::Recommended => Channel::Alternate,
+                        Channel::Alternate => Channel::Recommended,
+                    };
+                    if let Ok(prior) = Spec::selected(tool, other)
+                        && prior.version != spec.version
+                        && fingerprint::digest(&current, cancel)
+                            .is_ok_and(|hash| hash == prior.tree)
+                    {
+                        if !setup.switch_version {
                             return Err("预览目录已有另一个已验证版本，请先确认要切换的版本。");
                         }
+                        if rollback {
+                            slots.confirm_rollback(&prior, &spec)?;
+                        }
+                        previous = Some(prior);
                     }
                     running(cancel)?;
                     repair = true;
+                }
+                if setup.switch_version && previous.is_none() {
+                    return Err(stale);
                 }
                 Event::Resolved {
                     target: spec.version.clone(),
@@ -277,6 +318,18 @@ pub fn install_with(
                 progress(Stage::Activating);
                 running(cancel)?;
                 policy().check(&op).map_err(|_| STOP)?;
+                if let Some(prior) = previous.as_ref() {
+                    if rollback {
+                        slots.confirm_rollback(prior, &spec)?;
+                    }
+                    let dir = slots.previous()?.ok_or(stale)?;
+                    slots.check_identity(&dir)?;
+                    if fingerprint::digest(&dir, cancel)? != prior.tree {
+                        return Err(stale);
+                    }
+                    running(cancel)?;
+                    policy().check(&op).map_err(|_| STOP)?;
+                }
                 match slots.activate() {
                     Ok(()) => Event::Done,
                     Err(error) => {
@@ -293,7 +346,10 @@ pub fn install_with(
                     .verify_current(&spec, &finish)
                     .and_then(|_| slots.finalize())
                 {
-                    Ok(()) => verified(),
+                    Ok(()) => {
+                        let _ = slots.remember(previous.as_ref(), &spec);
+                        verified()
+                    }
                     Err(error) => {
                         cause = error;
                         Event::Failed(Failure::WrongVersion)
