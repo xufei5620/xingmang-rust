@@ -19,6 +19,7 @@ mod official_codex;
 mod official_profiles;
 pub mod post_install;
 pub mod project;
+pub mod project_note;
 mod route_change;
 pub mod standing;
 pub mod standing_store;

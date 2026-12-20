@@ -5,6 +5,7 @@ mod launch;
 mod picker;
 #[cfg(feature = "ui-tests")]
 pub(super) mod proof;
+mod source_menu;
 mod view;
 
 use super::*;
@@ -104,6 +105,7 @@ fn default_path() -> Option<PathBuf> {
 }
 
 enum Pending {
+    Source,
     Launch(Box<launch::Review>),
     Answer(xingmang_cli_trial::Receipt),
     Notes(Box<instructions::Form>),
@@ -618,6 +620,9 @@ impl Desk {
                         Completion::Installed => "已装入独立预览区，版本复检通过。",
                         Completion::AlreadyInstalled => "当前版本已通过复检，无需重复安装。",
                         Completion::Repaired => "新副本验证通过，旧副本已保留。",
+                        Completion::Checked if cfg!(target_os = "linux") => {
+                            "文件摘要、程序架构与版本一致。"
+                        }
                         Completion::Checked => "文件、发布者签名与程序版本一致。",
                     },
                     false,
@@ -690,6 +695,53 @@ impl Desk {
         .detach();
         cx.notify();
     }
+    fn open_sources(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.nav.page() != Page::Manage
+            || self.manager.busy()
+            || self.manager.confirming()
+            || self.manager.composing(cx)
+        {
+            return;
+        }
+        self.manager.pending = Some(Pending::Source);
+        self.scrolls[Page::Manage as usize].scroll_to_item(0);
+        w.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    fn source_action(
+        &mut self,
+        action: source_menu::Action,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use source_menu::Action;
+        if self.nav.page() != Page::Manage
+            || self.manager.busy()
+            || self.manager.composing(cx)
+            || !matches!(self.manager.pending, Some(Pending::Source))
+            || !source_menu::allowed(self.manager.tool, action)
+        {
+            return;
+        }
+        self.dismiss_tool(w, cx);
+        match action {
+            Action::Account => self.select_profile_mode(ProfileMode::Account, w, cx),
+            Action::Manual => self.select_profile_mode(ProfileMode::Manual, w, cx),
+            Action::DeepSeek => self.select_profile_mode(
+                ProfileMode::DeepSeek(profiles::deepseek::DEFAULT_MODEL),
+                w,
+                cx,
+            ),
+            Action::Official => self.work_on_tool(Work::PreviewOfficial, w, cx),
+            Action::More => {
+                self.manager
+                    .mark("可在下方调整线路、密钥和型号，预览后再确认写入。", false);
+                cx.notify();
+            }
+        }
+    }
+
     fn select_profile_mode(&mut self, mode: ProfileMode, w: &mut Window, cx: &mut Context<Self>) {
         let m = &mut self.manager;
         if m.busy() || m.composing(cx) || m.confirming() {
@@ -815,6 +867,10 @@ impl Desk {
             return;
         };
         let job = match choice {
+            Pending::Source => {
+                self.manager.pending = Some(Pending::Source);
+                return;
+            }
             Pending::Notes(mut f) => match f.submit(cx) {
                 Ok(text) => f.review(text),
                 Err(msg) => {
@@ -845,7 +901,8 @@ impl Desk {
                 Work::Install(Box::new(install::Job {
                     managed_npm: source.is_none()
                         && m.managed_npm
-                        && matches!(m.tool, Tool::Claude | Tool::Codex),
+                        && distribution::package_for(m.tool, m.channel)
+                            .is_ok_and(|pkg| pkg.managed_npm),
                     path: source,
                     session,
                     account_generation,

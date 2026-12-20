@@ -1,5 +1,8 @@
 //! Downloads and validates official CLI distributions in a local preview area.
 #![deny(unsafe_code)]
+mod agy_mac;
+#[cfg(any(test, target_os = "linux"))]
+mod linux_artifact;
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod publisher;
@@ -66,6 +69,10 @@ pub fn inspect_archive(temp: &Path, source: &Path, tool: Tool) -> Result<(String
     let staging = tempfile::tempdir_in(temp).map_err(|_| "无法创建独立目录。")?;
     unpack::unpack(&mut file, staging.path(), &spec, &cancel)?;
     let hash = fingerprint::digest(staging.path(), &cancel)?;
-    let signature = fingerprint::publisher(&staging.path().join(spec.entry()), &spec);
+    let signature = if hash == spec.tree {
+        fingerprint::publisher(&staging.path().join(spec.entry()), &spec)
+    } else {
+        Err("展开后的安装文件与校验记录不一致。")
+    };
     Ok((hash, signature))
 }

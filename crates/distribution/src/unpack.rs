@@ -1,4 +1,4 @@
-//! 仅处理已校验摘要的 npm 平台包。上层提供独占空目录，任何失败均丢弃整棵暂存树。
+//! 仅处理已校验摘要的官方安装包。上层提供独占空目录，任何失败均丢弃整棵暂存树。
 use std::{
     collections::{BTreeMap, btree_map::Entry},
     fs::{DirBuilder, File, OpenOptions},
@@ -32,6 +32,7 @@ struct NpmManifest {
     version: String,
     os: [String; 1],
     cpu: [String; 1],
+    libc: Option<[String; 1]>,
 }
 
 #[derive(Deserialize, PartialEq)]
@@ -59,7 +60,14 @@ pub(super) fn unpack(
     spec: &super::Spec,
     cancel: &AtomicBool,
 ) -> Result<(), &'static str> {
+    active(cancel)?;
+    if spec.tool == Tool::AntigravityCli && spec.os == "darwin" {
+        return crate::agy_mac::unpack(input, directory, spec, cancel);
+    }
     if spec.standalone() {
+        if spec.os != "win32" {
+            return Err(BAD_LAYOUT);
+        }
         // On Windows the npm Grok payload can be unsigned even at the same
         // version. Only the native releases of xAI and Google are selected here.
         let mut file =
@@ -79,6 +87,7 @@ pub(super) fn unpack(
             version: spec.package_version.clone(),
             os: [spec.os.into()],
             cpu: [spec.cpu.into()],
+            libc: (spec.tool == Tool::Claude && spec.os == "linux").then(|| ["glibc".into()]),
         },
         entry: spec.entry(),
         grok: matches!(spec.tool, Tool::Grok),
@@ -144,13 +153,18 @@ fn valid_component(part: &str) -> bool {
         )
 }
 
+fn invalid_path_field(field: &[u8]) -> bool {
+    field.contains(&b'\\') || field.iter().skip_while(|b| **b != 0).any(|b| *b != 0)
+}
+
 fn relative_name(header: &tar::Header, directory: bool) -> Checked<String> {
     // 在标准库进行平台相关的路径处理前检查原始字节，包括可能被 tar 转成斜杠的反斜杠。
     let raw = header.as_old();
-    if raw.name.contains(&b'\\')
-        || raw.name.iter().skip_while(|b| **b != 0).any(|b| *b != 0)
+    if invalid_path_field(&raw.name)
         || raw.linkname.iter().any(|b| *b != 0)
-        || header.as_ustar().is_some_and(|h| h.prefix.contains(&b'\\'))
+        || header
+            .as_ustar()
+            .is_some_and(|h| invalid_path_field(&h.prefix))
     {
         return Err(BAD_PATH);
     }
@@ -237,6 +251,20 @@ fn charge(left: &mut u64, size: u64) -> Checked<()> {
     Ok(())
 }
 
+// npm 包里连 runtime.json 也可能带执行位。只认指定目标目录内、明确列出的程序，
+// 同一份清单用于检查缺件和授予执行位，Windows 上离线解包时也检查 Unix 包的完整性。
+fn codex_helpers(os: &str) -> Checked<&'static [&'static str]> {
+    const CODE_HOST: &str = "bin/codex-code-mode-host";
+    const VOICE_HOST: &str = "codex-resources/voice/bin/codex-voice-host";
+    const RG: &str = "codex-path/rg";
+    match os {
+        "win32" => Ok(&["codex-path/rg.exe"]),
+        "darwin" => Ok(&[CODE_HOST, VOICE_HOST, RG]),
+        "linux" => Ok(&[CODE_HOST, VOICE_HOST, RG, "codex-resources/bwrap"]),
+        _ => Err(BAD_LAYOUT),
+    }
+}
+
 fn extract(input: impl Read, root: &Path, layout: &Layout, cancel: &AtomicBool) -> Checked<()> {
     active(cancel)?;
     let codex_root = layout
@@ -246,6 +274,11 @@ fn extract(input: impl Read, root: &Path, layout: &Layout, cancel: &AtomicBool) 
     let codex_json = codex_root
         .as_ref()
         .map(|p| format!("{p}codex-package.json"));
+    let helpers = if codex_root.is_some() {
+        codex_helpers(&layout.npm.os[0])?
+    } else {
+        &[]
+    };
     let grok_br = layout.grok.then(|| format!("{}.br", layout.entry));
     let mut names = Names::default();
     let mut tar_left = MAX_TOTAL;
@@ -333,22 +366,16 @@ fn extract(input: impl Read, root: &Path, layout: &Layout, cancel: &AtomicBool) 
             }
             size
         };
-        if path == layout.entry && written == 0 {
+        let executable = path == layout.entry
+            || codex_root
+                .as_deref()
+                .and_then(|base| path.strip_prefix(base))
+                .is_some_and(|relative| helpers.contains(&relative));
+        if executable && written == 0 {
             return Err(BAD_LAYOUT);
         }
         #[cfg(unix)]
-        if path == layout.entry
-            || codex_root.as_deref().is_some_and(|base| {
-                matches!(
-                    path.strip_prefix(base),
-                    Some(
-                        "bin/codex-code-mode-host"
-                            | "codex-path/rg"
-                            | "codex-resources/voice/bin/codex-voice-host"
-                    )
-                )
-            })
-        {
+        if executable {
             use std::os::unix::fs::PermissionsExt;
             output
                 .set_permissions(std::fs::Permissions::from_mode(0o700))
@@ -382,19 +409,15 @@ fn extract(input: impl Read, root: &Path, layout: &Layout, cancel: &AtomicBool) 
     if !names.contains("package.json", true) || !names.contains(&layout.entry, true) {
         return Err(BAD_LAYOUT);
     }
-    if let (Some(c), Some(base), Some(json)) = (&layout.codex, codex_root, codex_json) {
-        let rg = if layout.npm.os[0] == "win32" {
-            "rg.exe"
-        } else {
-            "rg"
-        };
-        if layout.entry != format!("{base}{}", c.entrypoint)
+    if let (Some(c), Some(base), Some(json)) = (&layout.codex, codex_root, codex_json)
+        && (layout.entry != format!("{base}{}", c.entrypoint)
             || !names.contains(&json, true)
             || !names.contains(&format!("{base}{}", c.resources_dir), false)
-            || !names.contains(&format!("{base}{}/{rg}", c.path_dir), true)
-        {
-            return Err(BAD_LAYOUT);
-        }
+            || helpers
+                .iter()
+                .any(|name| !names.contains(&format!("{base}{name}"), true)))
+    {
+        return Err(BAD_LAYOUT);
     }
     active(cancel)
 }
@@ -473,6 +496,7 @@ mod tests {
                 version: "1.2.3-win32-x64".into(),
                 os: ["win32".into()],
                 cpu: ["x64".into()],
+                libc: None,
             },
             entry: "claude.exe".into(),
             grok: false,
@@ -781,5 +805,186 @@ mod tests {
         input[crc] ^= 1;
         input.extend_from_within(..);
         assert_eq!(run(&layout(), &input).unwrap_err(), BAD_ARCHIVE);
+    }
+
+    fn stage(spec: &crate::Spec, input: &[u8]) -> Checked<tempfile::TempDir> {
+        use std::io::Seek;
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(input).unwrap();
+        file.rewind().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        unpack(&mut file, dir.path(), spec, &AtomicBool::new(false))?;
+        Ok(dir)
+    }
+
+    fn npm_for(spec: &crate::Spec) -> serde_json::Value {
+        serde_json::json!({
+            "name": spec.package, "version": spec.package_version,
+            "os": [spec.os], "cpu": [spec.cpu],
+        })
+    }
+
+    fn check_file(path: &Path, expected: &[u8], executable: bool) {
+        assert_eq!(std::fs::read(path).unwrap(), expected);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = path.metadata().unwrap().permissions().mode();
+            assert_eq!(mode & 0o7777, if executable { 0o700 } else { 0o600 });
+        }
+        #[cfg(not(unix))]
+        let _ = executable;
+    }
+
+    #[test]
+    fn mac_agy_unpacks_the_program_instead_of_copying_the_archive() {
+        for arch in ["x86_64", "aarch64"] {
+            let mut spec = crate::Spec::for_platform(Tool::AntigravityCli, "macos", arch).unwrap();
+            let input = packed(&[("antigravity", b"native")]);
+            spec.bytes = input.len() as u64;
+            let dir = stage(&spec, &input).unwrap();
+            assert_eq!(spec.entry(), "agy");
+            check_file(&dir.path().join("agy"), b"native", true);
+            assert_eq!(dir.path().read_dir().unwrap().count(), 1);
+            let invalid = packed(&[("agy", b"wrong archive name")]);
+            spec.bytes = invalid.len() as u64;
+            assert!(stage(&spec, &invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn unix_claude_requires_the_expected_libc_and_grok_decodes_only_bin_grok_br() {
+        let mut br = Vec::new();
+        brotli::CompressorReader::new(&b"native"[..], 4096, 1, 20)
+            .read_to_end(&mut br)
+            .unwrap();
+        for platform in ["macos", "linux"] {
+            for arch in ["x86_64", "aarch64"] {
+                let spec = crate::Spec::for_platform(Tool::Claude, platform, arch).unwrap();
+                let mut npm = npm_for(&spec);
+                let check = |manifest: &serde_json::Value| {
+                    stage(
+                        &spec,
+                        &packed(&[
+                            ("package/claude", b"native"),
+                            (
+                                "package/package.json",
+                                &serde_json::to_vec(manifest).unwrap(),
+                            ),
+                            ("package/LICENSE.md", b"notice"),
+                        ]),
+                    )
+                };
+                if platform == "linux" {
+                    assert_eq!(check(&npm).unwrap_err(), BAD_LAYOUT);
+                    npm["libc"] = serde_json::json!(["musl"]);
+                    assert_eq!(check(&npm).unwrap_err(), BAD_LAYOUT);
+                    npm["libc"] = serde_json::json!(["glibc"]);
+                }
+                let dir = check(&npm).unwrap();
+                check_file(&dir.path().join("claude"), b"native", true);
+                check_file(&dir.path().join("LICENSE.md"), b"notice", false);
+
+                let spec = crate::Spec::for_platform(Tool::Grok, platform, arch).unwrap();
+                let json = serde_json::to_vec(&npm_for(&spec)).unwrap();
+                let check = |path: &str| {
+                    stage(
+                        &spec,
+                        &packed(&[
+                            ("package/package.json", &json),
+                            (path, &br),
+                            ("package/THIRD_PARTY_NOTICES.md", b"notice"),
+                        ]),
+                    )
+                };
+                let dir = check("package/bin/grok.br").unwrap();
+                check_file(&dir.path().join("bin/grok"), b"native", true);
+                check_file(&dir.path().join("THIRD_PARTY_NOTICES.md"), b"notice", false);
+                assert!(!dir.path().join("bin/grok.br").exists());
+                assert_eq!(check("package/bin/grok").unwrap_err(), BAD_LAYOUT);
+                assert_eq!(check("package/bin/grok.exe.br").unwrap_err(), BAD_LAYOUT);
+            }
+        }
+    }
+
+    #[test]
+    fn unix_codex_requires_helpers_for_the_selected_target_and_keeps_voice_resources() {
+        for platform in ["macos", "linux"] {
+            for arch in ["x86_64", "aarch64"] {
+                let spec = crate::Spec::for_platform(Tool::Codex, platform, arch).unwrap();
+                let base = format!("vendor/{}/", spec.target);
+                let mut programs = vec![
+                    "bin/codex",
+                    "bin/codex-code-mode-host",
+                    "codex-path/rg",
+                    "codex-resources/voice/bin/codex-voice-host",
+                ];
+                let plugin = if platform == "linux" {
+                    programs.push("codex-resources/bwrap");
+                    "codex-resources/voice/lib/gstreamer-1.0/libgstaudioresample.so"
+                } else {
+                    "codex-resources/voice/plugins/libgstaudioresample.dylib"
+                };
+                let mut manifest: serde_json::Value = serde_json::from_slice(CODEX).unwrap();
+                manifest["target"] = spec.target.into();
+                manifest["version"] = spec.version.clone().into();
+                manifest["entrypoint"] = "bin/codex".into();
+                let check = |skip: &str, empty: &str| {
+                    let mut tar = Builder::new(Vec::new());
+                    append(
+                        &mut tar,
+                        "package/package.json",
+                        EntryType::Regular,
+                        &serde_json::to_vec(&npm_for(&spec)).unwrap(),
+                    );
+                    let mut add = |name: &str, content: &[u8]| {
+                        let mut h = Header::new_ustar();
+                        h.set_path(format!("package/{base}{name}")).unwrap();
+                        h.set_mode(0o7777);
+                        h.set_entry_type(EntryType::Regular);
+                        h.set_size(content.len() as u64);
+                        h.set_cksum();
+                        tar.append(&h, content).unwrap();
+                    };
+                    add(
+                        "codex-package.json",
+                        &serde_json::to_vec(&manifest).unwrap(),
+                    );
+                    add("codex-resources/voice/runtime.json", b"{}");
+                    add(plugin, b"plugin");
+                    for &program in &programs {
+                        if program != skip {
+                            add(program, if program == empty { b"" } else { b"program" });
+                        }
+                    }
+                    stage(&spec, &gzip(tar))
+                };
+                let dir = check("", "").unwrap();
+                let vendor = dir.path().join(base.as_str());
+                for &program in &programs {
+                    check_file(&vendor.join(program), b"program", true);
+                    assert_eq!(check(program, "").unwrap_err(), BAD_LAYOUT);
+                    assert_eq!(check("", program).unwrap_err(), BAD_LAYOUT);
+                }
+                check_file(&vendor.join(plugin), b"plugin", false);
+                check_file(
+                    &vendor.join("codex-resources/voice/runtime.json"),
+                    b"{}",
+                    false,
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn ustar_prefix_rejects_ambiguous_paths_before_joining_the_name() {
+        let mut h = Header::new_ustar();
+        h.set_path("file").unwrap();
+        for prefix in ["package/../x", "package\\dir", "package/dir\0suffix"] {
+            let field = &mut h.as_ustar_mut().unwrap().prefix;
+            field.fill(0);
+            field[..prefix.len()].copy_from_slice(prefix.as_bytes());
+            assert_eq!(relative_name(&h, false), Err(BAD_PATH));
+        }
     }
 }

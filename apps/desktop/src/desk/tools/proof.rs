@@ -68,7 +68,7 @@ pub(in crate::desk) async fn exercise(
             "installer bound to the offline sample account",
         )?;
         draw(w, c);
-        if wide {
+        if wide && distribution::package(Tool::Codex).is_ok_and(|package| package.managed_npm) {
             click(312., 508., w, c);
             report.test(
                 desk.read(c).manager.managed_npm && !private.exists(),
@@ -243,12 +243,22 @@ pub(in crate::desk) async fn exercise(
     main.update(cx, |_, w, c| -> gpui::Result<()> {
         desk.update(c, |s, c| {
             s.choose_manager_tool(Tool::Codex, w, c);
-            s.select_profile_mode(
-                ProfileMode::DeepSeek(profiles::deepseek::DEFAULT_MODEL),
-                w,
-                c,
-            );
+            s.open_sources(w, c);
+            s.approve_tool(w, c);
         });
+        report.test(
+            matches!(desk.read(c).manager.pending, Some(Pending::Source)),
+            "opening sources and generic confirmation cannot change a profile",
+        )?;
+        report.capture("tools-source", w, c)?;
+        desk.update(c, |s, c| {
+            s.source_action(source_menu::Action::DeepSeek, w, c)
+        });
+        report.test(
+            matches!(desk.read(c).manager.mode, ProfileMode::DeepSeek(_))
+                && !desk.read(c).manager.confirming(),
+            "source menu selects dedicated provider before writing",
+        )?;
         report.capture("tools-deepseek", w, c)?;
         desk.update(c, |s, c| {
             s.manager.fields.key.update(c, |f, c| {
@@ -505,6 +515,9 @@ pub(in crate::desk) async fn exercise(
             desk.update(c, |s, _| s.manager.root = Some(empty_root))
         })?;
         for tool in TOOLS_MANAGED.iter().copied() {
+            if !cx.update(|c| desk.read(c).tools.contains(&tool)) {
+                continue;
+            }
             let package = distribution::package(tool).map_err(Error::other)?;
             main.update(cx, |_, w, c| {
                 desk.update(c, |s, c| {

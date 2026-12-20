@@ -2,6 +2,7 @@
 //! build time. The offline picker accepts only these exact bytes.
 use crate::{Result, Tool};
 use xingmang_install_core::ExactVersion;
+mod unix;
 
 pub(super) struct Spec {
     pub tool: Tool,
@@ -14,6 +15,7 @@ pub(super) struct Spec {
     pub url: &'static str,
     pub integrity: &'static str,
     pub bytes: u64,
+    pub expanded: u64,
     pub tree: &'static str,
 }
 
@@ -25,6 +27,8 @@ pub struct Package {
     pub bytes: u64,
     pub package: String,
     pub archive: String,
+    pub npm_sources: bool,
+    pub managed_npm: bool,
 }
 
 /// Alternate stays explicit. A newer validated build must not silently
@@ -44,6 +48,8 @@ pub fn package_for(tool: Tool, channel: Channel) -> Result<Package> {
     let spec = Spec::selected(tool, channel)?;
     Ok(Package {
         origin: spec.origin(),
+        npm_sources: !spec.standalone(),
+        managed_npm: spec.supports_managed_npm(),
         required_bytes: super::space::required(&spec),
         version: spec.version,
         bytes: spec.bytes,
@@ -66,6 +72,9 @@ impl Spec {
             (Tool::Codex, "0.177.4") => Some(
                 "sha512-lfogbYX9uDPAxBbIsVx1RbkYqwmi3Ir8EtY5O/yc3C2/lw0wFT91gNxh52Pv3jAymVjG67t5xByWEms3IX7rpw==",
             ),
+            (Tool::Grok, "1.0.112") if !self.standalone() => Some(
+                "sha512-ziGOgfK/LPzKgSioW80CPm+UKvejNabcwggHkNcZ4sS+afxjRzEvKyQEdSu4dgGGB/rxuBUY9twxdYzRc2Lw2A==",
+            ),
             (Tool::Claude, "2.1.353") => Some(
                 "sha512-bBT0iIYSrKzLLmCLj/dDVHGgTuofL7E5jlVm3agjgkTiMK+BXxnlWgHzt17rBNyaGyivaQWBLTGEStTWiYEEtw==",
             ),
@@ -77,7 +86,11 @@ impl Spec {
     }
 
     pub fn standalone(&self) -> bool {
-        matches!(self.tool, Tool::Grok | Tool::AntigravityCli) && self.os == "win32"
+        self.tool == Tool::AntigravityCli || (self.tool == Tool::Grok && self.os == "win32")
+    }
+
+    pub fn supports_managed_npm(&self) -> bool {
+        self.os == "win32" && self.cpu == "x64" && matches!(self.tool, Tool::Claude | Tool::Codex)
     }
 
     pub fn limit(&self) -> u64 {
@@ -112,6 +125,9 @@ impl Spec {
         arch: &str,
         channel: Channel,
     ) -> Result<Self> {
+        if matches!(platform, "macos" | "linux") && channel == Channel::Recommended {
+            return unix::resolve(tool, platform, arch);
+        }
         if (platform, arch) != ("windows", "x86_64") {
             return Err("当前平台的独立安装包还在核对，仍可试用配置。");
         }
@@ -195,6 +211,13 @@ impl Spec {
             url,
             integrity,
             bytes,
+            expanded: match (tool, channel) {
+                (Tool::Claude, Channel::Recommended) => 315_127_001,
+                (Tool::Claude, Channel::Alternate) => 326_469_337,
+                (Tool::Codex, Channel::Recommended) => 492_126_847,
+                (Tool::Codex, Channel::Alternate) => 508_839_543,
+                _ => bytes,
+            },
             tree,
         })
     }
@@ -215,7 +238,7 @@ impl Spec {
             Tool::Claude => format!("claude{exe}"),
             Tool::Codex => format!("vendor/{}/bin/codex{exe}", self.target),
             Tool::Grok if self.standalone() => "grok.exe".into(),
-            Tool::AntigravityCli => "agy.exe".into(),
+            Tool::AntigravityCli => format!("agy{exe}"),
             Tool::Grok => format!("bin/grok{exe}"),
             _ => unreachable!("unsupported tool"),
         }

@@ -28,6 +28,9 @@ fn exercise() -> Result<(), &'static str> {
     let mut attempted = 0;
     let mut failed = false;
     for tool in [Tool::Claude, Tool::Codex, Tool::Grok, Tool::AntigravityCli] {
+        if cfg!(target_os = "linux") && tool == Tool::AntigravityCli {
+            continue;
+        }
         if managed_npm && !matches!(tool, Tool::Claude | Tool::Codex) {
             continue;
         }

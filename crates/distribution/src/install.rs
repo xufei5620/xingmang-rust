@@ -9,8 +9,8 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 use xingmang_install_core::{
-    Event, ExactVersion, Failure, Mode, Node, Notice, Operation, Outcome, Phase, Platform, Policy,
-    Queue, Source, Tool,
+    Event, ExactVersion, Failure, Mode, Node, Notice, Operation, Outcome, Phase, Policy, Queue,
+    Source, Tool,
 };
 
 const STOP: &str = "本次操作未得到安装许可，预览区保持不变。";
@@ -54,7 +54,9 @@ pub fn active_channel(root: &Path, tool: Tool, cancel: &AtomicBool) -> Result<Op
     };
     let digest = fingerprint::digest(&dir, cancel)?;
     for channel in [Channel::Recommended, Channel::Alternate] {
-        if digest == Spec::selected(tool, channel)?.tree {
+        if let Ok(candidate) = Spec::selected(tool, channel)
+            && digest == candidate.tree
+        {
             return Ok(Some(channel));
         }
     }
@@ -126,10 +128,7 @@ pub fn install_with(
 ) -> Result<Completion> {
     let spec = Spec::selected(tool, setup.channel)?;
     if setup.managed_npm
-        && (!cfg!(all(windows, target_arch = "x86_64"))
-            || !matches!(tool, Tool::Claude | Tool::Codex)
-            || setup.archive.is_some()
-            || setup.bucket.is_some())
+        && (!spec.supports_managed_npm() || setup.archive.is_some() || setup.bucket.is_some())
     {
         return Err(crate::npm_flow::NpmFailure::Unsupported.message());
     }
@@ -144,7 +143,11 @@ pub fn install_with(
         requested: ExactVersion::parse(&spec.version),
         mode: Mode::Isolated,
     };
-    let mut queue = Queue::new(Platform::Windows, std::env::consts::ARCH, Node::default());
+    let mut queue = Queue::new(
+        xingmang_tool_planner::current_platform().ok_or(STOP)?,
+        std::env::consts::ARCH,
+        Node::default(),
+    );
     queue.submit(tool, op.clone(), policy()).map_err(|_| STOP)?;
     let mut notice = queue.dispatch(|_| policy()).ok_or(STOP)?;
     let mut slots = Slots::open(root, &spec)?;

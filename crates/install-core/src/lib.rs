@@ -17,7 +17,7 @@ pub use xingmang_tool_planner::{Platform, Tool};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Mode {
     Managed,
-    /// Signed platform binaries in a dedicated preview root. No host Node,
+    /// Pinned platform binaries in a dedicated preview root. No host Node,
     /// npm scripts or user-global package manager is involved.
     Isolated,
     WindowsInPlace,

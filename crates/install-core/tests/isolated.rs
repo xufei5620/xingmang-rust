@@ -63,6 +63,32 @@ fn only_pinned_supported_tools_can_omit_node_and_the_install_policy_still_applie
 }
 
 #[test]
+fn isolated_packages_on_mac_and_linux_skip_host_node_without_widening_the_catalog() {
+    for os in [Platform::Mac, Platform::Linux] {
+        for arch in ["x86_64", "aarch64"] {
+            for tool in [Tool::Claude, Tool::Codex, Tool::Grok, Tool::AntigravityCli] {
+                let mut q = Queue::new(os, arch, Node::default());
+                let result = q.submit(tool, pinned(), LOCAL);
+                if tool == Tool::AntigravityCli && os == Platform::Linux {
+                    assert!(result.is_err());
+                } else {
+                    result.unwrap();
+                    step(q.dispatch(|_| LOCAL).unwrap(), Phase::Resolve);
+                }
+            }
+        }
+    }
+    for (os, arch) in [
+        (Platform::Windows, "aarch64"),
+        (Platform::Linux, "x86"),
+        (Platform::Mac, "arm"),
+    ] {
+        let mut q = Queue::new(os, arch, Node::default());
+        assert!(q.submit(Tool::Claude, pinned(), LOCAL).is_err());
+    }
+}
+
+#[test]
 fn a_failed_post_switch_check_requests_rollback_before_next_job() {
     let mut q = native_queue();
     let id = q.submit(Tool::Codex, pinned(), LOCAL).unwrap();

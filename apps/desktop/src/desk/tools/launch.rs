@@ -86,9 +86,7 @@ impl Query {
             if !terminal::supported() || cfg!(feature = "ui-tests") {
                 return Err("此版本不支持打开交互式终端。");
             }
-            let home = std::env::var_os("USERPROFILE")
-                .map(PathBuf::from)
-                .ok_or(CHANGED)?;
+            let home = dirs::home_dir().ok_or(CHANGED)?;
             Some(Project::review(root, tool, path, home)?)
         } else {
             None

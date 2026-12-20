@@ -89,8 +89,11 @@ impl Queue {
                 if *mode == Mode::Isolated {
                     if (!npm_cli(tool) && tool != Tool::AntigravityCli)
                         || requested.is_none()
-                        || self.platform != Platform::Windows
-                        || self.arch != "x86_64"
+                        || !matches!(
+                            (self.platform, self.arch.as_str()),
+                            (Platform::Windows, "x86_64")
+                                | (Platform::Mac | Platform::Linux, "x86_64" | "aarch64")
+                        )
                     {
                         return Err(Block::Unsupported);
                     }

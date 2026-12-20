@@ -2,6 +2,7 @@
 //! space. Previous versions remain in place until verification completes.
 use crate::{Result, Spec};
 use std::path::Path;
+#[cfg(test)]
 use xingmang_tool_planner::Tool;
 
 const PAD: u64 = 32 * 1024 * 1024;
@@ -11,14 +12,7 @@ const LOW: &str = "安装盘空间不足，请腾出空间后再试。现用版�
 pub(super) fn required(spec: &Spec) -> u64 {
     // The expanded sizes include manifests and every companion file,
     // even when the extractor only uses a subset of the archive.
-    let expanded = match spec.tool {
-        Tool::Claude if spec.version == "2.1.347" => 315_127_001,
-        Tool::Claude => 326_469_337,
-        Tool::Codex if spec.version == "0.177.4" => 492_126_847,
-        Tool::Codex => 508_839_543,
-        _ => spec.bytes,
-    };
-    spec.bytes.saturating_add(expanded).saturating_add(PAD)
+    spec.bytes.saturating_add(spec.expanded).saturating_add(PAD)
 }
 
 pub(super) fn preflight(root: &Path, spec: &Spec) -> Result<()> {
@@ -62,7 +56,19 @@ fn available(root: &Path) -> Result<u64> {
     if ok == 0 { Err(UNKNOWN) } else { Ok(free) }
 }
 
-#[cfg(not(windows))]
+#[cfg(unix)]
+fn available(root: &Path) -> Result<u64> {
+    xingmang_storage::tools::check_directory(root)?;
+    let fs = rustix::fs::statvfs(root).map_err(|_| UNKNOWN)?;
+    let size = if fs.f_frsize == 0 {
+        fs.f_bsize
+    } else {
+        fs.f_frsize
+    };
+    fs.f_bavail.checked_mul(size).ok_or(UNKNOWN)
+}
+
+#[cfg(not(any(windows, unix)))]
 fn available(_: &Path) -> Result<u64> {
     Err(UNKNOWN)
 }
@@ -81,7 +87,7 @@ mod tests {
         }
     }
 
-    #[cfg(windows)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn reads_caller_quota_for_the_preview_directory() {
         let temp = tempfile::tempdir().unwrap();

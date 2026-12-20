@@ -18,7 +18,7 @@ const STABLE: [&str; 2] = [
     "https://x.ai/cli/stable",
     "https://storage.googleapis.com/grok-build-public-artifacts/cli/stable",
 ];
-const AGY: &str = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/windows_amd64.json";
+const AGY: &str = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests";
 const META: Duration = Duration::from_secs(10);
 const NO_RELEASE: &str = "官方清单与已验证的安装包不一致，请重新检查版本。";
 const INVALID: &str = "当前工具没有这个下载源。";
@@ -93,11 +93,43 @@ impl Plan {
     }
 }
 
-pub(super) fn metadata_urls(spec: &Spec) -> Result<[String; 2]> {
-    let main = match spec.tool {
-        Tool::Claude => "@anthropic-ai/claude-code",
-        Tool::Codex => "@openai/codex",
+// Grok uses an independent Windows release. On Unix both the package and
+// its parent must be pinned to npm before either download route is tried.
+#[derive(Debug, PartialEq, Eq)]
+enum Release {
+    Npm(&'static str),
+    GrokWindows,
+    Google {
+        manifest: String,
+        packaging: &'static str,
+    },
+}
+
+fn release(spec: &Spec) -> Result<Release> {
+    Ok(match spec.tool {
+        Tool::Claude => Release::Npm("@anthropic-ai/claude-code"),
+        Tool::Codex => Release::Npm("@openai/codex"),
+        Tool::Grok if spec.os == "win32" && spec.cpu == "x64" => Release::GrokWindows,
+        Tool::Grok if matches!(spec.os, "darwin" | "linux") => Release::Npm("@xai-official/grok"),
+        Tool::AntigravityCli => {
+            let (name, packaging) = match (spec.os, spec.cpu) {
+                ("win32", "x64") => ("windows_amd64", "executable"),
+                ("darwin", "x64") => ("darwin_amd64", "tar.gz"),
+                ("darwin", "arm64") => ("darwin_arm64", "tar.gz"),
+                _ => return Err(INVALID),
+            };
+            Release::Google {
+                manifest: format!("{AGY}/{name}.json"),
+                packaging,
+            }
+        }
         _ => return Err(INVALID),
+    })
+}
+
+pub(super) fn metadata_urls(spec: &Spec) -> Result<[String; 2]> {
+    let Release::Npm(main) = release(spec)? else {
+        return Err(INVALID);
     };
     let url = |name: &str, v: &str| format!("{OFFICIAL}/{}/{v}", name.replace('/', "%2f"));
     Ok([
@@ -107,9 +139,16 @@ pub(super) fn metadata_urls(spec: &Spec) -> Result<[String; 2]> {
 }
 
 fn mirror_pair(spec: &Spec) -> Result<(String, String)> {
-    let path = spec.url.strip_prefix(OFFICIAL).ok_or(INVALID)?;
-    let file = path.rsplit('/').next().ok_or(INVALID)?;
+    if !matches!(release(spec)?, Release::Npm(_)) {
+        return Err(INVALID);
+    }
     let package = spec.package.strip_prefix('@').ok_or(INVALID)?;
+    let (_, name) = package.split_once('/').ok_or(INVALID)?;
+    let file = format!("{name}-{}.tgz", spec.package_version);
+    let path = format!("/@{package}/-/{file}");
+    if spec.url != format!("{OFFICIAL}{path}") {
+        return Err(INVALID);
+    }
     let target = format!(
         "https://cdn.npmmirror.com/packages/%40{package}/{}/{file}",
         spec.package_version
@@ -231,8 +270,8 @@ impl Job<'_> {
             if kind != Source::Official {
                 return Err(INVALID);
             }
-            let origin = match spec.tool {
-                Tool::Grok => {
+            let origin = match release(spec)? {
+                Release::GrokWindows => {
                     let first = grok_primary(spec, cancel).await?;
                     for (origin, url) in grok_urls(spec, first) {
                         running(cancel)?;
@@ -257,17 +296,16 @@ impl Job<'_> {
                     }
                     return Err("无法下载 Grok 安装包，请检查网络后重试。");
                 }
-                Tool::AntigravityCli => {
+                Release::Google { manifest, .. } => {
                     progress(Origin::Google, 0);
-                    let data = metadata(AGY, 16 * 1024, META, "application/json").await?;
+                    let data = metadata(&manifest, 16 * 1024, META, "application/json").await?;
                     verify_google(spec, &data)?;
                     Origin::Google
                 }
-                Tool::Claude | Tool::Codex => {
+                Release::Npm(_) => {
                     progress(Origin::Npm, 0);
                     Origin::Npm
                 }
-                _ => return Err(INVALID),
             };
             transfer::fetch(
                 Remote {
@@ -311,6 +349,11 @@ impl Job<'_> {
             Ok(())
         };
         check()?;
+        let packaging = match release(spec)? {
+            Release::GrokWindows => "executable",
+            Release::Google { packaging, .. } => packaging,
+            Release::Npm(_) => return Err(INVALID),
+        };
         let index = buckets::index(spec.tool, spec.os, spec.cpu).ok_or(INVALID)?;
         let bytes = transfer::run(
             cancel,
@@ -326,7 +369,7 @@ impl Job<'_> {
         )?;
         if found.version != spec.version
             || found.bytes != spec.bytes
-            || found.packaging != "executable"
+            || found.packaging != packaging
             || found
                 .sha512
                 .as_deref()
@@ -474,5 +517,159 @@ mod tests {
         ] {
             assert!(verify_google(&s, wrong.as_bytes()).is_err());
         }
+    }
+
+    #[test]
+    fn unix_npm_routes_pin_both_documents_and_the_only_cdn_target() {
+        use Source::*;
+        let plan = Plan {
+            file: false,
+            order: Order::Auto,
+            bucket: true,
+        };
+        for (platform, os) in [("macos", "darwin"), ("linux", "linux")] {
+            for (arch, cpu) in [("x86_64", "x64"), ("aarch64", "arm64")] {
+                for (tool, parent, version) in [
+                    (Tool::Claude, "@anthropic-ai/claude-code", "2.1.347"),
+                    (Tool::Codex, "@openai/codex", "0.177.4"),
+                    (Tool::Grok, "@xai-official/grok", "1.0.112"),
+                ] {
+                    let spec = Spec::for_platform(tool, platform, arch).unwrap();
+                    assert_eq!(release(&spec), Ok(Release::Npm(parent)));
+                    assert_eq!(plan.candidates(&spec), [Mirror, Official]);
+                    assert_eq!(
+                        Plan {
+                            order: Order::OfficialFirst,
+                            ..plan
+                        }
+                        .candidates(&spec),
+                        [Official, Mirror]
+                    );
+                    assert_eq!(
+                        Plan { file: true, ..plan }
+                            .prepare(&spec, &AtomicBool::new(false))
+                            .unwrap(),
+                        [Official]
+                    );
+                    let (package, pin) = if tool == Tool::Codex {
+                        (parent.to_owned(), format!("{version}-{os}-{cpu}"))
+                    } else {
+                        (format!("{parent}-{os}-{cpu}"), version.to_owned())
+                    };
+                    let [main, native] = metadata_urls(&spec).unwrap();
+                    assert_eq!(
+                        main,
+                        format!(
+                            "https://registry.npmjs.org/{}/{version}",
+                            parent.replace('/', "%2f")
+                        )
+                    );
+                    assert_eq!(
+                        native,
+                        format!(
+                            "https://registry.npmjs.org/{}/{pin}",
+                            package.replace('/', "%2f")
+                        )
+                    );
+                    let file = format!("{}-{pin}.tgz", package.rsplit('/').next().unwrap());
+                    let (mirror, cdn) = mirror_pair(&spec).unwrap();
+                    assert_eq!(
+                        mirror,
+                        format!("https://registry.npmmirror.com/{package}/-/{file}")
+                    );
+                    assert_eq!(
+                        cdn,
+                        format!(
+                            "https://cdn.npmmirror.com/packages/%40{}/{pin}/{file}",
+                            package.strip_prefix('@').unwrap()
+                        )
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mirror_cannot_select_another_host_chip_or_query() {
+        let mut spec = Spec::for_platform(Tool::Grok, "macos", "aarch64").unwrap();
+        for url in [
+            "https://registry.npmjs.org.invalid/@xai-official/grok-darwin-arm64/-/grok-darwin-arm64-1.0.112.tgz",
+            "https://registry.npmjs.org/@xai-official/grok-darwin-x64/-/grok-darwin-x64-1.0.112.tgz",
+            "https://registry.npmjs.org/@xai-official/grok-darwin-arm64/-/grok-darwin-arm64-1.0.112.tgz?q=1",
+        ] {
+            spec.url = url;
+            assert!(mirror_pair(&spec).is_err());
+        }
+    }
+
+    #[test]
+    fn mac_google_manifests_and_bucket_archives_bind_the_selected_chip() {
+        use Source::*;
+        let plan = Plan {
+            file: false,
+            order: Order::MirrorFirst,
+            bucket: true,
+        };
+        for (arch, name, path, sha512) in [
+            (
+                "x86_64",
+                "darwin_amd64",
+                "darwin-x64/cli_mac_x64.tar.gz",
+                "9c1679e9c8bee175a1bfea011b31df1621e3078a9f60e5d4b83a065f64af80f08617b9d40d98d50574a8d09345b6c1cb2ccf62a5f292ca009386ca8d7cb7215e",
+            ),
+            (
+                "aarch64",
+                "darwin_arm64",
+                "darwin-arm/cli_mac_arm64.tar.gz",
+                "d520f3b82986213f36b05220ce6fd4b249b4d41a5ac6b18de3db81631d79bbb6cf996550ebe74e7c46c638e11e9e01a3af05a9d95c375df4be956aac4c961e78",
+            ),
+        ] {
+            let spec = Spec::for_platform(Tool::AntigravityCli, "macos", arch).unwrap();
+            assert_eq!(
+                release(&spec),
+                Ok(Release::Google {
+                    manifest: format!(
+                        "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/{name}.json"
+                    ),
+                    packaging: "tar.gz",
+                })
+            );
+            assert!(metadata_urls(&spec).is_err());
+            assert!(mirror_pair(&spec).is_err());
+            assert_eq!(plan.candidates(&spec), [Bucket, Official]);
+            assert_eq!(
+                Plan {
+                    bucket: false,
+                    ..plan
+                }
+                .candidates(&spec),
+                [Official]
+            );
+            assert_eq!(Plan { file: true, ..plan }.candidates(&spec), [Official]);
+            let doc = serde_json::json!({
+                "version": "1.6.1",
+                "url": format!("https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.1-5833254750781440/{path}"),
+                "sha512": sha512
+            }).to_string();
+            verify_google(&spec, doc.as_bytes()).unwrap();
+            for wrong in [
+                doc.replace(path, "windows-x64/cli_windows_x64.exe"),
+                doc.replace("5833254750781440", "1000"),
+                doc.replace(".tar.gz", ".tar.gz?alternate=1"),
+                doc.replace(sha512, &"0".repeat(128)),
+            ] {
+                assert!(verify_google(&spec, wrong.as_bytes()).is_err());
+            }
+        }
+        assert_eq!(
+            release(&pinned(Tool::AntigravityCli)),
+            Ok(Release::Google {
+                manifest: format!("{AGY}/windows_amd64.json"),
+                packaging: "executable",
+            })
+        );
+        let windows = pinned(Tool::Grok);
+        assert_eq!(release(&windows), Ok(Release::GrokWindows));
+        assert!(metadata_urls(&windows).is_err());
     }
 }

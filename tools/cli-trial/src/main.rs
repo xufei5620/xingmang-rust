@@ -1,4 +1,4 @@
-//! Stand-alone signed CLI regression runner.
+//! Stand-alone native CLI regression runner.
 #![forbid(unsafe_code)]
 use std::path::Path;
 use xingmang_account_core::Realm;
@@ -8,6 +8,17 @@ type Result<T> = std::result::Result<T, &'static str>;
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     let arg = args.next().ok_or("请指定已验证本地包的绝对目录")?;
+    if arg == "--native-downloads" || arg == "--native-directory" {
+        let path = if arg == "--native-directory" {
+            Some(args.next().ok_or("请指定已核验的本地包目录")?)
+        } else {
+            None
+        };
+        if args.next().is_some() {
+            return Err("多余的验收参数");
+        }
+        return xingmang_cli_trial::exercise_native(path.as_deref().map(Path::new));
+    }
     let source = Path::new(&arg);
     if !source.is_absolute() {
         return Err("仅允许本地绝对目录");
@@ -27,6 +38,9 @@ fn main() -> Result<()> {
     let mut attempted = 0;
     let mut ok = 0;
     for (tool, name) in TOOLS {
+        if cfg!(target_os = "linux") && name == "agy" && filter == "all" {
+            continue;
+        }
         if filter != "all" && filter != name {
             continue;
         }

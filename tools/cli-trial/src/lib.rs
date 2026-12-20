@@ -1,10 +1,12 @@
 //! Opt-in interop test. Uses only the bundled sample login and disposable
-//! directories. The signed binaries receive a synthetic key via files, never
+//! directories. The verified binaries receive a synthetic key via files, never
 //! via an argument. All gateway origins are replaced before a CLI is run.
 #![forbid(unsafe_code)]
 
 mod installed;
+mod native;
 pub use installed::{Receipt, run_installed};
+pub use native::exercise_native;
 mod process;
 mod relay;
 mod shapes;
@@ -187,10 +189,6 @@ pub fn exercise_package(archives: &Path, tool: Tool, realm: Realm) -> Result<()>
     let temp = Trial::new(&std::env::temp_dir()).map_err(|_| SETUP)?;
     let root = temp.path();
     tools::ensure_private(&root)?;
-    let home = root.join("home");
-    let work = root.join("work");
-    tools::ensure_private(&home)?;
-    tools::ensure_private(&work)?;
     let stop = AtomicBool::new(false);
     let pkg = package(case.tool)?;
     let archive = archives.join(pkg.archive);
@@ -202,20 +200,29 @@ pub fn exercise_package(archives: &Path, tool: Tool, realm: Realm) -> Result<()>
     if install(&root, case.tool, Some(&archive), &stop, policy, |_| {})? != Completion::Installed {
         return Err("本地安装未完成");
     }
+    let result = conversation(&temp, &root, case, &pkg.version);
+    temp.close().map_err(|_| "清理临时目录失败")?;
+    result
+}
+
+fn conversation(temp: &Trial, root: &Path, case: Case, version: &str) -> Result<()> {
+    let home = root.join("home");
+    let work = root.join("work");
+    tools::ensure_private(&home)?;
+    tools::ensure_private(&work)?;
     let server = relay::Relay::start(case.clone())?;
-    case.prepare(&root, &home, &server.origin())?;
+    case.prepare(root, &home, &server.origin())?;
     let launched = temp.with_verified(case.tool, |exe| {
         process::run(exe, &home, &work, case.tool, &|| true)
     });
     let counts = server.finish();
-    temp.close().map_err(|_| "清理临时目录失败")?;
     if let Err(reason) = launched {
         println!("  程序检查 · {reason}");
     }
     let counts = counts?;
     println!(
         "  {} · {} · HTTP {} · WebSocket {} · 记忆 {}",
-        pkg.version, case.model, counts.http, counts.websocket, counts.background
+        version, case.model, counts.http, counts.websocket, counts.background
     );
     launched
 }

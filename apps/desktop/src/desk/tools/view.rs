@@ -71,6 +71,7 @@ fn stage_label(stage: Stage, local: bool) -> &'static str {
         Stage::NpmOffline => "正在从本次缓存离线安装",
         Stage::NpmStage => "正在检查离线安装的版本",
         Stage::Extracting => "正在展开安装文件",
+        Stage::Checking if cfg!(target_os = "linux") => "正在核对文件摘要和架构",
         Stage::Checking => "正在核对文件和签名",
         Stage::Activating => "正在切换预览版本",
         Stage::Testing => "正在复检程序版本",
@@ -364,9 +365,9 @@ impl Desk {
         Some(card)
     }
 
-    fn sources_label(&self) -> &'static str {
+    fn sources_label(&self, pkg: &distribution::Package) -> &'static str {
         match self.manager.tool {
-            Tool::Claude | Tool::Codex => match self.manager.order {
+            _ if pkg.npm_sources => match self.manager.order {
                 Order::Auto => "自动选择 · 镜像 / npm",
                 Order::MirrorFirst => "国内镜像 → npm",
                 Order::OfficialFirst => "npm → 国内镜像",
@@ -385,7 +386,6 @@ impl Desk {
         }
         let t = self.manager.tool;
         let m = &self.manager;
-        let npm = matches!(t, Tool::Claude | Tool::Codex);
         let mut card = home::frame().child(card_header(
             I::Download,
             "试装程序",
@@ -401,14 +401,23 @@ impl Desk {
                     (
                         I::CloudDownload,
                         "下载顺序",
-                        self.sources_label().to_owned(),
+                        self.sources_label(&pkg).to_owned(),
                     ),
                     (
                         I::Box,
                         "程序包",
                         format!("{:.1} MiB", pkg.bytes as f64 / 1048576.),
                     ),
-                    (I::BadgeCheck, "安装校验", "摘要、发布者和版本".into()),
+                    (
+                        I::BadgeCheck,
+                        "安装校验",
+                        if cfg!(target_os = "linux") {
+                            "摘要、架构和版本"
+                        } else {
+                            "摘要、发布者和版本"
+                        }
+                        .into(),
+                    ),
                 ];
                 card = card
                     .child(
@@ -417,40 +426,43 @@ impl Desk {
                             .child(heading(t.title()))
                             .child(badge(format!("v{}", pkg.version), MINT))
                             .child(gap())
-                            .when(t != Tool::AntigravityCli, |d| {
-                                d.child(
-                                    interactive(
-                                        "version-choice",
-                                        |s, _, c| {
-                                            if s.manager.composing(c) {
-                                                return;
-                                            }
-                                            let m = &mut s.manager;
-                                            m.channel = if m.channel == Channel::Recommended {
-                                                Channel::Alternate
+                            .when(
+                                distribution::package_for(t, Channel::Alternate).is_ok(),
+                                |d| {
+                                    d.child(
+                                        interactive(
+                                            "version-choice",
+                                            |s, _, c| {
+                                                if s.manager.composing(c) {
+                                                    return;
+                                                }
+                                                let m = &mut s.manager;
+                                                m.channel = if m.channel == Channel::Recommended {
+                                                    Channel::Alternate
+                                                } else {
+                                                    Channel::Recommended
+                                                };
+                                                m.status = None;
+                                                m.last_source = None;
+                                                c.notify();
+                                            },
+                                            cx,
+                                        )
+                                        .aria_label("切换已验证的安装版本")
+                                        .px(px(5.))
+                                        .h(px(24.))
+                                        .text_size(px(13.))
+                                        .text_color(rgb(BLUE))
+                                        .child(
+                                            if m.channel == Channel::Recommended {
+                                                "其他版本"
                                             } else {
-                                                Channel::Recommended
-                                            };
-                                            m.status = None;
-                                            m.last_source = None;
-                                            c.notify();
-                                        },
-                                        cx,
+                                                "用推荐版"
+                                            },
+                                        ),
                                     )
-                                    .aria_label("切换已验证的安装版本")
-                                    .px(px(5.))
-                                    .h(px(24.))
-                                    .text_size(px(13.))
-                                    .text_color(rgb(BLUE))
-                                    .child(
-                                        if m.channel == Channel::Recommended {
-                                            "其他版本"
-                                        } else {
-                                            "用推荐版"
-                                        },
-                                    ),
-                                )
-                            }),
+                                },
+                            ),
                     )
                     .children(hints.into_iter().map(|(i, k, v)| {
                         row()
@@ -467,7 +479,7 @@ impl Desk {
                             .child(
                                 row()
                                     .gap(px(8.))
-                                    .when(npm, |d| {
+                                    .when(pkg.managed_npm, |d| {
                                         d.child(
                                             interactive(
                                                 "npm-mode",
@@ -498,9 +510,11 @@ impl Desk {
                                             ),
                                         )
                                     })
-                                    .when(!npm, |d| d.child(small("也可选择同版本本地包")))
+                                    .when(!pkg.managed_npm, |d| {
+                                        d.child(small("也可选择同版本本地包"))
+                                    })
                                     .child(gap())
-                                    .when(npm, |d| {
+                                    .when(pkg.npm_sources, |d| {
                                         d.child(
                                             interactive(
                                                 "source-choice",
@@ -641,7 +655,17 @@ impl Desk {
         };
         let mut card = home::frame()
             .gap(px(12.))
-            .child(card_header(I::SlidersHorizontal, "试用配置", hint))
+            .child(
+                card_header(I::SlidersHorizontal, "试用配置", hint).child(
+                    interactive("profile-source", Self::open_sources, cx)
+                        .aria_label("选择账号和密钥来源")
+                        .px(px(5.))
+                        .text_size(px(13.))
+                        .text_color(rgb(BLUE))
+                        .child("切换来源")
+                        .child(glyph(I::ArrowRight, 13.)),
+                ),
+            )
             .child(
                 row()
                     .gap(px(10.))
@@ -961,6 +985,7 @@ impl Desk {
         let m = &self.manager;
         let t = m.tool;
         let (label, detail, note, button) = match choice {
+            Pending::Source => return source_menu::render(t, m.mode, self.account.connected(), cx),
             Pending::Launch(review) => return review.render(t, cx),
             Pending::Answer(result) => return launch::answer(t, result, cx),
             Pending::Notes(form) => return form.render(cx),
@@ -1009,8 +1034,7 @@ impl Desk {
                 let Ok(pkg) = distribution::package_for(t, self.manager.channel) else {
                     return home::frame().child("未找到对应的安装包。");
                 };
-                let managed =
-                    source.is_none() && m.managed_npm && matches!(t, Tool::Claude | Tool::Codex);
+                let managed = source.is_none() && m.managed_npm && pkg.managed_npm;
                 let text = if let Some(path) = source {
                     format!(
                         "读取本地文件 {}",
@@ -1019,12 +1043,12 @@ impl Desk {
                 } else if managed {
                     format!(
                         "{} · 临时 Node 24 + npm 11 · 离线安装",
-                        self.sources_label()
+                        self.sources_label(&pkg)
                     )
                 } else {
                     format!(
                         "从 {} 下载约 {:.1} MiB",
-                        self.sources_label(),
+                        self.sources_label(&pkg),
                         pkg.bytes as f64 / 1048576.
                     )
                 };
@@ -1041,7 +1065,7 @@ impl Desk {
                     } else if !m.mode.manual() {
                         "仅安装到独立目录。空白或本次登录已核对的配置会同步示例账号，示例密钥不能调用模型。"
                     } else {
-                        "仅安装到独立目录，验证签名与版本。原有配置会保留。"
+                        "仅安装到独立目录，核对程序来源与版本。原有配置会保留。"
                     },
                     if !m.mode.manual() && self.account.connected() {
                         "安装并关联"
@@ -1182,6 +1206,7 @@ impl Desk {
             }
             Activity::Associate => "复检程序、核对分组与可用型号",
             Activity::Install => stage_label(stage, job.local),
+            Activity::Check if cfg!(target_os = "linux") => "复检文件摘要、架构和版本",
             Activity::Check => "复检程序文件、签名和版本",
             Activity::RemovePreview => "核对要移除的文件",
             Activity::Remove => "正在移除已确认的程序",

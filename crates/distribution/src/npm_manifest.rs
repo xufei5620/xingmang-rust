@@ -18,51 +18,92 @@ const BAD_LOCK: &str = "依赖锁文件中缺少有效的包记录、精确版�
 const BAD_DIRECT: &str = "依赖锁文件中的目标工具与官方安装清单不一致。";
 const DIFFERENT: &str = "下载源的完整依赖图、版本或 SHA-512 与官方源不一致。";
 
-/// npm's platform dependency is a real package for Claude, but an alias for
-/// Codex. Only the actual name and version identify the archive on the registry.
-pub(super) fn verify_native(spec: &Spec, parent: &[u8], native: &[u8]) -> Result<()> {
-    if (spec.os, spec.cpu, spec.target) != ("win32", "x64", "x86_64-pc-windows-msvc") {
-        return Err(BAD_PLATFORM);
-    }
-    let (main, dependency, package, version, selector) = match spec.tool {
-        Tool::Claude => {
-            let name = "@anthropic-ai/claude-code-win32-x64";
-            (
-                "@anthropic-ai/claude-code",
-                name,
-                name,
-                spec.version.clone(),
-                spec.version.clone(),
-            )
-        }
-        Tool::Codex => {
-            let name = "@openai/codex";
-            let version = format!("{}-win32-x64", spec.version);
-            let selector = format!("npm:{name}@{version}");
-            (name, "@openai/codex-win32-x64", name, version, selector)
-        }
+/// The archive target and the npm selectors must describe the same platform.
+/// Grok on Windows is a standalone executable, never an npm distribution.
+fn native_parent(spec: &Spec) -> Result<&'static str> {
+    let main = match spec.tool {
+        Tool::Claude => "@anthropic-ai/claude-code",
+        Tool::Codex => "@openai/codex",
+        Tool::Grok if spec.os != "win32" => "@xai-official/grok",
         _ => return Err(BAD_PLATFORM),
     };
-    if spec.package != package || spec.package_version != version {
+    let target = match (spec.os, spec.cpu, spec.tool) {
+        ("win32", "x64", _) => "x86_64-pc-windows-msvc",
+        ("darwin", "x64", _) => "x86_64-apple-darwin",
+        ("darwin", "arm64", _) => "aarch64-apple-darwin",
+        ("linux", "x64", Tool::Codex) => "x86_64-unknown-linux-musl",
+        ("linux", "arm64", Tool::Codex) => "aarch64-unknown-linux-musl",
+        ("linux", "x64", _) => "x86_64-unknown-linux-gnu",
+        ("linux", "arm64", _) => "aarch64-unknown-linux-gnu",
+        _ => return Err(BAD_PLATFORM),
+    };
+    if spec.target != target {
         return Err(BAD_PLATFORM);
     }
+    Ok(main)
+}
+
+// Grok's parent lists multiple platforms. Claude and Codex leave these fields
+// out. If a list is present, require a positive allowlist including this host.
+fn parent_allows(field: Option<&Value>, expected: &str, allowed: &[&str]) -> bool {
+    field.is_none_or(|field| {
+        field.as_array().is_some_and(|items| {
+            items.iter().any(|item| item == expected)
+                && items
+                    .iter()
+                    .all(|item| item.as_str().is_some_and(|s| allowed.contains(&s)))
+        })
+    })
+}
+
+fn single_value(field: &Value, expected: &str) -> bool {
+    field
+        .as_array()
+        .is_some_and(|items| items.as_slice() == [expected])
+}
+
+/// Claude and Grok use separately named packages. Codex's npm dependency is
+/// an alias for the parent package with a platform-specific release suffix.
+pub(super) fn verify_native(spec: &Spec, parent: &[u8], native: &[u8]) -> Result<()> {
+    let main = native_parent(spec)?;
+    let dependency = format!("{main}-{}-{}", spec.os, spec.cpu);
+    let selector = if spec.tool == Tool::Codex {
+        let version = format!("{}-{}-{}", spec.version, spec.os, spec.cpu);
+        if spec.package != main || spec.package_version != version {
+            return Err(BAD_PLATFORM);
+        }
+        format!("npm:{main}@{version}")
+    } else {
+        if spec.package != dependency || spec.package_version != spec.version {
+            return Err(BAD_PLATFORM);
+        }
+        spec.version.clone()
+    };
+
     let parent = release(parent, main, &spec.version)?;
-    if spec
-        .parent_integrity()
-        .is_some_and(|pin| parent["dist"]["integrity"] != pin)
-    {
+    if parent["dist"]["integrity"] != spec.parent_integrity().ok_or(BAD_RELEASE)? {
         return Err(BAD_RELEASE);
     }
-    if parent["optionalDependencies"][dependency].as_str() != Some(selector.as_str()) {
+    if parent["optionalDependencies"][dependency.as_str()] != selector
+        || parent["dependencies"].get(dependency.as_str()).is_some()
+        || !parent_allows(parent.get("os"), spec.os, &["darwin", "linux", "win32"])
+        || !parent_allows(parent.get("cpu"), spec.cpu, &["arm64", "x64"])
+        || parent.get("libc").is_some()
+    {
         return Err(BAD_PLATFORM);
     }
-    let native = release(native, package, &version)?;
-    if native["os"]
-        .as_array()
-        .is_none_or(|os| os.as_slice() != [spec.os])
-        || native["cpu"]
-            .as_array()
-            .is_none_or(|cpu| cpu.as_slice() != [spec.cpu])
+
+    let native = release(native, &spec.package, &spec.package_version)?;
+    // Only Claude's pinned GNU release declares libc in registry metadata.
+    // Codex (musl) and Grok (GNU) pin their ABI through the target and SRI.
+    let libc_matches = if spec.os == "linux" && spec.tool == Tool::Claude {
+        single_value(&native["libc"], "glibc")
+    } else {
+        native.get("libc").is_none()
+    };
+    if !single_value(&native["os"], spec.os)
+        || !single_value(&native["cpu"], spec.cpu)
+        || !libc_matches
         || native["dist"]["integrity"] != spec.integrity
         || native["dist"]["tarball"] != spec.url
     {
@@ -452,6 +493,158 @@ mod tests {
         let mut changed = native;
         changed["dist"]["integrity"] = json!(sri(9));
         assert!(verify_native(&spec, &bytes(&parent), &bytes(&changed)).is_err());
+    }
+
+    fn unix_documents(tool: Tool, os: &str, cpu: &str) -> (Spec, Value, Value) {
+        let platform = if os == "darwin" { "macos" } else { "linux" };
+        let arch = if cpu == "arm64" { "aarch64" } else { "x86_64" };
+        let spec = Spec::for_platform(tool, platform, arch).unwrap();
+        let (name, version) = match tool {
+            Tool::Claude => (CLAUDE, "2.1.347"),
+            Tool::Codex => (CODEX, PIN),
+            Tool::Grok => ("@xai-official/grok", "1.0.112"),
+            _ => unreachable!(),
+        };
+        let dependency = format!("{name}-{os}-{cpu}");
+        let selector = if tool == Tool::Codex {
+            format!("npm:@openai/codex@0.177.4-{os}-{cpu}")
+        } else {
+            version.to_owned()
+        };
+        let mut parent = json!({
+            "name": name, "version": version,
+            "dist": {
+                "integrity": spec.parent_integrity().unwrap(),
+                "tarball": tarball(OFFICIAL, name, version)
+            },
+            "optionalDependencies": { (dependency): selector }
+        });
+        if tool == Tool::Grok {
+            parent["os"] = json!(["darwin", "linux", "win32"]);
+            parent["cpu"] = json!(["arm64", "x64"]);
+            parent["dependencies"] = json!({"@iarna/toml": "^3.0.0"});
+        }
+        let mut native = json!({
+            "name": spec.package, "version": spec.package_version, "os": [os], "cpu": [cpu],
+            "dist": { "integrity": spec.integrity, "tarball": spec.url }
+        });
+        if tool == Tool::Claude && os == "linux" {
+            native["libc"] = json!(["glibc"]);
+        }
+        (spec, parent, native)
+    }
+
+    fn check(spec: &Spec, parent: &Value, native: &Value) -> Result<()> {
+        verify_native(spec, &bytes(parent), &bytes(native))
+    }
+
+    #[test]
+    fn accepts_all_pinned_unix_targets_and_checks_both_release_digests() {
+        for tool in [Tool::Claude, Tool::Codex, Tool::Grok] {
+            for os in ["darwin", "linux"] {
+                for cpu in ["x64", "arm64"] {
+                    let (mut spec, parent, native) = unix_documents(tool, os, cpu);
+                    check(&spec, &parent, &native).unwrap();
+                    let mut changed = parent.clone();
+                    changed["dist"]["integrity"] = json!(sri(3));
+                    assert_eq!(check(&spec, &changed, &native), Err(BAD_RELEASE));
+                    let mut changed = native.clone();
+                    changed["dist"]["integrity"] = json!(sri(4));
+                    assert_eq!(check(&spec, &parent, &changed), Err(BAD_PLATFORM));
+                    spec.target = match (os, cpu, tool) {
+                        ("linux", "x64", Tool::Codex) => "x86_64-unknown-linux-gnu",
+                        ("linux", _, Tool::Codex) => "aarch64-unknown-linux-gnu",
+                        ("linux", "x64", _) => "x86_64-unknown-linux-musl",
+                        ("linux", _, _) => "aarch64-unknown-linux-musl",
+                        (_, "x64", _) => "aarch64-apple-darwin",
+                        _ => "x86_64-apple-darwin",
+                    };
+                    assert_eq!(check(&spec, &parent, &native), Err(BAD_PLATFORM));
+                }
+            }
+        }
+        let standalone = Spec::for_platform(Tool::Grok, "windows", "x86_64").unwrap();
+        assert_eq!(verify_native(&standalone, b"", b""), Err(BAD_PLATFORM));
+    }
+
+    #[test]
+    fn checks_libc_presence_and_exact_single_platform_selectors() {
+        for tool in [Tool::Claude, Tool::Codex, Tool::Grok] {
+            for os in ["linux", "darwin"] {
+                let (spec, parent, native) = unix_documents(tool, os, "arm64");
+                for (key, value) in [
+                    ("os", json!([os, "win32"])),
+                    ("cpu", json!(["x64"])),
+                    ("libc", json!(["musl"])),
+                    ("libc", json!(["glibc", "musl"])),
+                    ("libc", json!("glibc")),
+                    ("libc", Value::Null),
+                ] {
+                    let mut changed = native.clone();
+                    changed[key] = value;
+                    assert_eq!(check(&spec, &parent, &changed), Err(BAD_PLATFORM));
+                }
+                let mut changed = native;
+                if os == "linux" && tool == Tool::Claude {
+                    changed.as_object_mut().unwrap().remove("libc");
+                } else {
+                    changed["libc"] = json!(["glibc"]);
+                }
+                assert_eq!(check(&spec, &parent, &changed), Err(BAD_PLATFORM));
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_wrong_unix_dependency_names_aliases_versions_and_parent_constraints() {
+        for (tool, dependency, bad_selector) in [
+            (
+                Tool::Claude,
+                "@anthropic-ai/claude-code-linux-x64",
+                "npm:@anthropic-ai/claude-code-linux-x64@2.1.347",
+            ),
+            (
+                Tool::Codex,
+                "@openai/codex-linux-x64",
+                "npm:@openai/codex@0.177.4-linux-arm64",
+            ),
+            (Tool::Grok, "@xai-official/grok-linux-x64", "1.0.113"),
+        ] {
+            let (spec, parent, native) = unix_documents(tool, "linux", "x64");
+            let selector = &parent["optionalDependencies"][dependency];
+            for (key, value) in [
+                ("os", json!(["darwin", "win32"])),
+                ("cpu", json!(["x64", "!x64"])),
+                ("libc", json!(["musl"])),
+                ("dependencies", json!({(dependency): "latest"})),
+                ("optionalDependencies", json!({(dependency): bad_selector})),
+                (
+                    "optionalDependencies",
+                    json!({(format!("{dependency}-musl")): selector}),
+                ),
+            ] {
+                let mut changed = parent.clone();
+                changed[key] = value;
+                assert_eq!(check(&spec, &changed, &native), Err(BAD_PLATFORM));
+            }
+            for (key, value) in [("name", json!(CLAUDE_WIN)), ("version", json!("0.0.1"))] {
+                let mut changed = native.clone();
+                changed[key] = value;
+                assert_eq!(check(&spec, &parent, &changed), Err(BAD_RELEASE));
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_a_validly_encoded_but_unpinned_parent_version() {
+        let (mut spec, mut parent, native) = unix_documents(Tool::Grok, "darwin", "x64");
+        spec.version = "99.99.99".into();
+        spec.package_version = spec.version.clone();
+        parent["version"] = json!(spec.version);
+        parent["dist"]["tarball"] = json!(tarball(OFFICIAL, "@xai-official/grok", &spec.version));
+        parent["optionalDependencies"][spec.package.as_str()] = json!(spec.version);
+        assert!(spec.parent_integrity().is_none());
+        assert_eq!(check(&spec, &parent, &native), Err(BAD_RELEASE));
     }
 
     fn lock(registry: &str) -> Value {

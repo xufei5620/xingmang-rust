@@ -19,7 +19,7 @@
 | TLS-009 | Codex 准备状态 | electron/system-scan-service.ts:1531 | 分别使 Node、npm、桌面端、CLI 探测失败，其余成功结果仍可见。向导将异常标为检测失败，不据此重装。 | 待迁移 |
 | TLS-010 | CLI 定位 | electron/tool-installation.test.ts:1452 | 分别准备托管安装、用户 npm、官方原生安装及不在 PATH 的本地命令，识别路径、版本、来源和卸载能力。工具不存在时不虚构已装路径。 | 待迁移 |
 | TLS-011 | npm 包定位 | electron/tool-installation.test.ts:955 | Windows 从 npm 入口、用户前缀及包目录定位实际 CLI，不为查根目录运行用户的 npm。包清单超限或入口不符时拒绝作为可执行命令。 | 待迁移 |
-| TLS-012 | macOS 原生副本 | electron/tool-installation.test.ts:373 | 对签名、版本清单或目录不符的 Codex 和 Grok 显示无法识别，不执行它们。提供安装星芒副本的入口，不覆盖无法安全还原的既有链接。 | 待迁移 |
+| TLS-012 | macOS 原生副本 | electron/tool-installation.test.ts:373 | 对签名、版本清单或目录不符的 Codex 和 Grok 显示无法识别，不执行它们。提供安装星芒副本的入口，不覆盖无法安全还原的既有链接。 | 部分实现 |
 | TLS-013 | 地区与来源 | electron/system-scan-service.test.ts:56 | 自动模式复用探测到的地区，首选探测失败时尝试备用来源并限制响应大小。指定镜像策略后按选择排序，手动刷新网络位置重新探测。 | 部分实现 |
 | TLS-014 | 离线查新 | electron/system-service.test.ts:956 | 模拟地区探测失败且无地区信息，保留已完成的版本结果，超时项标明此次未检查。已联网时正常等待，未安装工具跳过查新。 | 待迁移 |
 | TLS-015 | 单项查新 | electron/ipc/handlers/tools.ts#registerToolHandlers | 分别刷新各 CLI 和 Codex 桌面端，返回当前版、可用版、升级状态和失败原因。查新失败不可显示为已是最新版。 | 待迁移 |
@@ -77,8 +77,8 @@
 | TLS-057 | Windows 普通权限更新 | electron/system-service.in-place-update.test.ts:353 | 先在下载副本中核对平台包，未通过则原目录不变。开始写现用目录后拒绝取消，若转到另一来源重新下载则恢复可取消状态。 | 部分实现 |
 | TLS-058 | Windows Grok 来源 | electron/grok-installer.test.ts:628 | 优先取符合版本条件的星芒存储桶包，索引失效、版本不符或文件不合格时再试 xAI。指定版本回退仍须核对 xAI 发布者与程序版本，取消后不换源。 | 部分实现 |
 | TLS-059 | Windows Grok 恢复 | electron/grok-installer.test.ts:817 | 整体更新 grok、agent 与版本记录，替换至最终复检期间不接受取消。复检失败还原三项，模拟中断后下次安装应恢复未完成的事务。 | 部分实现 |
-| TLS-060 | macOS Grok | electron/cli-install-service.ts#inspectVerifiedDarwinGrokPostInstall | 从官方 npm 包安装后核对实际命令、签名、版本和受控副本。修复缺失或指向旧版的 agent 入口，不覆盖无关文件，复检失败恢复原有入口。 | 待迁移 |
-| TLS-061 | Linux Grok | electron/system-service.test.ts:3212 | 运行所需安装步骤后将实际程序与已核验的平台包逐字节比对，确认可从终端执行。内容不符则还原命令并报告失败。 | 待迁移 |
+| TLS-060 | macOS Grok | electron/cli-install-service.ts#inspectVerifiedDarwinGrokPostInstall | 从官方 npm 包安装后核对实际命令、签名、版本和受控副本。修复缺失或指向旧版的 agent 入口，不覆盖无关文件，复检失败恢复原有入口。 | 部分实现 |
+| TLS-061 | Linux Grok | electron/system-service.test.ts:3212 | 运行所需安装步骤后将实际程序与已核验的平台包逐字节比对，确认可从终端执行。内容不符则还原命令并报告失败。 | 部分实现 |
 | TLS-062 | 取消和进度 | electron/system-service.install-cancel.test.ts:158 | 排队中取消只移除该项，下载中取消停止当前请求且不再换源。环境准备、提交及收尾等不可取消时说明原因，等待实际任务结束再显示最终状态。 | 部分实现 |
 | TLS-063 | 安装后关联 | src/renderer-v2/features/tools/useToolInstall.tsx:273 | 安装成功后在同一任务内关联当前账号并复检。期间换账号或退出时不沿用旧账号写入，密钥未写成则只报告程序安装结果。 | 部分实现 |
 | TLS-064 | 终检重试 | src/renderer-v2/features/tools/useToolInstall.tsx:265 | 让安装本身成功、首页刷新失败，显示已安装但状态尚未获取。重试只触发重新检测，不能再启动安装器或误报已经还原。 | 待迁移 |
@@ -106,12 +106,12 @@
 | TLS-076 | 启动前核对 | src/renderer-v2/features/tools/useToolLaunch.ts:118 | 从首页、托盘和快捷键打开前检查探测结果、安装和配置。尚未安装或检测失败给出相应原因，未连接引导配置，损坏文件优先给修复入口。 | 待迁移 |
 | TLS-077 | 等待账号同步 | src/renderer-v2/features/tools/useToolLaunch.ts:91 | 点击正在更换密钥的工具后仅该工具等待，关联成功重读配置并自动打开，失败或超过三分钟提示重试。期间切换账号则旧请求失效。 | 待迁移 |
 | TLS-078 | 工作目录选择 | electron/ipc/handlers/launch.ts:219 | 用户可选择目录或新建项目。首次自动创建失败则解释并弹出选择器，先前已创建但没打开成功时重用该目录。关闭选择器不启动。 | 部分实现 |
-| TLS-079 | 新建目录回退 | electron/documents-fallback.test.ts:211 | 优先在文档目录新建项目。创建或试写因权限受阻时改在用户目录创建并告知位置，清掉本次生成的空目录。磁盘满时保留原错误，不悄悄换盘。 | 待迁移 |
+| TLS-079 | 新建目录回退 | electron/documents-fallback.test.ts:211 | 优先在文档目录新建项目。创建或试写因权限受阻时改在用户目录创建并告知位置，清掉本次生成的空目录。磁盘满时保留原错误，不悄悄换盘。 | 部分实现 |
 | TLS-080 | 记住目录 | src/renderer-v2/features/tools/useToolLaunch.ts:321 | 首页、托盘和数字快捷键使用相同的已选项目，可另选或新建。旧目录已删除时提示后回到选择器，macOS 访问受限时提示授权，不误报目录消失。 | 待迁移 |
 | TLS-081 | 敏感目录 | electron/workspace-guard.test.ts:204 | 选主目录、盘根、桌面、系统目录或工具配置目录时先说明影响，可新建、更换或继续。系统及工具配置目录每次确认且不记住，普通项目不重复询问。 | 部分实现 |
 | TLS-082 | 启动目录防护 | electron/provider-launch-service.ts:460 | 确认继续在敏感目录打开时，不自动添加目录信任或生成项目说明。普通目录若带有 Claude 项目设置或无法确定其内容，则保留 Claude 自己的信任提示。 | 部分实现 |
-| TLS-083 | 项目说明 | electron/provider-launch-service.ts:504 | 普通项目无 CLAUDE.md、AGENTS.md、GEMINI.md 且未生成过时，写入一次中文 AGENTS.md。用户已删或自带说明时不覆盖，生成失败仍可打开。 | 待迁移 |
-| TLS-084 | 目录可写性 | electron/ipc/handlers/launch.ts:361 | Windows 在受保护目录试写遭拒时提供另选、新建或继续，取消后不报已打开。只读磁盘仍可打开并提示只读，探测超时不冒充权限错误。 | 待迁移 |
+| TLS-083 | 项目说明 | electron/provider-launch-service.ts:504 | 普通项目无 CLAUDE.md、AGENTS.md、GEMINI.md 且未生成过时，写入一次中文 AGENTS.md。用户已删或自带说明时不覆盖，生成失败仍可打开。 | 部分实现 |
+| TLS-084 | 目录可写性 | electron/ipc/handlers/launch.ts:361 | Windows 在受保护目录试写遭拒时提供另选、新建或继续，取消后不报已打开。只读磁盘仍可打开并提示只读，探测超时不冒充权限错误。 | 部分实现 |
 | TLS-085 | 非 Windows 只读项目 | electron/provider-launch-service.ts:702 | macOS、Linux 的普通项目不可写时仍打开工具并在首页提示，试写后不遗留文件。敏感目录已提示过时不额外探写。 | 待迁移 |
 | TLS-086 | 工作区配置覆盖 | electron/workspace-config-overrides.test.ts:227 | 分别载入 Claude 项目或管理员设置、Codex 项目设置，提示可能覆盖当前账号的项及对应处理方式。仅记录字段名，不暴露字段值，不改项目设置。 | 部分实现 |
 | TLS-087 | 启动去重 | electron/system-service.test.ts:4278 | 相同工具、目录和模式连点只开一次，目录或模式变化不并为同一次。等待选择目录或排队时换账号，旧请求不得打开工具。 | 部分实现 |

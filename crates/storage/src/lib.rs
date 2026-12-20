@@ -9,6 +9,7 @@ mod backup;
 pub mod drafts;
 mod local;
 pub mod profile_tx;
+pub mod project_write;
 mod projects;
 pub mod tools;
 
@@ -166,6 +167,15 @@ pub fn create_picture(path: &Path, picture: &xingmang_media::Picture) -> Result<
 /// A conversation export can only create a new Markdown file. It can never
 /// rotate a canvas backup, overwrite a selected source or follow a link.
 pub fn create_markdown(path: &Path, content: &str) -> Result<()> {
+    create_markdown_checked(path, content, || true)
+}
+
+/// Recheck the caller's selection after staging and before the no-clobber commit.
+pub fn create_markdown_checked(
+    path: &Path,
+    content: &str,
+    current: impl FnOnce() -> bool,
+) -> Result<()> {
     const LIMIT: usize = 16 * 1024 * 1024;
     if !path
         .extension()
@@ -180,14 +190,22 @@ pub fn create_markdown(path: &Path, content: &str) -> Result<()> {
         return Err(StorageError::TooLarge(LIMIT));
     }
     local::parent(path)?;
-    create(path, content.as_bytes())
+    create_checked(path, content.as_bytes(), current)
 }
 
 fn create(path: &Path, bytes: &[u8]) -> Result<()> {
+    create_checked(path, bytes, || true)
+}
+
+fn create_checked(path: &Path, bytes: &[u8], current: impl FnOnce() -> bool) -> Result<()> {
     if local::exists(path)? {
         return Err(StorageError::AlreadyExists);
     }
-    install(stage(path, bytes)?, path, false).map(drop)
+    let staged = stage(path, bytes)?;
+    if !current() {
+        return Err(StorageError::Conflict);
+    }
+    install(staged, path, false).map(drop)
 }
 
 /// Pass None for a new file or Save As. For an update, pass the exact bytes
