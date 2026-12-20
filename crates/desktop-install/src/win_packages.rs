@@ -1,6 +1,8 @@
-//! Current-user MSIX registration only. No other accounts, process inventory,
-//! filesystem search or launch. A version is not authorization to deploy a package.
+//! Current-user Windows packages. Probing MSIX registration never launches an app.
+//! An inventory version cannot authorize a deployment.
 use xingmang_tool_planner::Tool;
+#[cfg(any(windows, test))]
+pub(crate) mod google_add;
 #[cfg(any(windows, test))]
 pub(crate) mod msix_add;
 

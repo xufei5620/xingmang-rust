@@ -37,7 +37,9 @@ pub(super) fn confirm(tool: Tool, receipt: &Verified, cx: &Context<Desk>) -> Div
             GREY,
         ));
     let detail = div().child(confirm_detail(is_macos));
-    let notes = stack().gap(px(5.0)).children(NOTES.into_iter().map(small));
+    let notes = stack()
+        .gap(px(5.0))
+        .children(install_notes(is_macos, tool).into_iter().map(small));
     let actions = wrap_row(9.0)
         .child(control(
             interactive("first-install-confirm", Desk::approve_tool, cx),
@@ -173,6 +175,14 @@ const NOTES: [&str; 4] = [
     "交给系统安装前可取消。开始安装后请等待系统确认结果。",
 ];
 
+fn install_notes(macos: bool, tool: Tool) -> [&'static str; 4] {
+    let mut notes = NOTES;
+    if !macos && tool == Tool::AntigravityDesktop {
+        notes[1] = "将运行 Google 的静默安装程序，可能创建快捷方式、注册更新程序或打开应用。";
+    }
+    notes
+}
+
 fn step_states_at(idx: usize, attention: bool) -> [StepState; 5] {
     std::array::from_fn(|i| match (attention, i.cmp(&idx)) {
         (true, Ordering::Equal) => StepState::Cancelling,
@@ -259,6 +269,10 @@ mod tests {
         assert!(can_request_install(Mode::Ready));
         assert!(confirm_detail(true).contains("~/Applications"));
         assert!(confirm_detail(false).contains("当前用户"));
+        use super::{Tool, install_notes};
+        assert!(install_notes(false, Tool::AntigravityDesktop)[1].contains("静默安装"));
+        assert!(!install_notes(true, Tool::AntigravityDesktop)[1].contains("静默安装"));
+        assert!(!install_notes(false, Tool::CodexDesktop)[1].contains("静默安装"));
     }
     #[test]
     fn cleanup_and_native_handoff_never_offer_cancel_or_claim_success() {

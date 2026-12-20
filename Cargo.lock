@@ -8957,6 +8957,7 @@ dependencies = [
  "tempfile",
  "uuid",
  "windows 0.62.2",
+ "windows-sys 0.61.2",
  "xingmang-account-core",
  "xingmang-cli-config",
  "xingmang-distribution",

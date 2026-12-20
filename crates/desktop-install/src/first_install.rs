@@ -76,12 +76,12 @@ pub struct Outcome {
 }
 
 pub fn supported(tool: Tool) -> bool {
-    preview::current(tool).is_some()
-        && match tool {
-            Tool::CodexDesktop | Tool::ClaudeDesktop => cfg!(any(windows, target_os = "macos")),
-            Tool::AntigravityDesktop => cfg!(target_os = "macos"),
-            _ => false,
-        }
+    cfg!(any(windows, target_os = "macos"))
+        && matches!(
+            tool,
+            Tool::CodexDesktop | Tool::ClaudeDesktop | Tool::AntigravityDesktop
+        )
+        && preview::current(tool).is_some()
 }
 
 pub struct Request<'a> {
@@ -175,34 +175,46 @@ impl Request<'_> {
         _: impl Fn() -> Result<()>,
         _: &mut impl FnMut(Stage),
     ) -> Result<Outcome> {
-        use crate::win_packages::msix_add::{Failure, add};
+        use crate::win_packages::{google_add, msix_add};
         let mut reason = None;
-        let result = add(
-            self.tool,
-            file,
-            &self.verified.version,
-            self.stop,
-            || match approve() {
-                Ok(()) => true,
-                Err(e) => {
-                    reason = Some(e);
-                    false
-                }
-            },
-        );
+        let seal = || match approve() {
+            Ok(()) => true,
+            Err(e) => {
+                reason = Some(e);
+                false
+            }
+        };
+        let expected = &self.verified.version;
+        let google = self.tool == Tool::AntigravityDesktop;
+        let final_state = if google {
+            match google_add::add(self.tool, file, expected, self.stop, seal) {
+                Ok(version) => Ok((version, false)),
+                Err(google_add::Failure::InstalledNeedsCleanup) => Ok((expected.clone(), true)),
+                Err(google_add::Failure::Cancelled) => Err(CANCELLED),
+                Err(error) => Err(error.message()),
+            }
+        } else {
+            match msix_add::add(self.tool, file, expected, self.stop, seal) {
+                Ok(version) => Ok((version, false)),
+                Err(msix_add::Failure::InstalledNeedsCleanup) => Ok((expected.clone(), true)),
+                Err(msix_add::Failure::Cancelled) => Err(CANCELLED),
+                Err(error) => Err(error.message()),
+            }
+        };
         if let Some(reason) = reason {
             return Err(reason);
         }
-        let (version, cleanup_pending) = match result {
-            Ok(v) => (v, false),
-            Err(Failure::InstalledNeedsCleanup) => (self.verified.version.clone(), true),
-            Err(e) => return Err(e.message()),
-        };
-        if version != self.verified.version {
+        let (version, cleanup_pending) = final_state?;
+        if &version != expected {
             return Err(UNCONFIRMED);
         }
+        let installed = if google {
+            Installed::Verified(version)
+        } else {
+            Installed::Registered(version)
+        };
         Ok(Outcome {
-            installed: Installed::Registered(version),
+            installed,
             cleanup_pending,
         })
     }
