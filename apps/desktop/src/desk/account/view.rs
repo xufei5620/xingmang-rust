@@ -3,7 +3,7 @@ use super::*;
 
 const MASK: &str = "••••••••";
 
-fn panel() -> Div {
+pub(super) fn panel() -> Div {
     stack()
         .min_w_0()
         .rounded(px(13.))
@@ -34,6 +34,7 @@ impl Desk {
         let content = match a.page {
             Screen::Legal(doc) => self.legal_page(doc, cx),
             Screen::Profile => self.profile_page(width, cx),
+            Screen::Billing => self.billing_page(width, cx),
             Screen::Login | Screen::Register if a.ask => self.confirm_agreement(cx),
             _ => self.account_form(width, cx),
         };
@@ -63,8 +64,16 @@ impl Desk {
             .child(content)
     }
 
-    fn account_action(&self, id: &'static str, action: Do, cx: &Context<Self>) -> Stateful<Div> {
-        if self.account.busy {
+    pub(super) fn account_action(
+        &self,
+        id: impl Into<ElementId>,
+        action: Do,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        if self.account.busy
+            || (self.account.billing.loading()
+                && !matches!(action, Do::Billing(billing::Action::Back) | Do::Logout))
+        {
             return row()
                 .id(id)
                 .gap(px(8.))
@@ -157,7 +166,7 @@ impl Desk {
                     ));
                 ("账号登录", I::Lock, hint)
             }
-            Screen::Legal(_) | Screen::Profile => unreachable!(),
+            Screen::Legal(_) | Screen::Profile | Screen::Billing => unreachable!(),
         };
         let aside = stack()
             .w(px((width * 0.33).min(335.)))
@@ -456,6 +465,12 @@ impl Desk {
             .gap(px(10.))
             .child(heading("个人资料"))
             .child(gap())
+            .child(control(
+                self.account_action("account-usage", Do::Billing(billing::Action::Open), cx),
+                I::ChartColumn,
+                "用量账单",
+                true,
+            ))
             .child(control(
                 self.account_action("account-refresh", Do::Refresh, cx),
                 I::Activity,

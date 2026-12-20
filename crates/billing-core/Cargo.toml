@@ -1,0 +1,8 @@
+[package]
+name = "xingmang-billing-core"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+jiff = "=0.2.46"

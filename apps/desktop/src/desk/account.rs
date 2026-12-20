@@ -14,10 +14,12 @@ use xingmang_account_service::{
 use zeroize::Zeroizing;
 
 mod actions;
+mod billing;
 mod document;
 mod jobs;
 #[cfg(feature = "ui-tests")]
 pub(super) mod probe;
+mod receipt;
 mod view;
 use jobs::Job;
 
@@ -27,6 +29,7 @@ pub(super) enum Screen {
     Register,
     Factor,
     Profile,
+    Billing,
     Legal(Legal),
 }
 
@@ -49,6 +52,8 @@ pub(super) enum Do {
     Return,
     Refresh,
     RetryDoc,
+    Billing(billing::Action),
+    CopyRequest,
 }
 
 const SAMPLE_EMAIL: &str = "preview@example.test";
@@ -180,6 +185,7 @@ pub(super) struct Panel {
     login_rev: u64,
     email_rev: u64,
     generation: u64,
+    billing: billing::Billing,
 }
 
 impl Panel {
@@ -228,6 +234,7 @@ impl Panel {
             login_rev: 0,
             email_rev: 0,
             generation: 0,
+            billing: billing::Billing::default(),
         }
     }
 
@@ -242,20 +249,22 @@ impl Panel {
         }
     }
     pub(super) fn composing(&self, cx: &App) -> bool {
-        self.editable()
-            && self
-                .fields
-                .inputs()
-                .iter()
-                .any(|f| f.read(cx).is_composing())
+        self.billing.composing(cx)
+            || (self.editable()
+                && self
+                    .fields
+                    .inputs()
+                    .iter()
+                    .any(|f| f.read(cx).is_composing()))
     }
     pub(super) fn editing(&self, w: &Window, cx: &App) -> bool {
-        self.editable()
-            && self
-                .fields
-                .inputs()
-                .iter()
-                .any(|f| f.read(cx).focus_handle(cx).is_focused(w))
+        self.billing.editing(w, cx)
+            || (self.editable()
+                && self
+                    .fields
+                    .inputs()
+                    .iter()
+                    .any(|f| f.read(cx).focus_handle(cx).is_focused(w)))
     }
     fn now(&self) -> u64 {
         self.started.elapsed().as_millis() as u64
@@ -287,6 +296,7 @@ impl Panel {
         self.page = page;
         self.generation = self.generation.wrapping_add(1);
         self.expiry_timer = None;
+        self.billing = billing::Billing::default();
         self.step = None;
         self.backup = false;
         self.ask = false;
@@ -331,6 +341,11 @@ impl Desk {
             cx.notify();
             return false;
         }
+        if self.account.page == Screen::Billing {
+            self.account.billing.exit();
+            self.account.page = Screen::Profile;
+            self.account.notice = None;
+        }
         if self.account.page != Screen::Profile {
             self.account.reset_form(Screen::Login, w, cx);
         }
@@ -340,6 +355,7 @@ impl Desk {
     pub(super) fn account_back(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
         let do_it = match self.account.page {
             Screen::Legal(_) => Do::Return,
+            Screen::Billing => Do::Billing(billing::Action::Back),
             _ if self.account.ask => Do::Decline,
             Screen::Register | Screen::Factor => Do::OpenLogin,
             _ => return false,

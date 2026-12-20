@@ -6,6 +6,7 @@ pub enum Failure {
     Stale,
     Busy,
     WrongRealm,
+    InvalidUsageFilter,
     InvalidIdentifier,
     MissingLogin,
     EmailOnly,
@@ -76,9 +77,9 @@ impl Failure {
             WebsiteRequired | RegistrationOnWebsite => Remedy::OpenWebsite,
             FactorExpired | SessionLost | UnknownAccount | AutoLoginFailed => Remedy::SignInAgain,
             Network | Timeout | Dns | RegistrationNotReady | Unknown => Remedy::Retry,
-            UsernameTaken | InvalidIdentifier | MissingLogin | EmailOnly | InvalidFactor
-            | InvalidBackup | IncorrectFactor | InvalidEmail | InvalidRecoveryEmail
-            | MailRejected => Remedy::EditInput,
+            UsernameTaken | InvalidUsageFilter | InvalidIdentifier | MissingLogin | EmailOnly
+            | InvalidFactor | InvalidBackup | IncorrectFactor | InvalidEmail
+            | InvalidRecoveryEmail | MailRejected => Remedy::EditInput,
         }
     }
 
@@ -88,6 +89,7 @@ impl Failure {
             Stale => "此操作已经失效",
             Busy => "正在处理，请稍候",
             WrongRealm => "此版本不支持该账号，请检查登录来源",
+            InvalidUsageFilter => "筛选条件无效，请检查日期、编号和筛选类型",
             InvalidIdentifier => "账号格式不正确，请检查后重试",
             MissingLogin => "请输入账号和密码",
             EmailOnly => "历史账号请使用注册邮箱登录",

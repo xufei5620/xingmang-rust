@@ -18,8 +18,12 @@ mod sample;
 mod transport;
 use zeroize::Zeroizing;
 
+pub mod details;
+pub mod filters;
 mod registration;
 mod reply;
+pub mod reports;
+mod subscriptions;
 pub use registration::Signup;
 
 pub(crate) struct Bearer {
@@ -95,7 +99,8 @@ pub struct SecondStep {
 /// cannot be cloned, serialized, formatted, or handed to the canvas.
 pub struct Session {
     owner: Client,
-    auth: Option<Bearer>,
+    auth: Option<Arc<Bearer>>,
+    active: Option<Arc<()>>,
     profile: Profile,
 }
 
@@ -273,7 +278,8 @@ impl Client {
         };
         Ok(Session {
             owner: self.clone(),
-            auth: Some(auth),
+            auth: Some(Arc::new(auth)),
+            active: Some(Arc::new(())),
             profile,
         })
     }
@@ -385,6 +391,7 @@ impl Session {
                 Ok(())
             }
             Err(e @ (Failure::SessionLost | Failure::Restricted)) => {
+                self.active = None;
                 if let Some(stale) = self.auth.take() {
                     self.owner.close(&stale);
                 }
@@ -395,6 +402,7 @@ impl Session {
     }
     /// Consume the local state even if a server-side logout cannot be confirmed.
     pub fn sign_out(mut self) -> bool {
+        self.active = None;
         self.auth.take().is_none_or(|a| self.owner.close(&a))
     }
 }
@@ -403,6 +411,7 @@ impl Drop for Session {
     fn drop(&mut self) {
         // A login completed after the window closed. Never block the GPUI
         // thread on network I/O and never close a newer account's session.
+        self.active = None;
         if let Some(auth) = self.auth.take()
             && auth.account.realm() == Realm::Xingmang
         {

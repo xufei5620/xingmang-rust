@@ -31,9 +31,16 @@ impl Desk {
                     | Do::ReloadPolicy
             ),
             Screen::Factor => matches!(cmd, Do::Backup | Do::Verify | Do::OpenLogin),
-            Screen::Profile => matches!(cmd, Do::Logout | Do::Refresh),
+            Screen::Profile => matches!(
+                cmd,
+                Do::Logout | Do::Refresh | Do::Billing(billing::Action::Open)
+            ),
+            Screen::Billing => matches!(cmd, Do::Billing(_) | Do::CopyRequest | Do::Logout),
         };
-        if !allowed {
+        if !allowed
+            || (self.account.billing.loading()
+                && !matches!(cmd, Do::Billing(billing::Action::Back) | Do::Logout))
+        {
             return;
         }
         self.account.notice = None;
@@ -197,6 +204,8 @@ impl Desk {
                 let session = a.session.take().ok_or(Failure::SessionLost)?;
                 self.run_account(Job::Refresh(session), w, cx);
             }
+            Do::Billing(act) => self.billing_action(act, w, cx)?,
+            Do::CopyRequest => self.copy_request(cx),
             Do::Logout => self.start_logout(w, cx),
         }
         Ok(())
@@ -264,6 +273,8 @@ impl Desk {
 
     pub(super) fn start_logout(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(session) = self.account.session.take() {
+            self.account.billing = billing::Billing::default();
+            self.account.page = Screen::Profile;
             self.account.flow.sign_out();
             self.run_account(Job::Logout(session), w, cx);
         }

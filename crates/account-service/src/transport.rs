@@ -1,6 +1,6 @@
 //! Fixed operations only. None of the destinations, paths or headers come
 //! from a project, a CLI configuration or a server-supplied URL.
-use super::{Bearer, Legal};
+use super::{Bearer, Legal, reports::ReportKind};
 use xingmang_account_core::{Failure, Realm};
 use xingmang_route_policy::Line;
 use zeroize::Zeroizing;
@@ -28,6 +28,7 @@ pub(super) enum Call<'a> {
     Login(Body),
     Verify(Body),
     User(&'a Bearer),
+    Report(&'a Bearer, ReportKind),
     Logout(&'a Bearer),
     Legal(Legal),
     Status,
@@ -40,12 +41,13 @@ impl Call<'_> {
     // must be rejected even when the client's public method already checked.
     pub(super) fn path(&self, realm: Realm) -> Result<&'static str, Failure> {
         use Realm::*;
-        if let Self::User(auth) | Self::Logout(auth) = self
+        if let Self::User(auth) | Self::Logout(auth) | Self::Report(auth, _) = self
             && auth.account.realm() != realm
         {
             return Err(Failure::WrongRealm);
         }
         Ok(match (realm, self) {
+            (_, Self::Report(_, kind)) => kind.path(realm)?,
             (Xingmang, Self::Login(_)) => "/api/user/login",
             (Xingmang, Self::Verify(_)) => "/api/user/login/2fa",
             (Xingmang, Self::User(_)) => "/api/user/self",
@@ -83,7 +85,7 @@ impl Call<'_> {
             Self::Mail(v) if v.len() > 320 || v.chars().any(char::is_control) => {
                 Err(Failure::InvalidEmail)
             }
-            Self::User(v) | Self::Logout(v)
+            Self::User(v) | Self::Logout(v) | Self::Report(v, _)
                 if v.token.is_empty()
                     || v.token.len() > 8192
                     || !v.token.bytes().all(|b| b.is_ascii_graphic()) =>
@@ -125,8 +127,14 @@ mod tls {
         let path = call.path(route.realm)?;
         let mut url =
             Url::parse(&format!("https://{}{path}", route.host())).map_err(|_| Failure::Network)?;
-        if let Call::Mail(email) = call {
-            url.query_pairs_mut().append_pair("email", email);
+        let pairs = match call {
+            Call::Mail(email) => vec![("email", (*email).to_owned())],
+            Call::Report(_, kind) => kind.pairs(),
+            _ => Vec::new(),
+        };
+        if !pairs.is_empty() {
+            url.query_pairs_mut()
+                .extend_pairs(pairs.iter().map(|(name, value)| (*name, value.as_str())));
         }
         if url.scheme() != "https"
             || url.host_str() != Some(route.host())
@@ -135,7 +143,8 @@ mod tls {
             || url.password().is_some()
             || url.fragment().is_some()
             || url.path() != path
-            || (url.query().is_some() != matches!(call, Call::Mail(_)))
+            || (url.query().is_none() != pairs.is_empty())
+            || url.as_str().len() > 8192
         {
             return Err(Failure::Network);
         }
@@ -218,7 +227,7 @@ mod tls {
                 .map_err(network)?;
             let mut request = if matches!(
                 &call,
-                Call::User(_) | Call::Legal(_) | Call::Mail(_) | Call::Status
+                Call::User(_) | Call::Legal(_) | Call::Mail(_) | Call::Status | Call::Report(..)
             ) {
                 client.get(url)
             } else {
@@ -232,7 +241,7 @@ mod tls {
                         .header(CONTENT_TYPE, "application/json")
                         .body(HttpBody::sized(Upload { body, offset: 0 }, len));
                 }
-                Call::User(auth) | Call::Logout(auth) => {
+                Call::User(auth) | Call::Logout(auth) | Call::Report(auth, _) => {
                     let secret = Zeroizing::new(format!("Bearer {}", auth.token.as_str()));
                     let mut h = HeaderValue::from_bytes(secret.as_bytes())
                         .map_err(|_| Failure::SessionLost)?;

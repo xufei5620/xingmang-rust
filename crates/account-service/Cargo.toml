@@ -10,10 +10,12 @@ https = ["dep:reqwest"]
 sample = []
 
 [dependencies]
+base64 = "=0.22.1"
 xingmang-account-core.workspace = true
+xingmang-billing-core.workspace = true
 xingmang-route-policy.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 zeroize.workspace = true
 time = { version = "0.3", default-features = false, features = ["parsing"] }
 reqwest = { version = "=0.12.28", optional = true, default-features = false, features = ["blocking", "rustls-tls-webpki-roots"] }

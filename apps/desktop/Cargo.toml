@@ -12,6 +12,7 @@ ui-tests = ["dep:png", "dep:image", "gpui/test-support", "gpui-kit/test-support"
 
 [dependencies]
 xingmang-account-core.workspace = true
+xingmang-billing-core.workspace = true
 xingmang-account-service = { workspace = true, features = ["sample"] }
 zeroize.workspace = true
 xingmang-route-policy.workspace = true

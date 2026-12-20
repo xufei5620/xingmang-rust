@@ -129,6 +129,7 @@ impl Exchange for Script {
                 assert_eq!(path, "/api/privacy-policy");
                 Privacy
             }
+            Call::Report(..) => panic!("a dashboard request must be explicitly initiated"),
             Call::Status => {
                 assert_eq!(path, "/api/status");
                 Status
@@ -484,9 +485,13 @@ fn locally_expired_sessions_cannot_query_a_profile() {
         ],
         |client| {
             let mut session = signed_in(&client);
-            session.auth.as_mut().unwrap().expires_at_ms = Some(u64::MAX);
+            Arc::get_mut(session.auth.as_mut().unwrap())
+                .unwrap()
+                .expires_at_ms = Some(u64::MAX);
             assert!(session.remaining().unwrap() > std::time::Duration::from_secs(60));
-            session.auth.as_mut().unwrap().expires_at_ms = Some(0);
+            Arc::get_mut(session.auth.as_mut().unwrap())
+                .unwrap()
+                .expires_at_ms = Some(0);
             assert_eq!(session.remaining(), Some(std::time::Duration::ZERO));
             assert!(session.expired());
             assert_eq!(session.refresh_profile(), Err(Failure::SessionLost));

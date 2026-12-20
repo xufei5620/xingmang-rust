@@ -8725,13 +8725,22 @@ version = "0.1.0-dev.1"
 name = "xingmang-account-service"
 version = "0.1.0-dev.1"
 dependencies = [
+ "base64 0.22.1",
  "reqwest",
  "serde",
  "serde_json",
  "time",
  "xingmang-account-core",
+ "xingmang-billing-core",
  "xingmang-route-policy",
  "zeroize",
+]
+
+[[package]]
+name = "xingmang-billing-core"
+version = "0.1.0-dev.1"
+dependencies = [
+ "jiff 0.2.46",
 ]
 
 [[package]]
@@ -8764,6 +8773,7 @@ dependencies = [
  "tempfile",
  "xingmang-account-core",
  "xingmang-account-service",
+ "xingmang-billing-core",
  "xingmang-canvas-core",
  "xingmang-canvas-ui",
  "xingmang-flow",

@@ -76,14 +76,14 @@
 | ACC-070 | 星芒公告已读记录 | electron/announcement-read-store.test.ts:20 | 两账号分别阅读不同公告并重启，同账号保留已读，另一账号不受影响。并发合并不丢条目，每账号只保留最近 200 个不同标记。 | 待迁移 |
 | ACC-071 | 历史站公告回执 | electron/sub2api-relay-backend.test.ts:189 | 登录历史账号后打开单条未读公告，只确认当前列表中所选条目。发送失败保留未读以便重试，登出、换号或新版公告到达后丢弃旧回执。 | 待迁移 |
 | ACC-072 | 公告图片 | electron/announcement-image.test.ts:101 | 加载本站有效图片时无账号凭据，同图并发读取共享结果。异站、重定向、网页、超限或损坏文件不展示，失败后下次打开可重新加载。 | 待迁移 |
-| ACC-073 | 余额换算 | electron/new-api-client.test.ts:1594 | 变更星芒站的额度换算单位后刷新，按实时额度除以单位显示金额。缺失金额或换算单位时不得伪造余额为零。 | 待迁移 |
+| ACC-073 | 余额换算 | electron/new-api-client.test.ts:1594 | 变更星芒站的额度换算单位后刷新，按实时额度除以单位显示金额。缺失金额或换算单位时不得伪造余额为零。 | 部分实现 |
 | ACC-074 | 历史站美元余额 | electron/sub2api-relay-backend.test.ts:724 | 给历史账号设置带小数的原生美元余额，个人中心与首页应显示同一数值，不能套用星芒站额度单位再次换算。 | 部分实现 |
 | ACC-075 | 共享余额刷新 | src/renderer-v2/features/app/balance-store.test.ts:49 | 多处同时显示余额仅共用一次查询。前台聚焦时每分钟刷新，隐藏或失焦时每十分钟，返回窗口及时刷新，手动刷新可绕过五秒复用期。 | 待迁移 |
 | ACC-076 | 余额变更通知 | src/renderer-v2/features/app/balance-store.test.ts:137 | 在余额查询期间模拟支付完成，应补读一次。连续生成完成在两秒内合并刷新，忽略其他账号的活动，隐藏期间的刷新在返回时补做。 | 待迁移 |
 | ACC-077 | 余额异常和换号 | src/renderer-v2/features/app/balance-store.test.ts:115 | 模拟读取失败，保留上次金额和更新时间并提示，恢复后清除错误。切号或退出立即清理旧余额，旧请求晚到不回填。 | 部分实现 |
-| ACC-078 | 可用天数估算 | src/renderer-v2/features/app/balance-runway.test.ts:12 | 用已知七日花费、余额和有效订阅核对估算天数。只用订阅时排除钱包，考虑有效期和周期重置，未读取订阅或不限量时不误报低余额。 | 待迁移 |
-| ACC-079 | 低余额提示 | src/renderer-v2/features/app/balance-runway.test.ts:63 | 有用量记录时预计不足七天给低余额提示，无记录时按 5 美元阈值判断。可用订阅未读完前保持中性，确认余额与可用订阅均耗尽后明确提示。 | 待迁移 |
-| ACC-080 | 订阅概览 | src/renderer-v2/features/account/account-center.test.ts:105 | 输入多份有效和过期订阅，显示有效期结束最晚的方案、用量与临期提示。历史站按最紧张的额度周期展示，钱包优先级变化不隐藏已有订阅。 | 待迁移 |
+| ACC-078 | 可用天数估算 | src/renderer-v2/features/app/balance-runway.test.ts:12 | 用已知七日花费、余额和有效订阅核对估算天数。只用订阅时排除钱包，考虑有效期和周期重置，未读取订阅或不限量时不误报低余额。 | 部分实现 |
+| ACC-079 | 低余额提示 | src/renderer-v2/features/app/balance-runway.test.ts:63 | 有用量记录时预计不足七天给低余额提示，无记录时按 5 美元阈值判断。可用订阅未读完前保持中性，确认余额与可用订阅均耗尽后明确提示。 | 部分实现 |
+| ACC-080 | 订阅概览 | src/renderer-v2/features/account/account-center.test.ts:105 | 输入多份有效和过期订阅，显示有效期结束最晚的方案、用量与临期提示。历史站按最紧张的额度周期展示，钱包优先级变化不隐藏已有订阅。 | 部分实现 |
 | ACC-081 | 订阅缓存 | src/renderer-v2/features/app/subscription-cache.test.ts:53 | 购买成功立即重读，购买前的迟到结果不覆盖新状态。首次读取失败显示未读并退避重试，后续失败保留上一次成功数据，换号后重新读取。 | 待迁移 |
 | ACC-082 | 邀请分享 | src/renderer-v2/pages-account.tsx#buildAccountInviteLink | 复制邀请码和邀请链接，分别得到原始码及本站注册页带编码后的 aff 参数的完整地址。无可用邀请码时禁用相应复制操作。 | 待迁移 |
 | ACC-083 | 邀请返利明细 | src/renderer-v2/pages-account.tsx:1710 | 核对已邀请人数、可转金额和累计返利，只有后台给出有效比例时显示百分比。历史站返回受邀名单时显示邀请记录，星芒站不凭空生成名单。 | 待迁移 |
@@ -125,18 +125,18 @@
 | ACC-119 | 手选密钥的线路变化 | src/renderer-v2/features/tools/account-bootstrap.test.ts:1232 | 给工具手选另一把账号密钥及模型，仅线路发生变化时保留两者。只有明确要求重新写入或托管分组确已改变时才按相应流程更换。 | 待迁移 |
 | ACC-120 | 现有密钥归属 | electron/account-key-options.test.ts:96 | 模拟多条互相矛盾的匹配记录，不猜测密钥归属。远端分组已变时按最新资料展示，切号或同号重登后丢弃先前识别结果。 | 待迁移 |
 | ACC-121 | 工具用量汇总 | src/renderer-v2/features/account/tool-usage.test.tsx:44 | 用多把工具密钥产生不同用量，核对分项金额、占比和花费最多的工具。未开通的工具不计作零消耗，换算单位缺失时显示暂不可用。 | 待迁移 |
-| ACC-122 | 看板时间范围 | src/renderer-v2/features/account/usage.test.ts:51 | 在星芒版切换 24 小时、7 天、30 天。依次按本地整点起算并每四小时合并、按当地日历日分柱、从今天倒推按周分柱，相邻区间边界不重复计费。 | 待迁移 |
-| ACC-123 | 看板合计与图表 | src/renderer-v2/features/account/usage.test.ts:104 | 构造跨时间段同名模型，合并调用次数、Token 数和费用，列出花费最高的五个模型及占比。24 小时范围不重复显示日均，极小金额不被舍为零。 | 待迁移 |
-| ACC-124 | 看板账号归属 | electron/ipc/handlers/account-usage.ts:20 | 刷新近七日图表期间切到另一账号，过时查询不能发给新账号或写入旧账号缓存。切回后不得显示另一人的花费。 | 待迁移 |
-| ACC-125 | 历史站看板 | electron/sub2api-relay-backend.test.ts:125 | 查看历史站用量看板，显示累计汇总并区分缺失值与真实零值，不显示分时趋势、生成任务或按模型价目，异常响应不得解释成无消费。 | 待迁移 |
-| ACC-126 | 调用明细分页 | src/renderer-v2/features/account/AccountUsage.tsx:598 | 查询超过一页的调用记录，切换每页 10、20、50 或 100 条。更改统计时间、模型或失败筛选后从第一页读取，空结果提示区分无调用和无匹配。 | 待迁移 |
-| ACC-127 | 星芒调用筛选 | src/renderer-v2/registry/business.ts:383 | 组合起止时间、模型及密钥名称筛选，再展开分组、日志类型、请求编号和上游请求编号。应用后只取匹配记录，重置恢复当前统计区间。 | 待迁移 |
-| ACC-128 | 历史站调用筛选 | src/renderer-v2/features/account/usage.ts:227 | 设置首尾日期、模型、密钥与分组编号、余额或订阅计费来源。编号只接受正整数，列表和统计使用相同条件并包含结束日，不显示星芒站专用筛选。 | 待迁移 |
-| ACC-129 | 跨日默认范围 | src/renderer-v2/features/account/AccountUsage.tsx:593 | 历史站在午夜前打开，再于次日刷新，默认最近七个日历日随本机日期更新。用户手选的日期保持不变，重置筛选后恢复滚动范围。 | 待迁移 |
-| ACC-130 | 调用状态和费用 | src/renderer-v2/features/account/usage.test.ts:171 | 分别打开失败已收费、失败未收费及正常消费记录，状态与金额应可区分。无可用价格时不显示为免费，极小金额仍可辨认。 | 待迁移 |
-| ACC-131 | 调用详情与客服查询 | src/renderer-v2/features/account/UsageDetails.tsx:31 | 打开调用详情，核对模型、请求编号、耗时和失败原因，点击复制得到该记录编号。缺少编号时显示未提供且不可复制，有流式异常时展示详情。 | 待迁移 |
-| ACC-132 | 计费明细与分档 | src/renderer-v2/features/account/UsageDetails.tsx:80 | 分别提供按次、按 Token 和分档计费记录，核对输入输出费用、命中档位及实际合计。无单价时以总费用为准，不能凭零单价推断按次计费。 | 待迁移 |
-| ACC-133 | 历史图像费用 | electron/sub2api-relay-backend.test.ts:456 | 模拟带有文本与图像 Token 和费用的历史记录，分别保留原始分项且合计只计一次。缺少图像费用时不自行推算，不显示后台管理字段。 | 待迁移 |
+| ACC-122 | 看板时间范围 | src/renderer-v2/features/account/usage.test.ts:51 | 在星芒版切换 24 小时、7 天、30 天。依次按本地整点起算并每四小时合并、按当地日历日分柱、从今天倒推按周分柱，相邻区间边界不重复计费。 | 待实机 |
+| ACC-123 | 看板合计与图表 | src/renderer-v2/features/account/usage.test.ts:104 | 构造跨时间段同名模型，合并调用次数、Token 数和费用，列出花费最高的五个模型及占比。24 小时范围不重复显示日均，极小金额不被舍为零。 | 待实机 |
+| ACC-124 | 看板账号归属 | electron/ipc/handlers/account-usage.ts:20 | 刷新近七日图表期间切到另一账号，过时查询不能发给新账号或写入旧账号缓存。切回后不得显示另一人的花费。 | 部分实现 |
+| ACC-125 | 历史站看板 | electron/sub2api-relay-backend.test.ts:125 | 查看历史站用量看板，显示累计汇总并区分缺失值与真实零值，不显示分时趋势、生成任务或按模型价目，异常响应不得解释成无消费。 | 待实机 |
+| ACC-126 | 调用明细分页 | src/renderer-v2/features/account/AccountUsage.tsx:598 | 查询超过一页的调用记录，切换每页 10、20、50 或 100 条。更改统计时间、模型或失败筛选后从第一页读取，空结果提示区分无调用和无匹配。 | 部分实现 |
+| ACC-127 | 星芒调用筛选 | src/renderer-v2/registry/business.ts:383 | 组合起止时间、模型及密钥名称筛选，再展开分组、日志类型、请求编号和上游请求编号。应用后只取匹配记录，重置恢复当前统计区间。 | 部分实现 |
+| ACC-128 | 历史站调用筛选 | src/renderer-v2/features/account/usage.ts:227 | 设置首尾日期、模型、密钥与分组编号、余额或订阅计费来源。编号只接受正整数，列表和统计使用相同条件并包含结束日，不显示星芒站专用筛选。 | 部分实现 |
+| ACC-129 | 跨日默认范围 | src/renderer-v2/features/account/AccountUsage.tsx:593 | 历史站在午夜前打开，再于次日刷新，默认最近七个日历日随本机日期更新。用户手选的日期保持不变，重置筛选后恢复滚动范围。 | 部分实现 |
+| ACC-130 | 调用状态和费用 | src/renderer-v2/features/account/usage.test.ts:171 | 分别打开失败已收费、失败未收费及正常消费记录，状态与金额应可区分。无可用价格时不显示为免费，极小金额仍可辨认。 | 部分实现 |
+| ACC-131 | 调用详情与客服查询 | src/renderer-v2/features/account/UsageDetails.tsx:31 | 打开调用详情，核对模型、请求编号、耗时和失败原因，点击复制得到该记录编号。缺少编号时显示未提供且不可复制，有流式异常时展示详情。 | 部分实现 |
+| ACC-132 | 计费明细与分档 | src/renderer-v2/features/account/UsageDetails.tsx:80 | 分别提供按次、按 Token 和分档计费记录，核对输入输出费用、命中档位及实际合计。无单价时以总费用为准，不能凭零单价推断按次计费。 | 部分实现 |
+| ACC-133 | 历史图像费用 | electron/sub2api-relay-backend.test.ts:456 | 模拟带有文本与图像 Token 和费用的历史记录，分别保留原始分项且合计只计一次。缺少图像费用时不自行推算，不显示后台管理字段。 | 部分实现 |
 | ACC-134 | 生成任务查询 | src/renderer-v2/features/account/AccountUsage.tsx:806 | 以起止时间、平台、任务编号、状态和动作组合查询，切换分页后打开详情。未知状态显示待确认，有结果链接可复制，查询失败提供重新加载。 | 待迁移 |
 | ACC-135 | 任务完成通知 | src/renderer-v2/features/account/AccountUsage.tsx:783 | 首次读取已完成任务不重复通知，记录从处理中变为成功时仅通知一次。切换账号后同号任务不得沿用上个账号的状态。 | 待迁移 |
 | ACC-136 | 分组价格表 | electron/account-price-list.test.ts:10 | 在星芒版打开价格表并筛选可用分组，核对每百万 Token 的输入输出价格和分组倍率。按次计费显示次价，阶梯计费显示说明，无法定价和不可用分组不出现错误数字。 | 待迁移 |

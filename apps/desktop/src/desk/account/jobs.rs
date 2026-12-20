@@ -277,6 +277,7 @@ impl Desk {
                 }
                 a.session = Some(session);
                 result?;
+                a.billing = billing::Billing::default();
                 a.notice = Some(if a.online {
                     "账号资料已更新。"
                 } else {
