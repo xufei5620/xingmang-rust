@@ -1,0 +1,10 @@
+[package]
+name = "xingmang-canvas-ui"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+xingmang-canvas-core.workspace = true
+gpui.workspace = true
+image.workspace = true

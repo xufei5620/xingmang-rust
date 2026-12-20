@@ -1,0 +1,9 @@
+[package]
+name = "xingmang-canvas-core"
+edition.workspace = true
+version.workspace = true
+publish = false
+
+[dependencies]
+serde.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip"] }

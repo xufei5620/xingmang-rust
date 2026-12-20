@@ -1,0 +1,177 @@
+//! Bounded file storage for user-selected local canvas documents.
+//!
+//! New saves never overwrite an existing name. Updates compare the bytes the
+//! editor actually opened and keep one directly readable sibling backup.
+
+#![forbid(unsafe_code)]
+
+mod backup;
+mod local;
+
+use std::error::Error;
+use std::fmt;
+use std::fs::File;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use tempfile::NamedTempFile;
+
+pub const MAX_BYTES: usize = 32 * 1024 * 1024;
+const IMPORT_MAX_BYTES: usize = 96 * 1024 * 1024;
+
+type Result<T> = std::result::Result<T, StorageError>;
+
+#[derive(Debug)]
+pub enum StorageError {
+    InvalidPath,
+    WrongExtension,
+    Empty,
+    TooLarge(usize),
+    AlreadyExists,
+    Conflict,
+    BackupOccupied,
+    Io(io::Error),
+}
+
+impl fmt::Display for StorageError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidPath => write!(f, "请直接选择本地普通文件，路径中不能有链接或重定向。"),
+            Self::WrongExtension => write!(f, "请另存为 .xmcanvas 文件，原工程只能导入。"),
+            Self::Empty => write!(f, "文件内容为空。"),
+            Self::TooLarge(limit) => write!(f, "文件超过允许的大小（{limit} 字节）。"),
+            Self::AlreadyExists => write!(f, "同名文件已存在，请选择其他文件名。"),
+            Self::Conflict => write!(f, "文件已变化或正在保存，请重新打开或另存为。"),
+            Self::BackupOccupied => write!(f, "备份文件已被修改或同名文件已存在，请另存为。"),
+            Self::Io(error) => match error.kind() {
+                io::ErrorKind::NotFound => write!(f, "未找到文件或目录，请重新选择。"),
+                io::ErrorKind::PermissionDenied => write!(f, "无法访问文件，请检查权限或另存为。"),
+                io::ErrorKind::StorageFull => write!(f, "磁盘空间不足，请清理空间或另存为。"),
+                _ => match error.raw_os_error() {
+                    Some(code) => write!(f, "无法读写画布文件（系统错误 {code}）。"),
+                    None => write!(f, "无法读写画布文件，请检查文件和目录。"),
+                },
+            },
+        }
+    }
+}
+
+impl Error for StorageError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Io(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+impl From<io::Error> for StorageError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+/// Load a canvas or import source without imposing a file extension.
+pub fn read(path: &Path) -> Result<Vec<u8>> {
+    read_limited(path, MAX_BYTES)
+}
+
+/// Legacy imports may request a larger bound, up to 96 MiB. No save uses this limit.
+pub fn read_limited(path: &Path, limit: usize) -> Result<Vec<u8>> {
+    local::contents(&local::open(path, false)?, limit.min(IMPORT_MAX_BYTES))
+}
+
+fn append(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+/// The backup of "draft.xmcanvas" is "draft.xmcanvas.bak" in the same directory.
+pub fn backup_path(path: &Path) -> PathBuf {
+    append(path, ".bak")
+}
+
+fn stage(path: &Path, bytes: &[u8]) -> Result<NamedTempFile> {
+    let mut file = NamedTempFile::new_in(local::parent(path)?)?;
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    Ok(file)
+}
+
+fn install(file: NamedTempFile, path: &Path, replace: bool) -> Result<File> {
+    // Check the directory entry still points at the single-link file we wrote.
+    if local::identity(file.as_file())? != local::identity(&local::open(file.path(), false)?)? {
+        return Err(StorageError::Conflict);
+    }
+    let persisted = if replace {
+        file.persist(path)
+    } else {
+        file.persist_noclobber(path)
+    };
+    let installed = persisted.map_err(|error| {
+        if error.error.kind() == io::ErrorKind::AlreadyExists {
+            StorageError::AlreadyExists
+        } else {
+            StorageError::Io(error.error)
+        }
+    })?;
+
+    // The rename has committed. Unsupported directory fsync cannot turn a
+    // successful save into a reported failure and a subsequent stale retry.
+    #[cfg(unix)]
+    if let Some(directory) = path.parent() {
+        let _ = File::open(directory).and_then(|dir| dir.sync_all());
+    }
+    Ok(installed)
+}
+
+fn compare(path: &Path, expected: &[u8]) -> Result<()> {
+    match read(path) {
+        Ok(bytes) if bytes == expected => Ok(()),
+        Ok(_) | Err(StorageError::Empty | StorageError::TooLarge(_)) => Err(StorageError::Conflict),
+        Err(StorageError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
+            Err(StorageError::Conflict)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Pass None for a new file or Save As. For an update, pass the exact bytes
+/// previously read or saved. The previous document remains intact on failure.
+/// Writers using this API share a lock. An unrelated editor that ignores it
+/// can still race the last comparison and rename on ordinary filesystems.
+pub fn save(path: &Path, bytes: &[u8], expected: Option<&[u8]>) -> Result<()> {
+    if !path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("xmcanvas"))
+    {
+        return Err(StorageError::WrongExtension);
+    }
+    if bytes.is_empty() {
+        return Err(StorageError::Empty);
+    }
+    if bytes.len() > MAX_BYTES || expected.is_some_and(|old| old.len() > MAX_BYTES) {
+        return Err(StorageError::TooLarge(MAX_BYTES));
+    }
+    local::parent(path)?;
+    let Some(previous) = expected else {
+        if local::exists(path)? {
+            return Err(StorageError::AlreadyExists);
+        }
+        install(stage(path, bytes)?, path, false)?;
+        return Ok(());
+    };
+
+    compare(path, previous)?;
+    if previous == bytes {
+        return Ok(());
+    }
+    let next = stage(path, bytes)?;
+    let mut backup = backup::Backup::lock(path)?;
+    compare(path, previous)?;
+    backup.rotate(previous)?;
+    compare(path, previous)?;
+    install(next, path, true)?;
+    Ok(())
+}

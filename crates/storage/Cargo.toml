@@ -1,0 +1,15 @@
+[package]
+name = "xingmang-storage"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+sha2 = "0.11"
+tempfile = "3"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+winapi-util = "0.1"

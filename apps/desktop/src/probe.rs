@@ -1,0 +1,925 @@
+//! Command-line checks draw only this app's own hidden GPUI window.
+//! Normal use never starts a test or captures the desktop.
+use crate::{
+    motion::{CASES, FRAMES, Gesture, Trace, WARM, pct},
+    project::Loaded,
+    studio::{Cmd, Dialog, FileCmd, Intent, Studio},
+};
+use ::image::RgbaImage;
+use gpui::*;
+use std::{
+    env,
+    fs::{self, File},
+    io::{BufWriter, Error, Write},
+    path::{Path, PathBuf},
+    time::Instant,
+};
+
+pub struct Job {
+    kind: String,
+    output: PathBuf,
+    scale: usize,
+    preset: String,
+    pub size: (f32, f32),
+}
+fn require(ok: bool, msg: &str) -> gpui::Result<()> {
+    if !ok {
+        Err(Error::other(msg.to_string()).into())
+    } else {
+        Ok(())
+    }
+}
+fn write_png(path: &Path, img: &RgbaImage) -> gpui::Result<()> {
+    let mut e = png::Encoder::new(
+        BufWriter::new(File::create_new(path)?),
+        img.width(),
+        img.height(),
+    );
+    e.set_color(png::ColorType::Rgba);
+    e.set_depth(png::BitDepth::Eight);
+    let mut writer = e.write_header()?;
+    writer.write_image_data(img.as_raw())?;
+    writer.finish()?;
+    Ok(())
+}
+fn draw(w: &mut Window, cx: &mut App) {
+    w.simulate_next_frame(cx);
+    w.refresh();
+    w.draw(cx).clear(cx);
+}
+fn pixels(w: &mut Window) -> gpui::Result<RgbaImage> {
+    let image = w.render_to_image()?;
+    let size = w.viewport_size();
+    let expected = (
+        f32::from(size.width) * w.scale_factor(),
+        f32::from(size.height) * w.scale_factor(),
+    );
+    require(
+        image.width() > 300
+            && image.height() > 250
+            && (image.width() as f32 - expected.0).abs() < 2.
+            && (image.height() as f32 - expected.1).abs() < 2.,
+        "invalid GPU target size",
+    )?;
+    Ok(image)
+}
+fn change(s: &Entity<Studio>, cmd: Cmd, w: &mut Window, cx: &mut App) {
+    s.update(cx, |s, cx| s.exec(cmd, w, cx));
+    draw(w, cx)
+}
+impl Job {
+    pub fn parse() -> Option<Self> {
+        let args: Vec<_> = env::args_os().skip(1).collect();
+        let kind = args.first()?.to_str()?;
+        if !matches!(
+            kind,
+            "--snapshot" | "--measure" | "--exercise" | "--present"
+        ) {
+            return None;
+        }
+        let get = |i: usize| args.get(i).and_then(|v| v.to_str());
+        let scale = get(2).and_then(|a| a.parse().ok()).unwrap_or(0);
+        let width = get(4)
+            .and_then(|a| a.parse::<u32>().ok())
+            .unwrap_or(1360)
+            .clamp(760, 2560);
+        let height = get(5)
+            .and_then(|a| a.parse::<u32>().ok())
+            .unwrap_or(840)
+            .clamp(490, 1440);
+        Some(Self {
+            kind: kind.to_owned(),
+            output: PathBuf::from(args.get(1)?),
+            scale,
+            preset: get(3).unwrap_or("fit").to_string(),
+            size: (width as f32, height as f32),
+        })
+    }
+    pub fn display_test(&self) -> bool {
+        self.kind == "--present"
+    }
+    pub fn trial_scale(&self) -> usize {
+        self.scale.min(4)
+    }
+    pub fn capture_intervals(
+        &self,
+        w: &mut Window,
+        cx: &mut App,
+        s: &Entity<Studio>,
+    ) -> gpui::Result<()> {
+        let Some((scale, series)) = &s.read(cx).results else {
+            return Err(Error::other("no result").into());
+        };
+        require(
+            *scale == self.trial_scale() && series.iter().all(|x| x.len() == FRAMES),
+            "incomplete visible trial",
+        )?;
+        fs::create_dir(&self.output)?;
+        let mut raw = File::create_new(self.output.join("intervals.csv"))?;
+        let mut table = File::create_new(self.output.join("window-summary.csv"))?;
+        writeln!(raw, "gesture,interval,ms")?;
+        writeln!(table, "gesture,count,p50_ms,p95_ms,p99_ms,over_16_67_ms")?;
+        for (action, durations) in CASES.iter().zip(series) {
+            for (i, ms) in durations.iter().enumerate() {
+                writeln!(raw, "{},{i},{ms:.6}", action.slug())?
+            }
+            writeln!(
+                table,
+                "{},{},{:.4},{:.4},{:.4},{}",
+                action.slug(),
+                durations.len(),
+                pct(durations, 50),
+                pct(durations, 95),
+                pct(durations, 99),
+                durations.iter().filter(|&&x| x > 1000. / 60.).count()
+            )?;
+        }
+        let v = &s.read(cx).board.view;
+        let refresh = w.refresh_interval(cx).map(|t| t.as_secs_f64() * 1000.);
+        let (n, m) = s.read(cx).board.counts();
+        let info = format!(
+            "gpu={:?} logical_window={:?} canvas={}x{} scale={} active={} visible={} expected_refresh_ms={refresh:?} nodes={n} links={m}",
+            w.gpu_specs(),
+            w.viewport_size(),
+            v.width,
+            v.height,
+            w.scale_factor(),
+            w.is_window_active(),
+            w.is_visible()
+        );
+        writeln!(File::create_new(self.output.join("display.txt"))?, "{info}")?;
+        write_png(&self.output.join("window-results.png"), &pixels(w)?)?;
+        Ok(())
+    }
+    pub fn run(&self, w: &mut Window, cx: &mut App, s: &Entity<Studio>) -> gpui::Result<()> {
+        require(
+            w.viewport_size() == size(px(self.size.0), px(self.size.1)),
+            "viewport resize timed out",
+        )?;
+        for _ in 0..2 {
+            draw(w, cx)
+        }
+        require(self.scale <= 4, "invalid graph number")?;
+        change(s, Cmd::Scale(self.scale), w, cx);
+        match self.preset.as_str() {
+            "tools" => change(s, Cmd::File(FileCmd::Tools), w, cx),
+            "library" => change(s, Cmd::File(FileCmd::Library), w, cx),
+            "blank" => change(s, Cmd::File(FileCmd::Replace(Intent::New)), w, cx),
+            "text" => change(s, Cmd::Insert(crate::board::Kind::Prompt), w, cx),
+            "fresh" => s.update(cx, |app, _| {
+                app.brush.extended = false;
+                app.brush.clear_map(w);
+            }),
+            "detail" => change(s, Cmd::Detail, w, cx),
+            "help" => change(s, Cmd::Help, w, cx),
+            "wide" => change(s, Cmd::Panel, w, cx),
+            "edit" => change(s, Cmd::FocusName, w, cx),
+            _ => {}
+        }
+        draw(w, cx);
+        draw(w, cx);
+        let image = pixels(w)?;
+        require(s.read(cx).brush.errors == 0, "image draw failure")?;
+        require(
+            image
+                .as_raw()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .step_by(123)
+                .any(|p| p[0] > 140 && p[3] > 127),
+            "blank output",
+        )?;
+        if self.kind == "--snapshot" {
+            return write_png(&self.output, &image);
+        }
+        fs::create_dir(&self.output)?;
+        write_png(&self.output.join("start.png"), &image)?;
+        let result = if self.kind == "--measure" {
+            self.measure(w, cx, s)
+        } else {
+            self.exercise(w, cx, s)
+        };
+        if let Err(e) = &result {
+            writeln!(File::create_new(self.output.join("error.txt"))?, "{e:?}")?;
+        }
+        result
+    }
+    fn measure(&self, w: &mut Window, cx: &mut App, s: &Entity<Studio>) -> gpui::Result<()> {
+        let mut csv = BufWriter::new(File::create_new(self.output.join("frames.csv"))?);
+        let mut stats = BufWriter::new(File::create_new(self.output.join("summary.csv"))?);
+        let mut timing: Vec<Vec<(f64, f64, f64)>> = (0..20).map(|_| vec![]).collect();
+        writeln!(
+            csv,
+            "round,nodes,links,gesture,tick,visible_nodes,visible_links,paint_ms,scene_ms,sync_ms,overview_cache"
+        )?;
+        writeln!(
+            stats,
+            "nodes,links,gesture,samples,paint_p95_ms,scene_p95_ms,sync_p50_ms,sync_p95_ms,sync_p99_ms,over_16_67_ms"
+        )?;
+        let mut samples = 0;
+        for round in 0..2 {
+            let mut scales = [0, 1, 2, 3, 4];
+            if round > 0 {
+                scales.reverse()
+            }
+            for k in scales {
+                change(s, Cmd::Scale(k), w, cx);
+                let (trace, n, m) = s.update(cx, |app, _| {
+                    let (n, m) = app.board.counts();
+                    (Trace::setup(&mut app.board), n, m)
+                });
+                let mut order = [0usize, 1, 2, 3];
+                if round > 0 {
+                    order.reverse()
+                }
+                for idx in order {
+                    let gesture = CASES[idx];
+                    for tick in 0..(FRAMES + WARM) {
+                        let t = Instant::now();
+                        s.update(cx, |app, c| {
+                            trace.step(&mut app.board, gesture, tick);
+                            c.notify()
+                        });
+                        draw(w, cx);
+                        let built = t.elapsed().as_secs_f64() * 1000.;
+                        let frame = pixels(w)?;
+                        let total = t.elapsed().as_secs_f64() * 1000.;
+                        let current = s.read(cx);
+                        let last = &current.brush.last;
+                        require(current.brush.errors == 0, "failed to paint GPUI image")?;
+                        require(last.nodes > 0 && last.edges > 0, "empty graph")?;
+                        if gesture == Gesture::Fit {
+                            require(last.nodes == n && last.edges == m, "clipped overview")?;
+                        }
+                        if tick >= WARM {
+                            let elapsed = last.elapsed_us as f64 / 1000.;
+                            writeln!(
+                                csv,
+                                "{},{n},{m},{},{},{},{},{elapsed:.4},{built:.6},{total:.6},{}",
+                                round + 1,
+                                gesture.slug(),
+                                tick - WARM,
+                                last.nodes,
+                                last.edges,
+                                last.texture_reused
+                            )?;
+                            timing[k * 4 + idx].push((elapsed, built, total));
+                            samples += 1;
+                            if round == 0
+                                && tick == WARM + 12
+                                && matches!(gesture, Gesture::Fit | Gesture::Zoom)
+                            {
+                                write_png(
+                                    &self
+                                        .output
+                                        .join(format!("graph-{n}-{}.png", gesture.slug())),
+                                    &frame,
+                                )?;
+                            }
+                        }
+                    }
+                    csv.flush()?;
+                }
+            }
+        }
+        require(samples == 2400, "incomplete capture")?;
+        for (i, series) in timing.iter().enumerate() {
+            let k = i / 4;
+            let idx = i % 4;
+            let n = [5, 1000, 2000, 5000, 10000][k];
+            let m = [4, 2000, 4000, 20000, 40000][k];
+            let a = series.iter().map(|t| t.0).collect::<Vec<_>>();
+            let b = series.iter().map(|t| t.1).collect::<Vec<_>>();
+            let t = series.iter().map(|t| t.2).collect::<Vec<_>>();
+            require(t.len() == 120, "invalid group")?;
+            writeln!(
+                stats,
+                "{n},{m},{},{},{:.4},{:.4},{:.4},{:.4},{:.4},{}",
+                CASES[idx].slug(),
+                t.len(),
+                pct(&a, 95),
+                pct(&b, 95),
+                pct(&t, 50),
+                pct(&t, 95),
+                pct(&t, 99),
+                t.iter().filter(|&&x| x > 1000. / 60.).count()
+            )?;
+        }
+        csv.flush()?;
+        stats.flush()?;
+        let g = &s.read(cx).board.view;
+        let shot = pixels(w)?;
+        writeln!(
+            File::create_new(self.output.join("measure.txt"))?,
+            "gpu={:?} window={}x{} physical={}x{} canvas={}x{} scale={} frames={samples} rounds=2 warmup={WARM} samples={FRAMES} mode=GPUI-render_to_image",
+            w.gpu_specs(),
+            self.size.0,
+            self.size.1,
+            shot.width(),
+            shot.height(),
+            g.width,
+            g.height,
+            w.scale_factor()
+        )?;
+        Ok(())
+    }
+    fn exercise(&self, w: &mut Window, cx: &mut App, s: &Entity<Studio>) -> gpui::Result<()> {
+        let mut log = File::create_new(self.output.join("checks.txt"))?;
+        let pos = |u: f32, v: f32| point(px(u), px(v));
+        let send = |input: PlatformInput, w: &mut Window, c: &mut App| {
+            w.dispatch_event(input, c);
+            draw(w, c);
+        };
+        let hit = |a: Point<Pixels>, b: Point<Pixels>, w: &mut Window, c: &mut App| {
+            send(
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position: a,
+                    ..Default::default()
+                }),
+                w,
+                c,
+            );
+            send(
+                PlatformInput::MouseDown(MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: a,
+                    click_count: 1,
+                    ..Default::default()
+                }),
+                w,
+                c,
+            );
+            if a != b {
+                send(
+                    PlatformInput::MouseMove(MouseMoveEvent {
+                        position: b,
+                        pressed_button: Some(MouseButton::Left),
+                        ..Default::default()
+                    }),
+                    w,
+                    c,
+                );
+            }
+            send(
+                PlatformInput::MouseUp(MouseUpEvent {
+                    button: MouseButton::Left,
+                    position: b,
+                    click_count: 1,
+                    ..Default::default()
+                }),
+                w,
+                c,
+            );
+        };
+        let key = |k: &'static str, w: &mut Window, c: &mut App| {
+            w.dispatch_keystroke(Keystroke::parse(k).expect("binding"), c);
+            draw(w, c);
+        };
+        let node = |i: usize, port: bool, c: &App| {
+            let state = s.read(c);
+            let [x, y, a, b] = state.board.view.rect(&state.board.nodes[i]);
+            pos(
+                state.origin[0] + x + a * if port { 1. } else { 0.5 },
+                state.origin[1] + y + b * 0.5,
+            )
+        };
+        let check = |file: &mut File, pass: bool, msg: &str| -> gpui::Result<()> {
+            writeln!(file, "{}  {msg}", if pass { "PASS" } else { "FAIL" })?;
+            require(pass, msg)
+        };
+        let center = node(2, false, cx);
+        let first = node(0, false, cx);
+        hit(first, first, w, cx);
+        check(
+            &mut log,
+            s.read(cx).board.selection == Some(0),
+            "card selection via GPUI mouse events",
+        )?;
+        let original = s.read(cx).board.nodes[2].clone();
+        let dest = center + point(px(33.), px(47.));
+        hit(center, dest, w, cx);
+        let calc = node(2, false, cx);
+        check(
+            &mut log,
+            (f32::from(calc.x) - f32::from(dest.x)).abs() < 0.01
+                && (f32::from(calc.y) - f32::from(dest.y)).abs() < 0.01,
+            "drag maps to pointer",
+        )?;
+        write_png(&self.output.join("drag.png"), &pixels(w)?)?;
+        key("ctrl-z", w, cx);
+        check(
+            &mut log,
+            s.read(cx).board.nodes[2] == original,
+            "undo drag via key",
+        )?;
+        key("ctrl-y", w, cx);
+        check(
+            &mut log,
+            s.read(cx).board.nodes[2] != original,
+            "redo drag via key",
+        )?;
+        key("ctrl-z", w, cx);
+        let from = node(0, true, cx);
+        let to = node(2, false, cx);
+        hit(from, to, w, cx);
+        check(
+            &mut log,
+            s.read(cx).board.counts() == (5, 3),
+            "detach via port drag",
+        )?;
+        hit(from, to, w, cx);
+        check(
+            &mut log,
+            s.read(cx).board.counts() == (5, 4),
+            "reconnect via port drag",
+        )?;
+        let target = first;
+        let anchor = s.read(cx).board.view.world(s.read(cx).local(target));
+        let before = s.read(cx).board.view;
+        send(
+            PlatformInput::Scroll(ScrollEvent {
+                position: target,
+                delta: ScrollDelta::Lines(point(0., 3.)),
+                ..Default::default()
+            }),
+            w,
+            cx,
+        );
+        let after = s.read(cx).board.view;
+        let fixed = after.world(s.read(cx).local(target));
+        check(
+            &mut log,
+            after.z > before.z
+                && (fixed[0] - anchor[0]).abs() < 0.01
+                && (fixed[1] - anchor[1]).abs() < 0.01,
+            "wheel retains camera anchor",
+        )?;
+        let origin = s.read(cx).origin;
+        let a = pos(origin[0] + 30., origin[1] + 22.);
+        hit(a, a + point(px(17.), px(10.)), w, cx);
+        check(
+            &mut log,
+            (s.read(cx).board.view.x - after.x).abs() > 0.1,
+            "pan via background drag",
+        )?;
+        key("f", w, cx);
+        check(&mut log, s.read(cx).board.snap_fit, "fit via key")?;
+        let add = pos(31., 214.);
+        hit(add, add, w, cx);
+        check(
+            &mut log,
+            s.read(cx).board.counts() == (6, 4),
+            "tool rail adds a card",
+        )?;
+        key("ctrl-d", w, cx);
+        check(&mut log, s.read(cx).board.counts().0 == 7, "duplicate card")?;
+        key("delete", w, cx);
+        check(&mut log, s.read(cx).board.counts().0 == 6, "delete card")?;
+        key("ctrl-z", w, cx);
+        check(
+            &mut log,
+            s.read(cx).board.counts().0 == 7,
+            "restore deleted card",
+        )?;
+        let field = s.read(cx).editor.clone();
+        let count = s.read(cx).board.counts();
+        key("f2", w, cx);
+        check(
+            &mut log,
+            s.read(cx).inline && field.read(cx).focus_handle(cx).is_focused(w),
+            "focus GPUI editor on card",
+        )?;
+        key("3", w, cx);
+        key("backspace", w, cx);
+        check(
+            &mut log,
+            s.read(cx).board.scale == 0 && s.read(cx).board.counts() == count,
+            "editing shields canvas from number and delete keys",
+        )?;
+        key("escape", w, cx);
+        check(
+            &mut log,
+            !s.read(cx).inline
+                && field.read(cx).value().as_ref() == s.read(cx).board.current().unwrap().name,
+            "cancel inline editing",
+        )?;
+        key("f2", w, cx);
+        field.update(cx, |input, c| input.set_value("暮色山岚", w, c));
+        draw(w, cx);
+        change(s, Cmd::Rename, w, cx);
+        check(
+            &mut log,
+            s.read(cx)
+                .board
+                .current()
+                .is_some_and(|n| n.name == "暮色山岚"),
+            "commit Chinese name via input state",
+        )?;
+        let saved = s.read(cx).board.current().cloned();
+        change(s, Cmd::Panel, w, cx);
+        check(&mut log, !s.read(cx).panel, "collapse property inspector")?;
+        change(s, Cmd::Panel, w, cx);
+        draw(w, cx);
+        check(&mut log, s.read(cx).panel, "expand property inspector")?;
+        key("3", w, cx);
+        check(
+            &mut log,
+            s.read(cx).board.scale == 3 && s.read(cx).board.counts() == (5000, 20000),
+            "switch to 5k graph",
+        )?;
+        key("0", w, cx);
+        check(
+            &mut log,
+            s.read(cx).board.view.z == 1.,
+            "switch to 1:1 detail",
+        )?;
+        key("5", w, cx);
+        check(
+            &mut log,
+            s.read(cx).board.current() == saved.as_ref() && s.read(cx).board.can_undo(),
+            "restore edits on tab switch",
+        )?;
+        field.update(cx, |input, c| input.set_value("保留这条未提交的编辑", w, c));
+        draw(w, cx);
+        key("b", w, cx);
+        check(
+            &mut log,
+            s.read(cx).live.is_some(),
+            "begin in-app benchmark",
+        )?;
+        for _ in 0..16 {
+            draw(w, cx);
+        }
+        key("escape", w, cx);
+        check(
+            &mut log,
+            s.read(cx).live.is_none() && s.read(cx).board.current() == saved.as_ref(),
+            "cancel experiment without losing edits",
+        )?;
+        check(
+            &mut log,
+            field.read(cx).value().as_ref() == "保留这条未提交的编辑",
+            "restore uncommitted draft",
+        )?;
+        key("b", w, cx);
+        for _ in 0..330 {
+            if s.read(cx).live.is_none() {
+                break;
+            }
+            draw(w, cx);
+        }
+        check(
+            &mut log,
+            s.read(cx)
+                .results
+                .as_ref()
+                .is_some_and(|(_, times)| times.iter().all(|t| t.len() == 60))
+                && s.read(cx).board.current() == saved.as_ref(),
+            "complete all 4 traces and restore previous graph",
+        )?;
+        key("escape", w, cx);
+        check(
+            &mut log,
+            s.read(cx).results.is_none() && s.read(cx).brush.errors == 0,
+            "dismiss results and verify no image errors",
+        )?;
+        change(s, Cmd::Scale(4), w, cx);
+        draw(w, cx);
+        check(
+            &mut log,
+            s.read(cx).brush.last.texture_reused,
+            "unchanged overview reuses texture",
+        )?;
+        let index = s.read(cx).board.selection.unwrap();
+        let start = node(index, false, cx);
+        let target = start + point(px(62.), px(44.));
+        let capture_before = pixels(w)?;
+        send(
+            PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position: start,
+                click_count: 1,
+                ..Default::default()
+            }),
+            w,
+            cx,
+        );
+        send(
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position: target,
+                pressed_button: Some(MouseButton::Left),
+                ..Default::default()
+            }),
+            w,
+            cx,
+        );
+        check(
+            &mut log,
+            s.read(cx).brush.last.texture_reused
+                && s.read(cx).brush.last.nodes == 10000
+                && s.read(cx).brush.last.edges == 40000,
+            "overview drag reuses only the stable backdrop",
+        )?;
+        let current = node(index, false, cx);
+        check(
+            &mut log,
+            (f32::from(current.x) - f32::from(target.x)).abs() < 0.01
+                && (f32::from(current.y) - f32::from(target.y)).abs() < 0.01,
+            "selected overview card follows the mouse",
+        )?;
+        let dragged = pixels(w)?;
+        let gold = |image: &RgbaImage, at: Point<Pixels>| {
+            let scale = w.scale_factor();
+            let x = (f32::from(at.x) * scale) as i32;
+            let y = (f32::from(at.y) * scale) as i32;
+            let d = (scale * 5.8).ceil() as i32;
+            let mut count = 0;
+            for j in y - d..=y + d {
+                for i in x - d..=x + d {
+                    let p = image.get_pixel(i as u32, j as u32).0;
+                    // Exclude ordinary amber card accents (EDBE78). Only count
+                    // solid gold selection pixels, never the antialiased fringe.
+                    if p[0..3] == [0xff, 0xcf, 0x65] {
+                        count += 1;
+                    }
+                }
+            }
+            count
+        };
+        write_png(&self.output.join("overview-start.png"), &capture_before)?;
+        write_png(&self.output.join("overview-drag.png"), &dragged)?;
+        writeln!(
+            File::create_new(self.output.join("outline.txt"))?,
+            "start={start:?}, target={target:?}, before={}, after={}, remaining={}",
+            gold(&capture_before, start),
+            gold(&dragged, target),
+            gold(&dragged, start)
+        )?;
+        check(
+            &mut log,
+            gold(&capture_before, start) > 4
+                && gold(&dragged, target) > 4
+                && gold(&dragged, start) == 0,
+            "GPU readback moves gold outline with no ghost at old position",
+        )?;
+        send(
+            PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Left,
+                position: target,
+                click_count: 1,
+                ..Default::default()
+            }),
+            w,
+            cx,
+        );
+        key("ctrl-z", w, cx);
+        check(
+            &mut log,
+            node(index, false, cx) == start,
+            "undo restores original overview position",
+        )?;
+        let original_count = s.read(cx).board.counts();
+        change(s, Cmd::Remove, w, cx);
+        check(
+            &mut log,
+            !s.read(cx).brush.last.texture_reused
+                && s.read(cx).brush.last.nodes == original_count.0 - 1,
+            "invalidate cached texture after deletion",
+        )?;
+        key("ctrl-z", w, cx);
+        check(
+            &mut log,
+            s.read(cx).brush.last.nodes == 10000 && s.read(cx).brush.last.edges == 40000,
+            "undo returns full 10k overview",
+        )?;
+
+        // Document workflow: dispatch ordinary keys into the native field, and
+        // inject only the system picker's result. The OS chooser is not driven.
+        key("5", w, cx);
+        key("ctrl-n", w, cx);
+        check(
+            &mut log,
+            matches!(s.read(cx).files.dialog, Dialog::Confirm(Intent::New)),
+            "Ctrl+N protects the unsaved working project",
+        )?;
+        write_png(&self.output.join("discard.png"), &pixels(w)?)?;
+        let before = s.read(cx).board.encode()?;
+        key("escape", w, cx);
+        check(
+            &mut log,
+            matches!(s.read(cx).files.dialog, Dialog::None) && s.read(cx).board.encode()? == before,
+            "escape preserves dirty graph including its selection",
+        )?;
+        key("ctrl-n", w, cx);
+        change(s, Cmd::File(FileCmd::Discard), w, cx);
+        check(
+            &mut log,
+            s.read(cx).board.counts() == (0, 0) && s.read(cx).dirty_count() == 0,
+            "explicit discard creates a clean blank document",
+        )?;
+        write_png(&self.output.join("blank.png"), &pixels(w)?)?;
+        key("t", w, cx);
+        let body = s.read(cx).body.clone();
+        let name = s.read(cx).board.current().unwrap().name.clone();
+        body.update(cx, |i, c| {
+            i.focus(w, c);
+            i.set_value("山边的风\n", w, c);
+            let end = i.value().encode_utf16().count();
+            i.replace_and_mark_text_in_range(Some(end..end), "xingmang", Some(8..8), w, c);
+        });
+        draw(w, cx);
+        change(s, Cmd::Remove, w, cx);
+        check(
+            &mut log,
+            s.read(cx).composing(cx)
+                && s.read(cx).board.counts() == (1, 0)
+                && s.read(cx).board.current().unwrap().name == name,
+            "preedit blocks destructive canvas actions",
+        )?;
+        body.update(cx, |i, c| i.replace_text_in_range(None, "星芒", w, c));
+        draw(w, cx);
+        let expected = body.read(cx).value().to_string();
+        check(
+            &mut log,
+            expected == "山边的风\n星芒" && !s.read(cx).composing(cx),
+            "multiline field commits Unicode preedit without pinyin",
+        )?;
+        key("ctrl-enter", w, cx);
+        check(
+            &mut log,
+            s.read(cx)
+                .board
+                .current()
+                .is_some_and(|n| n.text == expected),
+            "Ctrl+Enter applies the full node body",
+        )?;
+        write_png(&self.output.join("text.png"), &pixels(w)?)?;
+        key("ctrl-z", w, cx);
+        check(
+            &mut log,
+            s.read(cx)
+                .board
+                .current()
+                .is_some_and(|n| n.text != expected),
+            "one undo restores the full body",
+        )?;
+        key("ctrl-y", w, cx);
+        let abort_close = s.update(cx, |app, c| !app.should_close(w, c));
+        check(
+            &mut log,
+            abort_close && matches!(s.read(cx).files.dialog, Dialog::Confirm(Intent::Close)),
+            "dirty window close requires an explicit decision",
+        )?;
+        key("escape", w, cx);
+        s.update(cx, |app, c| {
+            app.files.dialog = Dialog::Busy("等待选择文件");
+            app.picker_ended(true, c);
+        });
+        check(
+            &mut log,
+            s.read(cx).dirty_count() == 1
+                && s.read(cx).project().path().is_none()
+                && s.read(cx)
+                    .board
+                    .current()
+                    .is_some_and(|n| n.text == expected),
+            "picker cancellation retains the title, pending edits, and document identity",
+        )?;
+        let busy = s.update(cx, |app, c| {
+            app.files.dialog = Dialog::Busy("正在写入");
+            app.exec(Cmd::File(FileCmd::SaveAs), w, c);
+            app.exec(Cmd::Remove, w, c);
+            !app.should_close(w, c)
+        });
+        check(
+            &mut log,
+            busy && matches!(s.read(cx).files.dialog, Dialog::Busy(_))
+                && s.read(cx).board.counts() == (1, 0),
+            "in-flight save rejects duplicate save, delete and close",
+        )?;
+        let dir = fs::canonicalize(&self.output)?;
+        let path = dir.join("山海 来信.xmcanvas");
+        let result = s
+            .read(cx)
+            .project()
+            .write(&s.read(cx).board.snapshot(), Some(path.clone()));
+        s.update(cx, |app, c| app.accept_saved(result, None, w, c));
+        draw(w, cx);
+        check(
+            &mut log,
+            s.read(cx).dirty_count() == 0 && s.read(cx).project().path() == Some(path.as_path()),
+            "completed save updates the correct document only",
+        )?;
+        let loaded = Loaded::open(&path, false);
+        s.update(cx, |app, c| app.accept_loaded(loaded, w, c));
+        draw(w, cx);
+        check(
+            &mut log,
+            s.read(cx)
+                .board
+                .current()
+                .is_some_and(|n| n.text == expected)
+                && body.read(cx).value().as_ref() == expected,
+            "disk round-trip updates the multiline inspector",
+        )?;
+        key("i", w, cx);
+        let modified_bytes = b"another writer";
+        fs::write(&path, modified_bytes)?;
+        let result = s
+            .read(cx)
+            .project()
+            .write(&s.read(cx).board.snapshot(), None);
+        s.update(cx, |app, c| {
+            app.accept_saved(result, Some(Intent::New), w, c)
+        });
+        draw(w, cx);
+        check(
+            &mut log,
+            matches!(
+                s.read(cx).files.dialog,
+                Dialog::Report {
+                    save_copy: true,
+                    ..
+                }
+            ) && s.read(cx).dirty_count() == 1
+                && fs::read(&path)? == modified_bytes
+                && s.read(cx).board.counts() == (2, 0),
+            "external changes block save-and-replace without losing unsaved edits",
+        )?;
+        write_png(&self.output.join("conflict.png"), &pixels(w)?)?;
+        key("escape", w, cx);
+        let old = dir.join("湖畔.json");
+        fs::write(&old, include_bytes!("../../../examples/lake.json"))?;
+        s.update(cx, |app, c| {
+            app.accept_loaded(Loaded::open(&old, true), w, c)
+        });
+        draw(w, cx);
+        check(
+            &mut log,
+            matches!(
+                s.read(cx).files.dialog,
+                Dialog::Report {
+                    save_copy: false,
+                    ..
+                }
+            ) && s.read(cx).dirty_count() == 1
+                && s.read(cx).project().path().is_none()
+                && s.read(cx).board.counts() == (3, 2),
+            "legacy input opens as a copy with a compatibility report",
+        )?;
+        write_png(&self.output.join("import.png"), &pixels(w)?)?;
+        key("escape", w, cx);
+        let missing = node(2, false, cx);
+        hit(missing, missing, w, cx);
+        check(
+            &mut log,
+            s.read(cx).board.current().is_some_and(|n| n.missing_media),
+            "legacy image node is marked missing and remains selectable",
+        )?;
+        write_png(&self.output.join("placeholder.png"), &pixels(w)?)?;
+        change(s, Cmd::Picture(1), w, cx);
+        key("ctrl-z", w, cx);
+        check(
+            &mut log,
+            s.read(cx).board.current().is_some_and(|n| n.missing_media),
+            "undo restores the offline media placeholder",
+        )?;
+        change(s, Cmd::File(FileCmd::Tools), w, cx);
+        let selected = s.read(cx).files.tools.len();
+        change(
+            s,
+            Cmd::File(FileCmd::Toggle(xingmang_tool_planner::Tool::Grok)),
+            w,
+            cx,
+        );
+        check(
+            &mut log,
+            matches!(s.read(cx).files.dialog, Dialog::Tools)
+                && s.read(cx).files.tools.len() == selected + 1,
+            "tool selection changes the offline plan",
+        )?;
+        write_png(&self.output.join("tools.png"), &pixels(w)?)?;
+        key("escape", w, cx);
+        change(s, Cmd::File(FileCmd::Library), w, cx);
+        write_png(&self.output.join("library.png"), &pixels(w)?)?;
+        change(s, Cmd::Scale(1), w, cx);
+        key("i", w, cx);
+        let abort_close = s.update(cx, |app, c| !app.should_close(w, c));
+        check(
+            &mut log,
+            abort_close
+                && s.read(cx).dirty_count() == 2
+                && matches!(s.read(cx).files.dialog, Dialog::Confirm(Intent::Close)),
+            "close accounts for dirty documents outside the active tab",
+        )?;
+        key("escape", w, cx);
+        key("5", w, cx);
+        check(
+            &mut log,
+            s.read(cx).board.counts() == (3, 2) && s.read(cx).brush.errors == 0,
+            "return to exact working graph after tool and stress tabs",
+        )?;
+        Ok(())
+    }
+}

@@ -1,0 +1,26 @@
+[package]
+name = "xingmang-desktop"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[features]
+default = []
+ui-tests = ["dep:png", "dep:image", "gpui/test-support", "gpui-kit/test-support"]
+
+[dependencies]
+xingmang-canvas-core.workspace = true
+xingmang-canvas-ui.workspace = true
+xingmang-legacy-import.workspace = true
+xingmang-storage.workspace = true
+xingmang-tool-planner.workspace = true
+gpui.workspace = true
+gpui-kit.workspace = true
+gpui-component.workspace = true
+image = { workspace = true, optional = true }
+png = { version = "=0.17.16", optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
+gpui = { workspace = true, features = ["test-support"] }
+gpui-kit = { workspace = true, features = ["test-support"] }

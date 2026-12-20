@@ -1,0 +1,5 @@
+[package]
+name = "xingmang-tool-planner"
+version.workspace = true
+edition.workspace = true
+publish = false
