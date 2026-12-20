@@ -5,10 +5,12 @@ use xingmang_tool_planner::Tool;
 
 fn main() -> Result<(), &'static str> {
     let mut args = std::env::args().skip(1);
-    let names = match args.next().as_deref() {
-        Some("--inspect-official") => args.collect::<Vec<_>>(),
-        _ => return Err("需要明确指定 --inspect-official 和桌面工具"),
+    let local = match args.next().as_deref() {
+        Some("--inspect-official") => false,
+        Some("--inspect-local") => true,
+        _ => return Err("需要明确指定检测方式和桌面工具"),
     };
+    let names = args.collect::<Vec<_>>();
     let tools = names
         .iter()
         .map(|n| match n.as_str() {
@@ -26,6 +28,20 @@ fn main() -> Result<(), &'static str> {
     {
         return Err("请各选一次要验证的安装包");
     }
+    if local {
+        use xingmang_desktop_install::inventory::{Installed::*, probe};
+        for tool in tools {
+            let result = probe(tool, &AtomicBool::new(false))?;
+            let state = match result {
+                Registered(_) => "registered",
+                Verified(_) => "verified",
+                Unsigned(_) => "unsigned",
+                Missing => "not-found",
+            };
+            println!("{tool:?} inventory={state}");
+        }
+        return Ok(());
+    }
     let trial = tempfile::Builder::new()
         .prefix("xm-official-")
         .tempdir()
@@ -42,6 +58,14 @@ fn main() -> Result<(), &'static str> {
                 println!("{tool:?} {n}/{total}")
             }
             Stage::Downloading(..) => {}
+            Stage::Outdated { version, floor } => {
+                let fmt = |v: [u64; 4]| v.map(|n| n.to_string()).join(".");
+                println!(
+                    "{tool:?} rejected outdated package={} required={}",
+                    fmt(version),
+                    fmt(floor)
+                );
+            }
             _ => println!("{tool:?} {stage:?}"),
         });
         match check {

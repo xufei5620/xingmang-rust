@@ -73,7 +73,13 @@ pub(crate) fn context(tool: Tool) -> Result<Context, &'static str> {
         let id = (tool == Tool::ClaudeDesktop).then(|| uuid::Uuid::new_v4().to_string());
         (arch, Some(version), id)
     };
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    let (arch, version, request_id) = (
+        crate::win_packages::hardware_arch()?,
+        None::<String>,
+        None::<String>,
+    );
+    #[cfg(not(any(windows, target_os = "macos")))]
     let (arch, version, request_id) = (std::env::consts::ARCH, None::<String>, None::<String>);
     let target = Target::new(tool, std::env::consts::OS, arch).ok_or(NOT_SUPPORTED)?;
     Ok(Context {

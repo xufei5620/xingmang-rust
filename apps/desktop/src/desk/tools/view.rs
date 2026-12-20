@@ -320,7 +320,19 @@ impl Desk {
                 .as_ref()
                 .filter(|(t, _)| *t == tool)
                 .map(|(_, info)| info);
-            return Some(desktop_card::render(tool, &plan, info, cx));
+            let receipt = self
+                .manager
+                .verified
+                .as_ref()
+                .filter(|(t, _)| *t == tool)
+                .map(|(_, r)| r);
+            let local = self
+                .manager
+                .installed_desktop
+                .as_ref()
+                .filter(|(t, _)| *t == tool)
+                .map(|(_, r)| r);
+            return Some(desktop_card::render(tool, &plan, info, local, receipt, cx));
         }
         if tool != Tool::WorkBuddy {
             return None;
@@ -982,6 +994,14 @@ impl Desk {
         let m = &self.manager;
         let t = m.tool;
         let (label, detail, note, button) = match choice {
+            Pending::CheckPackage(requested) => {
+                let info = m
+                    .desktop_version
+                    .as_ref()
+                    .filter(|(x, _)| x == requested)
+                    .map(|(_, info)| info);
+                return package_check::confirm(*requested, info, cx);
+            }
             Pending::Source => return source_menu::render(t, m.mode, self.account.connected(), cx),
             Pending::Location(query) => return location::render(t, query.probe(), cx),
             Pending::Starter(starter) => return location::confirm(t, starter.uses_documents(), cx),
@@ -1195,6 +1215,21 @@ impl Desk {
     fn tool_progress(&self, job: &Active, cx: &Context<Self>) -> Div {
         let stage = job.progress.lock().map(|s| *s).unwrap_or(Stage::Preparing);
         let caption = match job.status {
+            Activity::Package => {
+                let progress = job
+                    .package
+                    .lock()
+                    .map(|s| *s)
+                    .unwrap_or(official::Stage::CheckingVersion);
+                return home::frame()
+                    .child(heading(self.manager.tool.title()))
+                    .child(package_check::progress(
+                        progress,
+                        job.cancel.load(Ordering::Acquire),
+                        cx,
+                    ));
+            }
+            Activity::LocalDesktop => "正在核对所选应用的本机安装信息",
             Activity::DesktopVersion => "正在查询厂商公布的版本",
             Activity::Query => "核对密钥和可用型号",
             Activity::Pick => "等待选择文件或项目",
@@ -1234,6 +1269,7 @@ impl Desk {
         if matches!(
             job.status,
             Activity::DesktopVersion
+                | Activity::LocalDesktop
                 | Activity::Query
                 | Activity::Project
                 | Activity::Launch

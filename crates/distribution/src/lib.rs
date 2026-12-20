@@ -9,7 +9,9 @@ mod msix_info;
 #[allow(unsafe_code)]
 mod publisher;
 #[cfg(windows)]
-pub use publisher::{WindowsPayload, inspect_windows_package};
+pub use publisher::{
+    GoogleDesktopProbe, WindowsPayload, inspect_windows_package, probe_google_desktop,
+};
 mod spec;
 mod unpack;
 use spec::Spec;

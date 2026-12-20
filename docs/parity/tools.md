@@ -200,8 +200,8 @@
 
 | 编号 | 功能 | 旧版依据 | 验收场景 | 状态 |
 | --- | --- | --- | --- | --- |
-| TLS-153 | Windows 安装识别 | electron/codex-desktop-service.test.ts:955 | 合并当前用户的应用包、开始菜单和进程结果，版本查询失败不抹去独立安装证据。探测不完整时标为未知，其他用户装过不阻止本用户首次安装。 | 待迁移 |
-| TLS-154 | 稳定版与测试版 | electron/codex-desktop.test.ts:36 | 稳定版和测试版共存时优先选稳定版，更新稳定版不关闭测试版。只装测试版时允许识别，桌面包附带的 codex.exe 不计作独立 CLI。 | 待迁移 |
+| TLS-153 | Windows 安装识别 | electron/codex-desktop-service.test.ts:955 | 合并当前用户的应用包、开始菜单和进程结果，版本查询失败不抹去独立安装证据。探测不完整时标为未知，其他用户装过不阻止本用户首次安装。 | 部分实现 |
+| TLS-154 | 稳定版与测试版 | electron/codex-desktop.test.ts:36 | 稳定版和测试版共存时优先选稳定版，更新稳定版不关闭测试版。只装测试版时允许识别，桌面包附带的 codex.exe 不计作独立 CLI。 | 部分实现 |
 | TLS-155 | Windows 版本检测 | electron/codex-desktop-service.test.ts:459 | 独立查询官方和国内包，展示可比较的较新版本与各自错误。仅官方领先时不把国内版本标成可安装，版本未变化时按实提示并视情况引导去商店。 | 部分实现 |
 | TLS-156 | Windows 安装来源 | electron/codex-desktop-service.ts:3389 | 先尝试可用的新鲜存储桶包，其次微软商店，再试 OpenAI 离线包。明确没有商店就跳过，仅因索引过期被跳过的存储桶可在最后重试，不以旧包降级。 | 部分实现 |
 | TLS-157 | 包身份与续传 | electron/codex-desktop-service.test.ts:702 | 中断下载后从同一资源续传并显示累计进度。官网重定向离开原资源、返回网页、存储桶内容与索引不符时拒绝安装并清理本次临时文件。 | 部分实现 |
@@ -237,9 +237,9 @@
 
 | 编号 | 功能 | 旧版依据 | 验收场景 | 状态 |
 | --- | --- | --- | --- | --- |
-| TLS-180 | 外部客户端盘点 | src/renderer-v2/features/tools/external-model.test.ts:18 | Windows、macOS 分别展示两个在用外部客户端的安装、版本、运行、连接和来源，区分程序检测失败与配置读取失败。第三方已配好可以打开，不标成当前账号，Linux 不列卡。 | 待迁移 |
-| TLS-181 | 缓存与刷新 | electron/external-client-runtime.test.ts:394 | 普通扫描短期复用成功结果，主动重扫必须获得点击后的新结果。安装或打开后作废相关缓存，不能以未完成的旧扫描覆盖新状态，检测不确定不缓存成未安装。 | 待迁移 |
-| TLS-182 | Windows 身份验证 | electron/external-client-runtime.test.ts:240 | 只读核对注册信息、当前用户应用包和可信发布者，不启动程序来探测。单个卸载记录不可读不影响其他已核验客户端，签名或路径异常时不给可用状态。 | 待迁移 |
+| TLS-180 | 外部客户端盘点 | src/renderer-v2/features/tools/external-model.test.ts:18 | Windows、macOS 分别展示两个在用外部客户端的安装、版本、运行、连接和来源，区分程序检测失败与配置读取失败。第三方已配好可以打开，不标成当前账号，Linux 不列卡。 | 部分实现 |
+| TLS-181 | 缓存与刷新 | electron/external-client-runtime.test.ts:394 | 普通扫描短期复用成功结果，主动重扫必须获得点击后的新结果。安装或打开后作废相关缓存，不能以未完成的旧扫描覆盖新状态，检测不确定不缓存成未安装。 | 部分实现 |
+| TLS-182 | Windows 身份验证 | electron/external-client-runtime.test.ts:240 | 只读核对注册信息、当前用户应用包和可信发布者，不启动程序来探测。单个卸载记录不可读不影响其他已核验客户端，签名或路径异常时不给可用状态。 | 部分实现 |
 | TLS-183 | macOS 身份验证 | electron/external-client-runtime.test.ts:1812 | 核对系统及个人应用程序目录中的受支持应用，按应用标识、发布者及系统验证判断。打开前重新验证目标，拒绝异常签名和 root 启动。 | 部分实现 |
 | TLS-184 | 外部客户端打开 | electron/external-client-runtime.test.ts:1015 | 同一客户端重复打开只交接一次，与自身安装互相等待先到的操作，不被其他工具安装阻塞。Windows 通过系统外壳打开，macOS 交给已验证的应用。 | 待迁移 |
 | TLS-185 | 外部连接选项 | electron/ipc/handlers/config.ts:102 | 允许选择当前账号密钥、借用已配置工具的有效同站密钥或手动填写。保存前复核来源、模型及账号未改变，拒绝掩码密钥和退役工具。 | 待迁移 |

@@ -1473,6 +1473,17 @@ impl Msix {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MsixMatch {
+    Accepted,
+    Invalid,
+    /// Identity is valid, but the official package is older than the advertised build.
+    Outdated {
+        version: [u64; 4],
+        floor: [u64; 4],
+    },
+}
+
 #[derive(Debug)]
 pub struct MsixEvidence<'a> {
     pub name: &'a str,
@@ -1486,7 +1497,7 @@ pub struct MsixEvidence<'a> {
     pub canonical_publisher: &'a str,
 }
 
-fn publisher_id(name: &str) -> String {
+pub fn publisher_id(name: &str) -> String {
     // Windows encodes the first eight SHA-256 bytes of the UTF-16LE publisher
     // in Crockford base32, padding the final group with a single zero bit.
     let mut hasher = Sha256::new();
@@ -1559,6 +1570,16 @@ impl Target {
         expected: Option<&str>,
         info: &MsixEvidence<'_>,
     ) -> bool {
+        self.msix_match(source, expected, info) == MsixMatch::Accepted
+    }
+
+    pub fn msix_match(
+        self,
+        source: Source,
+        expected: Option<&str>,
+        info: &MsixEvidence<'_>,
+    ) -> MsixMatch {
+        use MsixMatch::*;
         if !info.has_appx_signature
             || info.publisher.is_empty()
             || info.publisher.len() > 4096
@@ -1566,27 +1587,32 @@ impl Target {
             || matches!(source, Source::Winget(_))
             || (source != Source::Official && expected != Some(info.version))
         {
-            return false;
+            return Invalid;
         }
         let Some(version) = windows_version(info.version) else {
-            return false;
+            return Invalid;
         };
         let native = info.architecture.eq_ignore_ascii_case(self.chip);
         match self.identity() {
             Identity::CodexMsix { name, publisher } => {
-                info.name == name
-                    && info.publisher.trim().eq_ignore_ascii_case(publisher)
-                    && (native || info.architecture.eq_ignore_ascii_case("neutral"))
-                    && expected
-                        .and_then(windows_version)
-                        .is_some_and(|v| version >= v)
+                if info.name != name
+                    || !info.publisher.trim().eq_ignore_ascii_case(publisher)
+                    || !(native || info.architecture.eq_ignore_ascii_case("neutral"))
+                {
+                    return Invalid;
+                }
+                match expected.and_then(windows_version) {
+                    Some(floor) if version >= floor => Accepted,
+                    Some(floor) if source == Source::Official => Outdated { version, floor },
+                    _ => Invalid,
+                }
             }
             Identity::ClaudeMsix {
                 name,
                 publisher_id: family,
                 signer,
             } => {
-                info.name == name
+                if info.name == name
                     && native
                     && source != Source::StaleBucket
                     && self.valid_bucket_version(info.version)
@@ -1597,8 +1623,13 @@ impl Target {
                     && !info.canonical_publisher.is_empty()
                     && info.canonical_publisher.len() <= 4096
                     && info.signer_subject == info.canonical_publisher
+                {
+                    Accepted
+                } else {
+                    Invalid
+                }
             }
-            _ => false,
+            _ => Invalid,
         }
     }
 
@@ -1904,6 +1935,26 @@ mod tests {
         };
         assert!(t.accepts_msix(Source::Official, Some(&release.version), &info));
         assert!(!t.accepts_msix(Source::Bucket, Some(&release.version), &info));
+        info.version = "2.9.91.0";
+        assert_eq!(
+            t.msix_match(Source::Official, Some(&release.version), &info),
+            MsixMatch::Outdated {
+                version: [2, 9, 91, 0],
+                floor: [2, 10, 0, 0]
+            }
+        );
+        assert!(!t.accepts_msix(Source::Official, Some(&release.version), &info));
+        assert_eq!(
+            t.msix_match(Source::Bucket, Some(&release.version), &info),
+            MsixMatch::Invalid
+        );
+        info.name = "OpenAI.CodexBeta";
+        assert_eq!(
+            t.msix_match(Source::Official, Some(&release.version), &info),
+            MsixMatch::Invalid
+        );
+        info.name = "OpenAI.Codex";
+        info.version = "2.10.0.1";
         info.has_appx_signature = false;
         assert!(!t.accepts_msix(Source::Official, Some(&release.version), &info));
     }

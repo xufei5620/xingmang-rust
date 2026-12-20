@@ -37,8 +37,11 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - name: Verify official packages in temporary directories
+      - name: Check system inventory on the clean runner
         if: inputs.package == 'all'
+        run: cargo run --release --locked -p xingmang-desktop-install --example check_desktop -- --inspect-local antigravity codex claude
+      - name: Verify official packages in temporary directories
+        if: ${{ !cancelled() && inputs.package == 'all' }}
         run: cargo run --release --locked -p xingmang-desktop-install --example check_desktop -- --inspect-official antigravity codex claude
       - name: Check one official package
         if: inputs.package != 'all'

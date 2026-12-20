@@ -179,10 +179,42 @@ fn insert(tree: &mut Tree, path: &str, node: Node) -> Result<()> {
 
 // The real framework layout uses sibling/descendant aliases, e.g.
 // Resources -> Versions/Current/Resources and Versions/Current -> A.
-// No parent components are accepted, even when they would appear to cancel
-// lexically. Resolve each hop against the plan, never against the filesystem.
+// Resolve each hop against the plan, never against the filesystem. Only the
+// Codex dependency shims below can address the single parent of their .bin.
+const CODEX_BIN: &str = "Contents/Resources/cua_node/lib/node_modules/.bin";
+fn valid_alias(app: &str, path: &str, target: &str) -> bool {
+    if path.starts_with("Contents/Frameworks/") && path.contains(".framework/") {
+        return normal(target);
+    }
+    if app != "ChatGPT.app" {
+        return false;
+    }
+    if path
+        .rsplit_once('/')
+        .is_some_and(|(base, _)| base == CODEX_BIN)
+    {
+        return target.len() <= MAX_PATH && target.strip_prefix("../").is_some_and(normal);
+    }
+    matches!(
+        (path, target),
+        (
+            "Contents/Resources/Spot.app/Contents/MacOS/Spot",
+            "ChatGPT Dot"
+        ) | ("Contents/Resources/rg", "codex-cli/codex-path/rg")
+            | ("Contents/Resources/Hyperdrive.app", "Skydive.app")
+            | ("Contents/Resources/node", "cua_node/bin/node")
+    )
+}
+
 fn resolve(tree: &Tree, parent: &str, target: &str, hops: &mut usize) -> Result<String> {
     *hops = hops.checked_sub(1).ok_or(INVALID)?;
+    let (parent, target) = match (parent, target.strip_prefix("../")) {
+        (CODEX_BIN, Some(relative)) if normal(relative) => {
+            (CODEX_BIN.rsplit_once('/').ok_or(INVALID)?.0, relative)
+        }
+        (_, None) if normal(target) => (parent, target),
+        _ => return Err(INVALID),
+    };
     let mut at = parent.to_owned();
     for part in target.split('/') {
         if !matches!(tree.get(&at), Some(Node::Dir)) {
@@ -297,11 +329,7 @@ fn plan<R: Read + Seek>(zip: &mut ZipArchive<R>, name: &str, cancel: &AtomicBool
             insert(&mut tree, path, Node::Dir)?;
         } else if kind == 0o120000 {
             links += 1;
-            if links > MAX_LINKS
-                || !(1..=MAX_PATH as u64).contains(&size)
-                || !path.starts_with("Contents/Frameworks/")
-                || !path.contains(".framework/")
-            {
+            if links > MAX_LINKS || !(1..=MAX_PATH as u64).contains(&size) {
                 return Err(INVALID);
             }
             let owned = path.to_owned();
@@ -309,7 +337,7 @@ fn plan<R: Read + Seek>(zip: &mut ZipArchive<R>, name: &str, cancel: &AtomicBool
             let file = zip.by_index(index).map_err(|_| INVALID)?;
             copy_exact(file, &mut bytes, size, cancel)?;
             let target = String::from_utf8(bytes).map_err(|_| INVALID)?;
-            if !normal(&target) {
+            if !valid_alias(name, &owned, &target) {
                 return Err(INVALID);
             }
             insert(&mut tree, &owned, Node::Link(target))?;
@@ -588,6 +616,71 @@ mod tests {
             );
             assert_eq!(fs::read(framework.join("Resources/test")).unwrap(), b"real");
         }
+    }
+
+    #[test]
+    fn codex_accepts_bundled_resources_and_node_shims_only_when_they_resolve() {
+        let name = "ChatGPT.app";
+        let shim = format!("{CODEX_BIN}/semver");
+        let target = "../semver/bin/semver.js";
+        let alias = "Contents/Resources/node";
+        let binary = "cua_node/bin/node";
+        for (path, target) in [
+            (alias, binary),
+            (&shim, target),
+            (
+                "Contents/Resources/Spot.app/Contents/MacOS/Spot",
+                "ChatGPT Dot",
+            ),
+            ("Contents/Resources/Hyperdrive.app", "Skydive.app"),
+            ("Contents/Resources/rg", "codex-cli/codex-path/rg"),
+        ] {
+            assert!(valid_alias(name, path, target));
+            assert!(!valid_alias(APP, path, target));
+        }
+        let shim_target = "Contents/Resources/cua_node/lib/node_modules/semver/bin/semver.js";
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        for relative in [
+            "Contents/Info.plist",
+            "Contents/MacOS/Codex",
+            "Contents/Resources/cua_node/bin/node",
+            shim_target,
+        ] {
+            zip.start_file(
+                format!("{name}/{relative}"),
+                options().unix_permissions(0o755),
+            )
+            .unwrap();
+            zip.write_all(b"fixture").unwrap();
+        }
+        for (path, dest) in [(alias, binary), (shim.as_str(), target)] {
+            zip.add_symlink(format!("{name}/{path}"), dest, options())
+                .unwrap();
+        }
+        let mut zip = ZipArchive::new(zip.finish().unwrap()).unwrap();
+        let tree = plan(&mut zip, name, &AtomicBool::new(false)).unwrap();
+        assert_eq!(
+            resolve(&tree, CODEX_BIN, target, &mut 24).unwrap(),
+            shim_target
+        );
+        assert!(resolve(&tree, CODEX_BIN, "../missing", &mut 24).is_err());
+        for bad in [
+            "../..",
+            ".././here",
+            "../foo/../../bar",
+            "../",
+            "/tmp",
+            "../../bin/tool",
+            "..\\other",
+        ] {
+            assert!(!valid_alias(name, &shim, bad));
+        }
+        assert!(!valid_alias(name, alias, "../MacOS/Codex"));
+        assert!(!valid_alias(
+            name,
+            "Contents/Resources/unrelated",
+            "cua_node/bin/node"
+        ));
     }
 
     #[test]

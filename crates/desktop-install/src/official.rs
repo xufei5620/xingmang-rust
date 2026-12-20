@@ -14,6 +14,7 @@ pub enum Stage {
     Downloading(u64, u64),
     Extracting,
     Verifying,
+    Outdated { version: [u64; 4], floor: [u64; 4] },
     Cleaning,
 }
 
@@ -24,7 +25,7 @@ pub struct Receipt {
 }
 
 type Result<T> = std::result::Result<T, &'static str>;
-const CANCELLED: &str = "已取消安装包验证。";
+pub const CANCELLED: &str = "已取消安装包验证。";
 #[cfg(any(windows, target_os = "macos"))]
 const MISMATCH: &str = "安装包与所选工具、系统架构或官方版本不一致。";
 fn active(cancel: &AtomicBool) -> Result<()> {
@@ -85,7 +86,21 @@ fn inspect(
         return Err(MISMATCH);
     }
     let evidence = match payload {
-        WindowsPayload::Msix(info) => Evidence::Msix(info),
+        WindowsPayload::Msix(info) => {
+            use xingmang_distribution::desktop_sources::MsixMatch;
+            return match ctx.target.msix_match(
+                Source::Official,
+                file.version.as_deref(),
+                &info.evidence(),
+            ) {
+                MsixMatch::Accepted => Ok(info.version),
+                MsixMatch::Outdated { version, floor } => {
+                    progress(Stage::Outdated { version, floor });
+                    Err("官方安装包的版本低于更新清单的要求。已停止验证，请稍后重新下载。")
+                }
+                MsixMatch::Invalid => Err(MISMATCH),
+            };
+        }
         WindowsPayload::Google { subject, issuer } => {
             // The NSIS stub is not the application executable. The exact build
             // and arch are bound by the vendor feed and its matched SHA-512.

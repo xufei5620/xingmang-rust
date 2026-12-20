@@ -8954,6 +8954,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "uuid",
+ "windows 0.62.2",
  "xingmang-account-core",
  "xingmang-cli-config",
  "xingmang-distribution",

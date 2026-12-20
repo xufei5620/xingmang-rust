@@ -15,3 +15,17 @@
 - 另行查询了 Windows 的 Codex 和 Antigravity 桌面端，以及两个 Mac 平台的 Codex、Claude Desktop、Antigravity 桌面端。Claude 的 Windows 官方入口是直接下载，没有独立的版本清单。
 
 这里只记录该提交的一次运行。未验证真实账号登录、计费或生产中转，也未据此确认系统级安装、桌面应用部署、交互式终端或完整的旧版功能。复现命令见[独立试装](../../README.md#独立试装)。
+
+## 2026-12-20 桌面安装包首次验证
+
+[首次运行](https://github.com/xufei5620/xingmang-rust/actions/runs/50664041280)使用临时目录和厂商公开下载地址，逐一验证后删除安装包。应用没有运行或安装。
+
+| 系统 | Antigravity | Claude Desktop | Codex |
+| --- | --- | --- | --- |
+| [Windows x64](https://github.com/xufei5620/xingmang-rust/actions/runs/50664041280/job/156333040896) | 2.42.0 通过 | 19.39161.4.0 通过 | 包版本或身份检查未通过 |
+| [macOS Apple 芯片](https://github.com/xufei5620/xingmang-rust/actions/runs/50664041280/job/156333040577) | 2.42.0 通过 | 19.39161.4 通过 | 解包时停止 |
+| [macOS Intel](https://github.com/xufei5620/xingmang-rust/actions/runs/50664041280/job/156333040987) | 未开始 | 未开始 | 下载 Rust 工具链时域名解析失败 |
+
+本地 Windows 复验读到的 Codex MSIX 版本为 `26.1215.2850.0`，同一轮[厂商清单](https://persistent.oaistatic.com/codex-app-prod/windows-store-update.json)要求至少 `26.1215.5372.0`。该文件的身份及 Windows 签名验证通过，版本未达到要求，保持拒绝。该清单和安装包会随时间改变。
+
+Apple 芯片安装包中除框架之外，还有指向包内的资源别名和 Node 工具链接。现已单独识别 Codex 的这些路径，写入前在压缩包目录中解析指向，解包后仍需验证应用身份、版本、架构、签名和系统评估。

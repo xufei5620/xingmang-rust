@@ -80,7 +80,9 @@ pub(super) fn verify(path: &Path, tool: Tool) -> Result<(), &'static str> {
 }
 
 mod desktop;
+mod win_google;
 pub use desktop::{WindowsPayload, inspect_windows_package};
+pub use win_google::{GoogleDesktopProbe, probe_google_desktop};
 
 #[allow(unsafe_code)]
 mod authenticode {

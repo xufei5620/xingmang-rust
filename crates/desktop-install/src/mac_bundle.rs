@@ -9,7 +9,7 @@ use xingmang_distribution::desktop_sources::Failure;
 use xingmang_tool_planner::Tool;
 
 #[cfg(target_os = "macos")]
-pub use native::{inspect, machine, pkg_chain};
+pub use native::{inspect, inspect_installed, machine, pkg_chain};
 
 #[cfg(not(target_os = "macos"))]
 pub fn inspect(_: Tool, _: &Path, _: &str) -> Result<BundleEvidence> {
@@ -51,6 +51,10 @@ mod checks {
     }
 
     pub(super) fn publisher(tool: Tool, path: &Path) -> Result<Publisher> {
+        publisher_for(tool, path, false)
+    }
+
+    pub(super) fn publisher_for(tool: Tool, path: &Path, installed: bool) -> Result<Publisher> {
         let Identity::MacBundle {
             bundle,
             identifier,
@@ -61,7 +65,11 @@ mod checks {
             return Err(INVALID);
         };
         check_path(path)?;
-        if path.file_name().and_then(|n| n.to_str()) != Some(bundle) {
+        // Older installed Codex builds used both names. Downloaded bundles
+        // still have one exact name. Neither name can replace signature and id.
+        let actual = path.file_name().and_then(|n| n.to_str());
+        let alias = installed && tool == Tool::CodexDesktop && actual == Some("Codex.app");
+        if actual != Some(bundle) && !alias {
             return Err(INVALID);
         }
         Ok(Publisher {
@@ -626,7 +634,18 @@ mod native {
     }
 
     pub fn inspect(tool: Tool, bundle: &Path, macos: &str) -> Result<BundleEvidence> {
-        let pin = checks::publisher(tool, bundle)?;
+        inspect_pinned(bundle, macos, checks::publisher(tool, bundle)?)
+    }
+
+    pub fn inspect_installed(tool: Tool, bundle: &Path, macos: &str) -> Result<BundleEvidence> {
+        inspect_pinned(bundle, macos, checks::publisher_for(tool, bundle, true)?)
+    }
+
+    fn inspect_pinned(
+        bundle: &Path,
+        macos: &str,
+        pin: checks::Publisher,
+    ) -> Result<BundleEvidence> {
         let uid = user_id()?;
         let dirs = directories(bundle, uid)?;
         let info_path = bundle.join("Contents/Info.plist");
@@ -755,6 +774,14 @@ mod tests {
         );
         assert!(Probe::installer(&path("archive.zip")).is_err());
         assert!(Probe::installer(Path::new("relative.pkg")).is_err());
+        let older = path("Codex.app");
+        assert!(checks::publisher(Tool::CodexDesktop, &older).is_err());
+        assert!(checks::publisher_for(Tool::ClaudeDesktop, &older, true).is_err());
+        let old = checks::publisher_for(Tool::CodexDesktop, &older, true).unwrap();
+        assert_eq!(
+            (old.bundle, old.identifier, old.team),
+            ("ChatGPT.app", "com.openai.codex", "2DC432GLL2")
+        );
         assert!(checks::publisher(Tool::Claude, &path("Claude.app")).is_err());
         assert!(checks::publisher(Tool::CodexDesktop, &path("Claude.app")).is_err());
         assert!(checks::publisher(Tool::ClaudeDesktop, &path("../Claude.app")).is_err());

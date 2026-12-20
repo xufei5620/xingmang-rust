@@ -309,7 +309,7 @@ pub(in crate::desk) async fn exercise(
                 desk.read(c).manager.desktop_version.is_some(),
                 "version result is scoped to the requested desktop tool",
             )?;
-            report.capture("tools-desktop", w, c)?;
+            verify_package_card(desk, w, c, report, wide)?;
             desk.update(c, |s, c| {
                 let token = s.manager.start(Activity::DesktopVersion);
                 s.manager.leave(w, c);
@@ -319,6 +319,11 @@ pub(in crate::desk) async fn exercise(
             report.test(
                 desk.read(c).manager.desktop_version.is_none() && !desk.read(c).manager.busy(),
                 "late version does not follow a tool change",
+            )?;
+            report.test(
+                desk.read(c).manager.verified.is_none()
+                    && desk.read(c).manager.installed_desktop.is_none(),
+                "package receipt and inventory stay with the correct application",
             )?;
             report.capture("tools-claude-desktop", w, c)?;
             Ok(())
@@ -993,5 +998,105 @@ async fn changed_model(
         desk.update(c,|s,c|s.dismiss_tool(w,c));
         Ok(())
     })??;
+    Ok(())
+}
+
+fn verify_package_card(
+    desk: &Entity<Desk>,
+    w: &mut Window,
+    c: &mut App,
+    report: &mut Report<'_>,
+    wide: bool,
+) -> gpui::Result<()> {
+    report.capture("tools-desktop", w, c)?;
+    if wide {
+        click(438., 655., w, c);
+    } else {
+        desk.update(c, |s, c| s.request_package(w, c));
+    }
+    report.test(
+        matches!(
+            desk.read(c).manager.pending,
+            Some(Pending::CheckPackage(Tool::CodexDesktop))
+        ) && !desk.read(c).manager.busy(),
+        "downloading a desktop package requires another explicit action",
+    )?;
+    report.capture("tools-package-ask", w, c)?;
+    if wide {
+        click(402., 455., w, c);
+    } else {
+        desk.update(c, |s, c| s.dismiss_tool(w, c));
+    }
+    report.test(
+        !desk.read(c).manager.busy() && desk.read(c).manager.verified.is_none(),
+        "dismiss does not start a download",
+    )?;
+    let make_package = || {
+        Receipt::Package(
+            Tool::CodexDesktop,
+            official::Receipt {
+                version: "1.2.3.4".into(),
+                bytes: 128 * 1024 * 1024,
+            },
+        )
+    };
+    let package = desk.update(c, |s, c| {
+        let tag = s.manager.start(Activity::Package);
+        *s.manager.active.as_ref().unwrap().package.lock().unwrap() =
+            official::Stage::Downloading(32 * 1024 * 1024, 128 * 1024 * 1024);
+        c.notify();
+        tag
+    });
+    report.capture("tools-package-download", w, c)?;
+    if wide {
+        click(284., 444., w, c);
+    } else {
+        desk.update(c, |s, c| s.cancel_package(w, c));
+    }
+    report.test(
+        desk.read(c)
+            .manager
+            .active
+            .as_ref()
+            .unwrap()
+            .cancel
+            .load(Ordering::Acquire),
+        "package cancellation reaches worker",
+    )?;
+    desk.update(c, |s, c| s.finish_tool(package, Ok(make_package()), w, c));
+    report.test(
+        desk.read(c).manager.verified.is_none(),
+        "cancelled package cannot show as verified",
+    )?;
+    desk.update(c, |s, c| {
+        let tag = s.manager.start(Activity::Package);
+        s.finish_tool(tag, Ok(make_package()), w, c);
+    });
+    report.test(
+        desk.read(c).manager.verified.is_some()
+            && !desk
+                .read(c)
+                .manager
+                .finished
+                .iter()
+                .any(|(t, _)| *t == Tool::CodexDesktop),
+        "package verification does not imply deployment",
+    )?;
+    report.capture("tools-package-verified", w, c)?;
+    desk.update(c, |s, c| {
+        let tag = s.manager.start(Activity::LocalDesktop);
+        s.finish_tool(
+            tag,
+            Ok(Receipt::LocalDesktop(
+                Tool::CodexDesktop,
+                inventory::Installed::Registered("1.0.0.0".into()),
+            )),
+            w,
+            c,
+        );
+    });
+    report.test(desk.read(c).manager.verified.is_some() && matches!(desk.read(c).manager.installed_desktop.as_ref(),Some((Tool::CodexDesktop,inventory::Installed::Registered(v))) if v=="1.0.0.0"),"registered application stays distinct from package verification")?;
+    report.capture("tools-desktop-local", w, c)?;
+
     Ok(())
 }
