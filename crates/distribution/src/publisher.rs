@@ -60,6 +60,15 @@ impl Signer {
     }
 }
 
+pub(super) fn verify_node(path: &Path) -> Result<(), &'static str> {
+    let signer = authenticode::verified_signer(path).ok_or(INVALID_SIGNATURE)?;
+    if signer.cn == "OpenJS Foundation" && signer.organization == "OpenJS Foundation" {
+        Ok(())
+    } else {
+        Err(WRONG_PUBLISHER)
+    }
+}
+
 pub(super) fn verify(path: &Path, tool: Tool) -> Result<(), &'static str> {
     let signer = authenticode::verified_signer(path).ok_or(INVALID_SIGNATURE)?;
     if signer.matches(tool) {

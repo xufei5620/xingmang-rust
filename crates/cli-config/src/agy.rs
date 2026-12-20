@@ -38,7 +38,7 @@ fn valid_model(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"_.:/@+-".contains(&b))
 }
 
-fn menu<'a>(available: &[&'a str]) -> Vec<&'a str> {
+pub(super) fn menu<'a>(available: &[&'a str]) -> Vec<&'a str> {
     let mut seen = HashSet::new();
     let listed: Vec<_> = available
         .iter()

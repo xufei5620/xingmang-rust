@@ -22,13 +22,13 @@ const PRIVATE_ROUTE_FIELDS: &[&str] = &[
     "query_params",
 ];
 
-fn has_private_route(provider: &dyn TableLike) -> bool {
+pub(super) fn has_private_route(provider: &dyn TableLike) -> bool {
     PRIVATE_ROUTE_FIELDS
         .iter()
         .any(|key| provider.contains_key(key))
 }
 
-fn reserved(name: &str) -> bool {
+pub(super) fn reserved(name: &str) -> bool {
     matches!(name, "openai" | "ollama" | "lmstudio")
 }
 
@@ -67,7 +67,11 @@ fn text<'a>(table: &'a dyn TableLike, key: &str) -> Result<Option<&'a str>, &'st
 
 // Mutate the value in place. Replacing the key would discard its leading
 // comments, and replacing the value without its decor would lose inline ones.
-fn set(table: &mut dyn TableLike, key: &str, next: impl Into<Value>) -> Result<(), &'static str> {
+pub(super) fn set(
+    table: &mut dyn TableLike,
+    key: &str,
+    next: impl Into<Value>,
+) -> Result<(), &'static str> {
     let mut next = next.into();
     if let Some(item) = table.get_mut(key) {
         let current = item.as_value_mut().ok_or(CONFIG_ERROR)?;
@@ -91,7 +95,7 @@ fn is_alias(provider: &dyn TableLike) -> bool {
         && !has_private_route(provider)
 }
 
-fn fill_feature(
+pub(super) fn fill_feature(
     root: &mut dyn TableLike,
     table: &str,
     name: &str,
@@ -110,7 +114,7 @@ fn fill_feature(
     Ok(())
 }
 
-fn machine_defaults(root: &mut dyn TableLike) -> Result<(), &'static str> {
+pub(super) fn machine_defaults(root: &mut dyn TableLike) -> Result<(), &'static str> {
     if !root.contains_key("check_for_update_on_startup") {
         set(root, "check_for_update_on_startup", false)?;
     }
@@ -193,6 +197,7 @@ fn select_provider(
 }
 
 fn merge(doc: &mut DocumentMut, relay: &Relay<'_>) -> Result<(), &'static str> {
+    super::deepseek::leave(doc)?;
     let fresh = doc.is_empty();
     let root = doc.as_table_mut();
     if root.contains_key("profile")

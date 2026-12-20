@@ -2,10 +2,7 @@
 //! transport issues a ticket; only object storage sees its scoped URL.
 use super::*;
 use distribution::{BucketAccess, Channel, Order, Origin, Setup, tickets};
-use profiles::{
-    auto_apply::{self, Material},
-    post_install::{self as pi, Link, Skip},
-};
+use profiles::post_install::{self as pi, Link, Skip};
 use xingmang_account_service::installation::Installation;
 
 struct Broker<'a>(&'a Installation);
@@ -39,6 +36,7 @@ pub(super) struct Job {
     pub path: Option<PathBuf>,
     pub channel: Channel,
     pub order: Order,
+    pub managed_npm: bool,
     pub previous: Option<Channel>,
 }
 
@@ -90,7 +88,8 @@ impl Job {
             archive: self.path.as_deref(),
             channel: self.channel,
             order: self.order,
-            bucket: self.online.then_some(&broker as &dyn BucketAccess),
+            bucket: (self.online && !self.managed_npm).then_some(&broker as &dyn BucketAccess),
+            managed_npm: self.managed_npm,
             switch_version: self.previous.is_some(),
         };
         let completion = distribution::install_with(
@@ -124,27 +123,27 @@ impl Job {
                 generation: self.account_generation,
             };
             let request = pi::Request::installed(tool, scope, self.generation);
-            let result = auto_apply::sync(
-                root,
-                request,
-                self.line,
-                || self.session.current(),
-                stop,
-                || self.material(tool),
-            );
+            let linked = self.session.link(root, request, self.line, stop);
+            let result = linked.outcome;
             done.summary = result.summary;
-            let msg = match result.report.link {
-                Link::Linked if self.online => ("安装通过，已写入中转配置并回读核对。", false),
-                Link::Linked => (
-                    "安装通过，示例配置已写入并回读一致。示例密钥无法调用模型。",
-                    false,
-                ),
-                Link::Skipped(Skip::Preserve(_)) => ("安装通过，已有配置保持不变。", false),
-                Link::Skipped(Skip::Cancelled | Skip::AccountChanged) => {
-                    ("安装通过，操作已取消或登录已变化，未继续关联。", true)
+            let msg = if let Some(problem) = linked.problem {
+                (problem.message(self.session.account().realm()), true)
+            } else {
+                match result.report.link {
+                    Link::Linked if self.online => ("安装通过，已写入中转配置并回读核对。", false),
+                    Link::Linked => (
+                        "安装通过，示例配置已写入并回读一致。示例密钥无法调用模型。",
+                        false,
+                    ),
+                    Link::Skipped(Skip::Preserve(_)) => {
+                        ("安装通过，已有配置未确认归属，保持不变。", false)
+                    }
+                    Link::Skipped(Skip::Cancelled | Skip::AccountChanged) => {
+                        ("安装通过，操作已取消或登录已变化，未继续关联。", true)
+                    }
+                    Link::Skipped(_) => ("已安装，请检查账号和工具配置。", true),
+                    _ => ("程序已安装，配置未确认。请检查配置，无需重复安装。", true),
                 }
-                Link::Skipped(_) => ("已安装，请检查账号和工具配置。", true),
-                _ => ("程序已安装，配置未确认。请检查配置，无需重复安装。", true),
             };
             done.note = Some(if result.report.refresh == pi::Refresh::Failed {
                 ("程序已安装，但读取配置状态失败，请重新检查。", true)
@@ -154,18 +153,60 @@ impl Job {
         }
         Ok(Receipt::Completed(done))
     }
+}
 
-    fn material(&self, tool: Tool) -> Result<Material> {
+pub(super) struct Association {
+    pub session: Installation,
+    pub generation: u64,
+    pub account_generation: u64,
+    pub online: bool,
+    pub line: Line,
+}
+impl Association {
+    pub(super) fn run(self, root: &Path, tool: Tool, stop: &AtomicBool) -> Result<Receipt> {
         if !self.session.current() {
-            return Err("账号已变化。");
+            return Err("账号已变化，请重新确认。");
         }
-        if self.online {
-            return Err("当前开发包尚未启用真实密钥的自动签发。");
+        let channel =
+            distribution::active_channel(root, tool, stop)?.ok_or("请先安装并复检预览程序。")?;
+        distribution::check_for(root, tool, channel, stop)?;
+        let scope = pi::Scope {
+            account: self.session.account(),
+            generation: self.account_generation,
+        };
+        if let Some(summary) = self
+            .session
+            .follow_profile(root, tool, scope, self.line, stop)?
+        {
+            return Ok(Receipt::Status(
+                summary,
+                "已更新当前工具的中转线路并回读核对，保留密钥和型号。请重启已打开的工具。",
+            ));
         }
-        // An offline practice identity only gets the synthetic credential.
-        Ok(Material {
-            key: Zeroizing::new(TRIAL.into()),
-            model: Some(profiles::default_model(tool)?.to_owned()),
-        })
+        let result = self.session.link(
+            root,
+            pi::Request::installed(tool, scope, self.generation),
+            self.line,
+            stop,
+        );
+        if let Some(e) = result.problem {
+            return Err(e.message(self.session.account().realm()));
+        }
+        let summary = result
+            .outcome
+            .summary
+            .ok_or("配置状态未能确认，请重新检查。")?;
+        let note = match result.outcome.report.link {
+            Link::Linked if self.online => "已按当前账号配置并回读一致，尚未发送模型请求。",
+            Link::Linked => "已核对示例账号和模型，写入后复查一致。",
+            Link::Skipped(Skip::Preserve(_)) => {
+                "已有配置或备份，自动关联已跳过。请预览后手动调整。"
+            }
+            Link::Skipped(Skip::Cancelled | Skip::AccountChanged) => {
+                return Err("已取消或登录已改变。");
+            }
+            _ => return Err("配置未确认，请检查配置文件和备份。"),
+        };
+        Ok(Receipt::Status(summary, note))
     }
 }

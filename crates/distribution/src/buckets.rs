@@ -210,7 +210,7 @@ fn grok_version<'a>(root: &'a Manifest, wanted: Option<&'a str>) -> Result<&'a s
 
 // Earlier indexes have no usable checkedAt. Only the sync job's exact UTC
 // format participates in the age test, never generatedAt or a local offset.
-fn stale(value: &serde_json::Value, now_unix: i64) -> bool {
+pub(super) fn stale(value: &serde_json::Value, now_unix: i64) -> bool {
     let Some(s) = value.as_str() else {
         return false;
     };

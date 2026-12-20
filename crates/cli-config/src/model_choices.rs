@@ -75,6 +75,18 @@ impl fmt::Debug for ModelChoices {
     }
 }
 
+/// Only accept the model menu after the authenticated list has been read
+/// completely. Antigravity applies its own default order and combined modes.
+pub fn antigravity_menu(body: &[u8]) -> Result<Vec<String>, ModelError> {
+    let ids = parse_ids(body)?;
+    let refs = ids.iter().map(String::as_str).collect::<Vec<_>>();
+    let menu = crate::agy::menu(&refs);
+    if menu.is_empty() {
+        return Err(ModelError::InvalidId);
+    }
+    Ok(menu.into_iter().map(str::to_owned).collect())
+}
+
 impl ModelChoices {
     pub fn parse(tool: Tool, body: &[u8]) -> Result<Self, ModelError> {
         Self::parse_with_hints(tool, body, ModelHints::default())

@@ -69,6 +69,17 @@ pub(in crate::desk) async fn exercise(
         )?;
         draw(w, c);
         if wide {
+            click(312., 508., w, c);
+            report.test(
+                desk.read(c).manager.managed_npm && !private.exists(),
+                "managed npm selection never starts a download",
+            )?;
+            report.capture("tools-npm", w, c)?;
+            click(312., 508., w, c);
+            report.test(
+                !desk.read(c).manager.managed_npm,
+                "restore standalone installation mode",
+            )?;
             for (target, check) in [
                 (Order::MirrorFirst, "download selector favors mirror"),
                 (Order::OfficialFirst, "download selector favors npm"),
@@ -105,7 +116,7 @@ pub(in crate::desk) async fn exercise(
         if wide {
             click(1121., 431., w, c);
             report.test(
-                desk.read(c).manager.manual,
+                desk.read(c).manager.mode.manual(),
                 "pointer selects manual credential mode",
             )?;
             desk.update(c, |s, c| {
@@ -117,7 +128,7 @@ pub(in crate::desk) async fn exercise(
             report.capture("tools-manual", w, c)?;
             click(311., 166., w, c);
             report.test(
-                !desk.read(c).manager.manual
+                !desk.read(c).manager.mode.manual()
                     && desk.read(c).manager.fields.key.read(c).value().is_empty(),
                 "switching tools releases the previous key field",
             )?;
@@ -227,6 +238,54 @@ pub(in crate::desk) async fn exercise(
         )?;
     }
 
+    // Exercise the separate Codex provider with an inert generated value.
+    // Editing a different provider must replace the input entity, including undo.
+    main.update(cx, |_, w, c| -> gpui::Result<()> {
+        desk.update(c, |s, c| {
+            s.choose_manager_tool(Tool::Codex, w, c);
+            s.select_profile_mode(
+                ProfileMode::DeepSeek(profiles::deepseek::DEFAULT_MODEL),
+                w,
+                c,
+            );
+        });
+        report.capture("tools-deepseek", w, c)?;
+        desk.update(c, |s, c| {
+            s.manager.fields.key.update(c, |f, c| {
+                f.set_value(format!("sk-{}", "trial-only-".repeat(3)), w, c)
+            });
+            s.select_profile_mode(ProfileMode::DeepSeek(profiles::deepseek::MODELS[1]), w, c);
+            s.preview_profile(w, c);
+        });
+        Ok(())
+    })??;
+    settled(desk, cx).await?;
+    main.update(cx,|_,w,c|->gpui::Result<()>{
+        report.test(matches!(&desk.read(c).manager.pending,Some(Pending::Write(item)) if item.model_label()==profiles::deepseek::MODELS[1]),
+            "Codex DeepSeek preview uses the selected platform model")?;
+        report.test(desk.read(c).manager.fields.key.read(c).value().is_empty(),"platform preview retires masked input")?;
+        desk.update(c,|s,c|s.approve_tool(w,c));
+        Ok(())
+    })??;
+    settled(desk, cx).await?;
+    report.test(
+        profiles::deepseek::inspect(&private) == Ok(Some(profiles::deepseek::MODELS[1])),
+        "separate platform pair is readable without contacting a server",
+    )?;
+    main.update(cx, |_, w, c| {
+        desk.update(c, |s, c| {
+            s.select_profile_mode(ProfileMode::Account, w, c);
+            s.work_on_tool(Work::Undo, w, c);
+        })
+    })?;
+    settled(desk, cx).await?;
+    main.update(cx, |_, w, c| desk.update(c, |s, c| s.approve_tool(w, c)))?;
+    settled(desk, cx).await?;
+    report.test(
+        profiles::deepseek::inspect(&private) == Ok(None),
+        "platform change can be rolled back",
+    )?;
+
     // Optional signed package drill. No path is accepted by a normal build.
     // The local selector's returned path is simulated. The remaining native
     // UI, archive checks, queue, installation and probes are shared.
@@ -276,6 +335,48 @@ pub(in crate::desk) async fn exercise(
                     "local archive selected, no network fallback",
                 )?;
                 report.capture(&format!("tools-installed-{tool:?}"), w, c)?;
+                desk.update(c, |s, c| s.request_association(w, c));
+                report.test(
+                    matches!(desk.read(c).manager.pending, Some(Pending::Associate(_))),
+                    "explicit association asks before touching account",
+                )?;
+                desk.update(c, |s, c| s.approve_tool(w, c));
+                Ok(())
+            })??;
+            settled(desk, cx).await?;
+            main.update(cx, |_, w, c| -> gpui::Result<()> {
+                let state = &desk.read(c).manager;
+                report.test(
+                    state
+                        .status
+                        .is_some_and(|(s, error)| !error && s.contains("复查一致"))
+                        && state.summary.is_some_and(|p| p.has_main && p.has_backup),
+                    "same account confirms its exact profile on repeated association",
+                )?;
+                report.test(
+                    state.last_source == Some(distribution::Origin::Local),
+                    "retrying configuration preserves installation origin",
+                )?;
+                if realm() == Realm::Xingmang {
+                    desk.update(c, |s, c| {
+                        s.manager.line = Line::Primary;
+                        s.request_association(w, c);
+                        s.approve_tool(w, c);
+                    });
+                }
+                Ok(())
+            })??;
+            settled(desk, cx).await?;
+            main.update(cx, |_, w, c| -> gpui::Result<()> {
+                if realm() == Realm::Xingmang {
+                    let state = &desk.read(c).manager;
+                    report.test(
+                        state
+                            .status
+                            .is_some_and(|(s, bad)| !bad && s.contains("保留密钥和型号")),
+                        &format!("{tool:?} switches relay line on its owned settings only"),
+                    )?;
+                }
                 desk.update(c, |s, c| s.work_on_tool(Work::ReviewRemoval, w, c));
                 Ok(())
             })??;

@@ -8,7 +8,10 @@ use xingmang_install_core::{Eligibility, Policy, Tool};
 fn exercise() -> Result<(), &'static str> {
     let directory = PathBuf::from(std::env::args_os().nth(1).ok_or("请选择本地安装包目录")?);
     let mirror = directory == std::path::Path::new("--mirror-download");
-    let network = mirror || directory == std::path::Path::new("--official-download");
+    let managed_npm = directory == std::path::Path::new("--managed-mirror")
+        || directory == std::path::Path::new("--managed-official");
+    let mirror = mirror || directory == std::path::Path::new("--managed-mirror");
+    let network = managed_npm || mirror || directory == std::path::Path::new("--official-download");
     if !network && !directory.is_absolute() {
         return Err("请指定绝对目录或 --official-download");
     }
@@ -25,6 +28,9 @@ fn exercise() -> Result<(), &'static str> {
     let mut attempted = 0;
     let mut failed = false;
     for tool in [Tool::Claude, Tool::Codex, Tool::Grok, Tool::AntigravityCli] {
+        if managed_npm && !matches!(tool, Tool::Claude | Tool::Codex) {
+            continue;
+        }
         let pkg = xingmang_distribution::package(tool)?;
         if only.as_deref().is_some_and(|entry| entry != pkg.archive) {
             continue;
@@ -38,6 +44,7 @@ fn exercise() -> Result<(), &'static str> {
                 tool,
                 xingmang_distribution::Setup {
                     archive: (!network).then_some(file.as_path()),
+                    managed_npm,
                     order: if mirror {
                         xingmang_distribution::Order::MirrorFirst
                     } else {

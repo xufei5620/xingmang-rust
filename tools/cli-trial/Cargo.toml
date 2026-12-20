@@ -1,0 +1,18 @@
+[package]
+name = "xingmang-cli-trial"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+xingmang-account-core.workspace = true
+xingmang-account-service = {workspace=true, features=["sample"]}
+xingmang-cli-config.workspace = true
+xingmang-distribution.workspace = true
+xingmang-install-core.workspace = true
+xingmang-route-policy.workspace = true
+xingmang-storage.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+httparse = "=1.10.1"
+tungstenite = { version = "=0.30.0", default-features = false, features=["handshake"] }

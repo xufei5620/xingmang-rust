@@ -22,6 +22,12 @@ pub enum Stage {
     Preparing,
     Copying(u64),
     Downloading(Origin, u64),
+    NodeRuntime,
+    NpmReference,
+    NpmResolve(Origin),
+    NpmVerify,
+    NpmOffline,
+    NpmStage,
     Extracting,
     Checking,
     Activating,
@@ -107,6 +113,8 @@ pub struct Setup<'a> {
     pub bucket: Option<&'a dyn BucketAccess>,
     /// The caller has shown both versions and confirmed the change.
     pub switch_version: bool,
+    /// Opt-in private runtime. Never modifies the host's Node or global prefix.
+    pub managed_npm: bool,
 }
 pub fn install_with(
     root: &Path,
@@ -117,6 +125,14 @@ pub fn install_with(
     mut progress: impl FnMut(Stage),
 ) -> Result<Completion> {
     let spec = Spec::selected(tool, setup.channel)?;
+    if setup.managed_npm
+        && (!cfg!(all(windows, target_arch = "x86_64"))
+            || !matches!(tool, Tool::Claude | Tool::Codex)
+            || setup.archive.is_some()
+            || setup.bucket.is_some())
+    {
+        return Err(crate::npm_flow::NpmFailure::Unsupported.message());
+    }
     let job = Job {
         spec: &spec,
         root,
@@ -184,7 +200,9 @@ pub fn install_with(
                 Event::Resolved {
                     target: spec.version.clone(),
                     sources: Plan {
-                        file: archive.is_some(),
+                        // npm_flow owns the two independent resolutions and retries.
+                        // Give the outer activation queue one fetch step only.
+                        file: archive.is_some() || setup.managed_npm,
                         order: setup.order,
                         bucket: setup.bucket.is_some() && policy().allows_bucket(),
                     }
@@ -195,7 +213,23 @@ pub fn install_with(
                 running(cancel)?;
                 policy().check(&op).map_err(|_| STOP)?;
                 super::space::preflight(root, &spec)?;
-                let result = if archive.is_some() {
+                let result = if setup.managed_npm {
+                    #[cfg(windows)]
+                    {
+                        super::npm_host::acquire(
+                            root,
+                            &spec,
+                            setup.order,
+                            cancel,
+                            &|| policy().check(&op).is_ok(),
+                            &mut progress,
+                        )
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        return Err(crate::npm_flow::NpmFailure::Unsupported.message());
+                    }
+                } else if archive.is_some() {
                     progress(Stage::Copying(0));
                     transfer::download(archive, root, &spec, cancel, &mut |n| {
                         progress(Stage::Copying(n))
@@ -217,7 +251,7 @@ pub fn install_with(
                     }
                     Err(error) => {
                         running(cancel)?;
-                        if archive.is_some() || error == transfer::SAVE {
+                        if setup.managed_npm || archive.is_some() || error == transfer::SAVE {
                             return Err(error);
                         }
                         cause = error;

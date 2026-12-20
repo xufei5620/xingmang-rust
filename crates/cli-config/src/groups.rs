@@ -65,7 +65,7 @@ enum Provider {
     Claude,
     Codex,
     Grok,
-    // Still disqualifies ambiguous names and groups routed to a different upstream.
+    // Antigravity reuses the group and key identity of the retired Gemini CLI.
     Gemini,
 }
 
@@ -76,7 +76,8 @@ impl Provider {
             Tool::Claude | Tool::ClaudeDesktop => Some(Self::Claude),
             Tool::Codex | Tool::CodexDesktop | Tool::WorkBuddy => Some(Self::Codex),
             Tool::Grok => Some(Self::Grok),
-            Tool::AntigravityCli | Tool::AntigravityDesktop => None,
+            Tool::AntigravityCli => Some(Self::Gemini),
+            Tool::AntigravityDesktop => None,
         }
     }
 
@@ -105,6 +106,7 @@ impl Provider {
             Self::Claude => &hints.claude,
             Self::Codex => &hints.codex,
             Self::Grok => &hints.grok,
+            // The publisher only lists the three login-time CLI roles and image.
             Self::Gemini => &[],
         }
     }
@@ -351,6 +353,8 @@ pub struct GroupListing {
     pub claude: ResolvedGroup,
     pub codex: ResolvedGroup,
     pub grok: ResolvedGroup,
+    /// For an explicit Antigravity operation only. Login does not provision this role.
+    pub antigravity: ResolvedGroup,
 }
 
 /// A missing legacy subscription snapshot means the lookup failed. Use Some(&[])
@@ -387,6 +391,7 @@ pub fn resolve_group_listing(
         claude: selected(Provider::Claude),
         codex: selected(Provider::Codex),
         grok: selected(Provider::Grok),
+        antigravity: selected(Provider::Gemini),
     })
 }
 
@@ -553,13 +558,112 @@ mod tests {
                 managed_cli_profile(cli, Xingmang)
             );
         }
-        for tool in [AntigravityCli, AntigravityDesktop] {
-            assert!(managed_cli_profile(tool, Legacy).is_none());
-            assert!(
-                resolve_managed_cli_group(tool, Xingmang, &named(&["Gemini"]), &[], &hints)
-                    .is_none()
+        assert!(managed_cli_profile(AntigravityDesktop, Legacy).is_none());
+        assert!(
+            resolve_managed_cli_group(
+                AntigravityDesktop,
+                Xingmang,
+                &named(&["Gemini"]),
+                &[],
+                &hints
+            )
+            .is_none()
+        );
+        assert!(managed_key_name(AntigravityDesktop, Xingmang, "example", "Gemini").is_none());
+    }
+
+    #[test]
+    fn antigravity_uses_the_gemini_profile_only_on_explicit_request() {
+        let hints = GroupHints {
+            codex: vec!["GPT".into()],
+            image: vec!["Gemini 图片".into()],
+            ..GroupHints::default()
+        };
+        let fixed = "xingmang-desktop-gemini";
+        for (realm, name) in [(Xingmang, "demo-Gemini"), (Legacy, fixed)] {
+            let profile = managed_cli_profile(AntigravityCli, realm).unwrap();
+            assert_eq!((profile.group, profile.key_name), ("Gemini", fixed));
+            assert_eq!(
+                managed_key_name(AntigravityCli, realm, "demo", "Gemini").as_deref(),
+                Some(name)
             );
-            assert!(managed_key_name(tool, Xingmang, "example", "Gemini").is_none());
+            assert_eq!(
+                pick(
+                    AntigravityCli,
+                    realm,
+                    &named(&["GPT", "Gemini 图片"]),
+                    &[],
+                    &hints
+                ),
+                ("Gemini".into(), Fallback)
+            );
+            assert_eq!(
+                pick(
+                    AntigravityCli,
+                    realm,
+                    &named(&["Gemini Pro", "Gemini"]),
+                    &[],
+                    &hints
+                ),
+                ("Gemini".into(), Preferred)
+            );
+            assert_eq!(
+                pick(AntigravityCli, realm, &named(&["gEmInI Pro"]), &[], &hints),
+                ("gEmInI Pro".into(), Detected)
+            );
+        }
+        for groups in [
+            named(&["Antigravity"]),
+            named(&["Gemini Ultra", "Gemini Pro"]),
+            named(&["Gemini + GPT"]),
+            vec![routed("Gemini Pro", "openai")],
+            vec![routed("Gemini 视频", "gemini")],
+        ] {
+            assert_eq!(
+                pick(AntigravityCli, Legacy, &groups, &[], &hints).1,
+                Fallback
+            );
+        }
+    }
+
+    #[test]
+    fn only_an_active_unambiguous_legacy_gemini_subscription_beats_the_default() {
+        let groups = [
+            GroupCandidate::new("Gemini"),
+            routed("专线月付", " GeMiNi "),
+            routed("专线年付", "gemini"),
+            routed("Gemini 图片", "gemini"),
+            routed("Gemini 兼容", "openai"),
+        ];
+        let sub = |group: &str, end| GroupSubscription {
+            status: "active".into(),
+            group_name: Some(group.into()),
+            ends_at: Some(end),
+        };
+        let select = |realm, subscriptions: &[GroupSubscription]| {
+            resolve_group_listing(realm, realm, Some(&groups), Some(subscriptions), None, 100)
+                .unwrap()
+                .antigravity
+        };
+        let active = [
+            sub("专线月付", 101),
+            sub("专线年付", 100),
+            sub("Gemini 图片", 101),
+        ];
+        assert_eq!(
+            select(Legacy, &active),
+            ResolvedGroup {
+                group: "专线月付".into(),
+                source: Subscription,
+                key_name: "xingmang-desktop-gemini",
+            }
+        );
+        assert_eq!(select(Xingmang, &active).source, Preferred);
+        for subscriptions in [
+            [sub("专线月付", 101), sub("专线年付", 101)],
+            [sub("专线月付", 100), sub("Gemini 兼容", 101)],
+        ] {
+            assert_eq!(select(Legacy, &subscriptions).source, Preferred);
         }
     }
 

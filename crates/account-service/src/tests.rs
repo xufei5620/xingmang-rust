@@ -102,7 +102,7 @@ impl Exchange for Script {
             }
             Call::User(auth) => {
                 assert_eq!(auth.account, AccountId::new(route.realm, 7).unwrap());
-                match (path, auth.token.as_str()) {
+                match (path.as_ref(), auth.token.as_str()) {
                     ("/api/user/self", "demo-current") | ("/api/v1/auth/me", "demo-history") => {
                         User
                     }
@@ -128,6 +128,9 @@ impl Exchange for Script {
             Call::Legal(Legal::Privacy) => {
                 assert_eq!(path, "/api/privacy-policy");
                 Privacy
+            }
+            Call::Tool(..) | Call::Models(..) => {
+                panic!("tool requests require an explicit install or configuration")
             }
             Call::Report(..) => panic!("a dashboard request must be explicitly initiated"),
             Call::Status => {

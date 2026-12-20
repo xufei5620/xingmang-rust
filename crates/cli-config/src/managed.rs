@@ -225,7 +225,9 @@ pub struct ManagedResolver {
 
 impl ManagedResolver {
     pub fn new(session: ManagedSession, tool: Tool, username: &str) -> Result<Self, ManagedError> {
-        if !crate::TOOLS.contains(&tool) {
+        // Antigravity shares the historical Gemini key, but it must never join the
+        // login-time batch. Only the host's explicit Antigravity flow requests it.
+        if tool != Tool::AntigravityCli && !crate::TOOLS.contains(&tool) {
             return Err(ManagedError::UnsupportedTool);
         }
         let profile = managed_cli_profile(tool, session.account.realm())
@@ -267,6 +269,7 @@ impl ManagedResolver {
             Tool::Claude => &snapshot.groups.claude,
             Tool::Codex => &snapshot.groups.codex,
             Tool::Grok => &snapshot.groups.grok,
+            Tool::AntigravityCli => &snapshot.groups.antigravity,
             _ => return Err(ManagedError::UnsupportedTool),
         };
         let mut target = group.as_str();
@@ -279,11 +282,19 @@ impl ManagedResolver {
                 return Err(ManagedError::Conflict);
             }
             let previous = current_account_group_name(realm, cache.group);
-            // A guess cannot displace a still-available group on a fully cached
-            // current account. Legacy subscriptions, however, are checked every time.
+            // Antigravity has its own cache slot on both sites. A confirmed key
+            // there does not depend on login having cached the other three tools.
+            // An active subscription or an explicit default still takes precedence.
+            let protect_cached_group = if self.tool == Tool::AntigravityCli {
+                snapshot
+                    .rows
+                    .iter()
+                    .any(|row| row.id == cache.id && row.group == previous)
+            } else {
+                realm == Realm::Xingmang && cache.all_tools_cached
+            };
             if *source == GroupSource::Fallback
-                || (realm == Realm::Xingmang
-                    && cache.all_tools_cached
+                || (protect_cached_group
                     && matches!(source, GroupSource::Alias | GroupSource::Detected)
                     && snapshot.has_group(previous))
             {
@@ -463,7 +474,7 @@ mod tests {
     use ManagedDecision::{Create, Ready};
     use ManagedError::*;
     use Realm::{Legacy, Xingmang};
-    use Tool::{Claude, Codex};
+    use Tool::{AntigravityCli, Claude, Codex};
 
     const FIXED: &str = "xingmang-desktop-codex";
     const NOW: u64 = 100;
@@ -622,10 +633,192 @@ mod tests {
             assert_eq!(decide(&groups), Err(GroupUnavailable));
             assert_eq!(decide(&listing(s, &[])), Err(GroupUnavailable));
             assert!(matches!(
-                ManagedResolver::new(s, Tool::AntigravityCli, "demo"),
+                ManagedResolver::new(s, Tool::AntigravityDesktop, "demo"),
                 Err(UnsupportedTool)
             ));
         }
+    }
+
+    const GEMINI_FIXED: &str = "xingmang-desktop-gemini";
+
+    fn antigravity_row(s: ManagedSession, id: u64) -> ManagedRecord<'static> {
+        ManagedRecord {
+            name: GEMINI_FIXED,
+            group: "Gemini",
+            owner: ManagedOwner::Confirmed(AntigravityCli),
+            ..row(s, id)
+        }
+    }
+
+    fn antigravity_cache(s: ManagedSession, group: &str) -> CachedManaged<'_> {
+        CachedManaged {
+            tool: AntigravityCli,
+            all_tools_cached: false,
+            ..cache(s, group)
+        }
+    }
+
+    #[test]
+    fn antigravity_is_on_demand_and_reuses_only_confirmed_gemini_keys() {
+        assert!(!crate::TOOLS.contains(&AntigravityCli));
+        for (realm, expected_name) in [(Xingmang, "demo-Gemini"), (Legacy, GEMINI_FIXED)] {
+            let s = session(realm);
+            let groups = listing(s, &["GPT", "Gemini"]);
+            let start = || ManagedResolver::new(s, AntigravityCli, "demo").unwrap();
+            let empty = snapshot(s, &groups, &[]);
+            assert!(matches!(
+                start().resolve(Some(s), &empty, None, NOW),
+                Ok(Create(c)) if c.tool == AntigravityCli
+                    && c.group == "Gemini" && c.name == expected_name
+            ));
+            let missing = listing(s, &["default", "GPT"]);
+            assert_eq!(
+                start().resolve(Some(s), &snapshot(s, &missing, &[]), None, NOW),
+                Err(GroupUnavailable)
+            );
+            let cached = Some(antigravity_cache(s, "Gemini"));
+            let mut rows = [antigravity_row(s, 5)];
+            let list = snapshot(s, &groups, &rows);
+            assert!(matches!(
+                start().resolve(Some(s), &list, cached, NOW),
+                Ok(Ready {
+                    id: 5,
+                    source: ManagedSource::Cache,
+                    ..
+                })
+            ));
+            assert!(matches!(
+                start().resolve(Some(s), &list, None, NOW),
+                Ok(Ready {
+                    id: 5,
+                    source: ManagedSource::Server,
+                    ..
+                })
+            ));
+            for owner in [ManagedOwner::Confirmed(Codex), ManagedOwner::Unconfirmed] {
+                rows[0].owner = owner;
+                assert_eq!(
+                    start().resolve(Some(s), &snapshot(s, &groups, &rows), cached, NOW),
+                    Err(Conflict)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn antigravity_keeps_a_listed_cached_group_over_a_guess_on_either_site() {
+        for realm in [Xingmang, Legacy] {
+            let s = session(realm);
+            let rows = [ManagedRecord {
+                group: "原组",
+                ..antigravity_row(s, 5)
+            }];
+            let decide = |names: &[&str]| {
+                let groups = listing(s, names);
+                ManagedResolver::new(s, AntigravityCli, "demo")
+                    .unwrap()
+                    .resolve(
+                        Some(s),
+                        &snapshot(s, &groups, &rows),
+                        Some(antigravity_cache(s, "原组")),
+                        NOW,
+                    )
+            };
+            assert!(matches!(
+                decide(&["原组", "Gemini 备用"]),
+                Ok(Ready {
+                    id: 5,
+                    source: ManagedSource::Cache,
+                    ..
+                })
+            ));
+            assert!(matches!(decide(&["原组", "Gemini"]), Ok(Create(c)) if c.group == "Gemini"));
+            assert!(matches!(decide(&["Gemini 备用"]), Ok(Create(c)) if c.group == "Gemini 备用"));
+        }
+    }
+
+    #[test]
+    fn antigravity_never_replaces_a_used_up_or_unknown_cap_with_an_unlimited_key() {
+        for realm in [Xingmang, Legacy] {
+            let s = session(realm);
+            let groups = listing(s, &["Gemini", "Gemini 旧"]);
+            for (quota, expected) in [
+                (ManagedQuota::Remaining(0), Exhausted),
+                (ManagedQuota::Unknown, UnknownQuota),
+            ] {
+                let mut rows = [antigravity_row(s, 5), antigravity_row(s, 9)];
+                rows[0].limits.quota = quota;
+                rows[1].name = "demo-Gemini";
+                let start = || ManagedResolver::new(s, AntigravityCli, "demo").unwrap();
+                assert_eq!(
+                    start().resolve(Some(s), &snapshot(s, &groups, &rows), None, NOW),
+                    Err(expected)
+                );
+                rows[0].group = "Gemini 旧";
+                rows[1].name = GEMINI_FIXED;
+                assert_eq!(
+                    start().resolve(
+                        Some(s),
+                        &snapshot(s, &groups, &rows),
+                        Some(antigravity_cache(s, "Gemini 旧")),
+                        NOW,
+                    ),
+                    Err(expected)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_gemini_subscription_move_preserves_quota_and_expiry_through_read_back() {
+        let s = session(Legacy);
+        let candidates = [
+            GroupCandidate::new("Gemini"),
+            GroupCandidate::new("Gemini 月付"),
+        ];
+        let subs = [GroupSubscription {
+            status: "active".into(),
+            group_name: Some("Gemini 月付".into()),
+            ends_at: Some(NOW + 1),
+        }];
+        let groups =
+            resolve_group_listing(Legacy, Legacy, Some(&candidates), Some(&subs), None, NOW)
+                .unwrap();
+        let mut rows = [
+            antigravity_row(s, 5),
+            antigravity_row(s, 7),
+            antigravity_row(s, 8),
+        ];
+        rows[0].limits = ManagedLimits {
+            quota: ManagedQuota::Remaining(500),
+            expires_at: Some(NOW + 20),
+        };
+        rows[1].group = "Gemini 月付";
+        rows[2].group = "Gemini 月付";
+        let mut flow = ManagedResolver::new(s, AntigravityCli, "demo").unwrap();
+        let result = flow.resolve(
+            Some(s),
+            &snapshot(s, &groups, &rows[..2]),
+            Some(antigravity_cache(s, "Gemini")),
+            NOW,
+        );
+        assert!(matches!(
+            result, Ok(Create(c)) if c.group == "Gemini 月付"
+                && c.name == GEMINI_FIXED && c.limits == rows[0].limits
+        ));
+        assert_eq!(
+            flow.read_back(Some(s), &snapshot(s, &groups, &rows), Some(8), NOW),
+            Err(Conflict)
+        );
+        rows[2].limits = rows[0].limits;
+        assert!(matches!(
+            flow.read_back(Some(s), &snapshot(s, &groups, &rows), None, NOW),
+            Ok(Ready {
+                id: 8,
+                source: ManagedSource::ReadBack,
+                ..
+            })
+        ));
     }
 
     #[test]

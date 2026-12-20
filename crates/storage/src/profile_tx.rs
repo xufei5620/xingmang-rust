@@ -109,7 +109,30 @@ pub struct Snapshot {
     files: [Option<Version>; COUNT],
 }
 
+type FilePin = (Identity, Zeroizing<[u8; 32]>);
+
+/// Opaque in-memory identity of one complete profile and its recovery set.
+/// Includes the store and file identities as well as digests. No credential
+/// bytes, serialisation, diagnostic formatter or cross-login persistence.
+#[derive(Eq, PartialEq)]
+pub struct SnapshotPin {
+    owner: ConfigStore,
+    files: [Option<FilePin>; COUNT],
+}
 impl Snapshot {
+    pub fn pin(&self) -> SnapshotPin {
+        SnapshotPin {
+            owner: self.owner.clone(),
+            files: std::array::from_fn(|n| {
+                self.files[n].as_ref().map(|file| {
+                    (
+                        file.id,
+                        Zeroizing::new(Sha256::digest(file.data.as_slice()).into()),
+                    )
+                })
+            }),
+        }
+    }
     fn content(&self, index: usize) -> Option<&[u8]> {
         self.files[index].as_ref().map(|v| v.data.as_slice())
     }

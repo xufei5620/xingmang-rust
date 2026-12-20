@@ -1,4 +1,4 @@
-//! Local checks for a single CLI object. The service issues the ticket. This
+//! Local checks for one CLI or desktop package. The service issues the ticket. This
 //! module never signs, requests or logs an address or any part of its query.
 use crate::buckets::Artifact;
 use jiff::Timestamp;
@@ -11,7 +11,7 @@ use crate::buckets::ORIGIN;
 pub const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 const MAX_URL_BYTES: usize = 4096;
 const RENEW_MARGIN_MS: i64 = 30 * 60_000;
-const INVALID_OBJECT: &str = "存储桶地址与所选命令行安装包不符。";
+const INVALID_OBJECT: &str = "存储桶地址与所选安装包不符。";
 const INVALID_EXPIRY: &str = "临时下载地址已过期或有效期不正确。";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -133,6 +133,12 @@ fn key_parts(key: &str) -> Option<(&str, &str)> {
     valid_version(version, product == "grok").then_some((version, digest))
 }
 
+/// Shared with the authenticated ticket service. Keep object layouts
+/// identical for requesting a ticket and accepting its reply.
+pub fn valid_object_key(key: &str) -> bool {
+    key.len() <= 256 && (key_parts(key).is_some() || crate::desktop_sources::valid_object_key(key))
+}
+
 /// Check the original bytes before URL normalization can remove path segments.
 /// No query, credentials, port, escapes or fragment are legal in a manifest URL.
 pub fn object_key(artifact: &Artifact) -> Result<&str, &'static str> {
@@ -141,6 +147,9 @@ pub fn object_key(artifact: &Artifact) -> Result<&str, &'static str> {
         .strip_prefix(ORIGIN)
         .and_then(|s| s.strip_prefix('/'))
         .ok_or(INVALID_OBJECT)?;
+    if crate::desktop_sources::valid_object_key(key) {
+        return crate::desktop_sources::object_key(artifact);
+    }
     if key_parts(key) != Some((artifact.version.as_str(), artifact.sha256.as_str())) {
         return Err(INVALID_OBJECT);
     }
@@ -224,7 +233,7 @@ impl<'de> Deserialize<'de> for Urls {
 /// service did not send a usable Date. Preserve denial statuses even if body
 /// reading failed, including an empty, truncated or oversized response.
 pub fn parse(status: u16, key: &str, body: &[u8], server_now_ms: i64, local_now_ms: i64) -> Reply {
-    if key_parts(key).is_none() {
+    if !valid_object_key(key) {
         return Reply::Rejected(Denial::Forbidden);
     }
     let payload = (body.len() <= MAX_RESPONSE_BYTES)

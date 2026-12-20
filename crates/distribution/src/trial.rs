@@ -26,6 +26,26 @@ impl Trial {
         self.parent.path().join("isolated-tools")
     }
 
+    /// Hold the deployment lock while a local interop test runs a verified
+    /// active binary. The only accepted root belongs to this fresh Trial.
+    pub fn with_verified(
+        &self,
+        tool: crate::Tool,
+        run: impl FnOnce(&Path) -> crate::Result<()>,
+    ) -> crate::Result<()> {
+        let root = self.path();
+        let spec = crate::Spec::current(tool)?;
+        let slots = crate::slots::Slots::open(&root, &spec)?;
+        let dir = slots.previous()?.ok_or("未找到本次试装的程序。")?;
+        let exe =
+            crate::fingerprint::verify(&dir, &spec, &std::sync::atomic::AtomicBool::new(false))?;
+        let handle = tools::open_source(&exe)?;
+        let result = run(&exe);
+        tools::same_file(&exe, &handle)?;
+        drop(slots);
+        result
+    }
+
     pub fn close(self) -> io::Result<()> {
         let dir = self.path();
         // A scanner on Windows can still hold an executable briefly after

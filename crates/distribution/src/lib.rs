@@ -8,9 +8,19 @@ mod unpack;
 use spec::Spec;
 pub use spec::{Channel, Package, package, package_for};
 pub mod buckets;
+pub mod desktop_sources;
 #[cfg(any(test, target_os = "macos"))]
 mod mac_publisher;
+pub mod node_sources;
+pub mod npm_flow;
+#[cfg(windows)]
+mod npm_host;
+#[cfg(windows)]
+mod npm_launch;
 mod npm_manifest;
+pub mod prerequisites;
+#[cfg(any(test, windows))]
+mod runtime_zip;
 pub use npm_manifest::verify_package_locks;
 pub use slots::remove::{
     Removal, RemovalOutcome, preview as preview_removal, preview_for as preview_removal_for,

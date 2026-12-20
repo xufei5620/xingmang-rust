@@ -51,11 +51,49 @@ fn default_path() -> Option<PathBuf> {
     if !base.is_absolute() {
         return None;
     }
-    Some(base.join(if cfg!(windows) {
-        "XingmangRust-Tools-v1"
+    Some(base.join(storage_leaf(
+        cfg!(windows),
+        cfg!(all(feature = "online-account", not(test))),
+        realm(),
+    )))
+}
+
+// An offline demo must not even open the directory used by an authenticated
+// build. Legacy accounts also have an independent installation/profile root.
+#[cfg(any(test, not(feature = "ui-tests")))]
+fn storage_leaf(windows: bool, online: bool, site: Realm) -> String {
+    let prefix = if windows {
+        "XingmangRust-Tools"
     } else {
-        ".xingmang-rust-tools-v1"
-    }))
+        ".xingmang-rust-tools"
+    };
+    let mode = match (online, site) {
+        (false, Realm::Xingmang) => "",
+        (false, Realm::Legacy) => "-demo-legacy",
+        (true, Realm::Xingmang) => "-online",
+        (true, Realm::Legacy) => "-online-legacy",
+    };
+    format!("{prefix}{mode}-v1")
+}
+
+#[cfg(test)]
+mod location_tests {
+    use super::{Realm, storage_leaf};
+    #[test]
+    fn online_and_practice_never_share_profiles() {
+        for windows in [false, true] {
+            let mut names = std::collections::HashSet::new();
+            for live in [false, true] {
+                for site in [Realm::Xingmang, Realm::Legacy] {
+                    assert!(names.insert(storage_leaf(windows, live, site).to_ascii_lowercase()));
+                }
+            }
+        }
+        assert_eq!(
+            storage_leaf(true, false, Realm::Xingmang),
+            "XingmangRust-Tools-v1"
+        );
+    }
 }
 #[cfg(feature = "ui-tests")]
 fn default_path() -> Option<PathBuf> {
@@ -65,6 +103,7 @@ fn default_path() -> Option<PathBuf> {
 enum Pending {
     Install(Option<PathBuf>),
     Switch(Box<install::Job>),
+    Associate(Box<install::Association>),
     Remove(Box<distribution::Removal>),
     Write(Box<profiles::Prepared>),
     Restore(Box<profiles::Restore>),
@@ -74,6 +113,7 @@ enum Activity {
     Pick,
     Remove,
     RemovePreview,
+    Associate,
     Install,
     Check,
     Preview,
@@ -108,15 +148,34 @@ impl Fields {
     }
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum ProfileMode {
+    Account,
+    Manual,
+    DeepSeek(&'static str),
+}
+impl ProfileMode {
+    fn manual(self) -> bool {
+        self != Self::Account
+    }
+    fn platform(self) -> Option<&'static str> {
+        match self {
+            Self::DeepSeek(model) => Some(model),
+            _ => None,
+        }
+    }
+}
+
 pub(super) struct Manager {
     tool: Tool,
     root: Option<PathBuf>,
     fields: Fields,
     line: Line,
     order: Order,
+    managed_npm: bool,
     channel: Channel,
     last_source: Option<distribution::Origin>,
-    manual: bool,
+    mode: ProfileMode,
     international: bool,
     finished: Vec<(Tool, Completion)>,
     summary: Option<Summary>,
@@ -134,9 +193,10 @@ impl Manager {
             fields: Fields::new(w, cx),
             line: Line::preferred(realm()),
             order: Order::Auto,
+            managed_npm: false,
             channel: Channel::Recommended,
             last_source: None,
-            manual: false,
+            mode: ProfileMode::Account,
             international: false,
             finished: Vec::new(),
             summary: None,
@@ -161,7 +221,7 @@ impl Manager {
     }
     pub(super) fn leave(&mut self, w: &mut Window, cx: &mut Context<Desk>) {
         self.fields = Fields::new(w, cx);
-        self.manual = false;
+        self.mode = ProfileMode::Account;
         self.pending = None;
         if matches!(
             self.active.as_ref().map(|a| a.status),
@@ -190,12 +250,14 @@ impl Manager {
 
 enum Work {
     Install(Box<install::Job>),
+    Associate(Box<install::Association>),
     ReviewRemoval,
     Remove(Box<distribution::Removal>),
     Check,
     Prepare {
         key: Zeroizing<String>,
         model: String,
+        platform: Option<&'static str>,
         line: Line,
     },
     Undo,
@@ -216,6 +278,7 @@ impl Work {
     fn activity(&self) -> Activity {
         match self {
             Work::Install(_) => Activity::Install,
+            Work::Associate(_) => Activity::Associate,
             Work::Check => Activity::Check,
             Work::ReviewRemoval => Activity::RemovePreview,
             Work::Remove(_) => Activity::Remove,
@@ -249,6 +312,7 @@ impl Work {
         };
         match self {
             Work::Install(job) => job.run(root, tool, stop, stats),
+            Work::Associate(j) => j.run(root, tool, stop),
             Work::Check => {
                 let channel = distribution::active_channel(root, tool, stop)?
                     .ok_or("未找到这个工具的完整已验证版本。")?;
@@ -262,19 +326,29 @@ impl Work {
                     .map(|item| Receipt::Pending(Pending::Remove(Box::new(item))))
             }
             Work::Remove(item) => item.apply(stop).map(Receipt::Removed),
-            Work::Prepare { key, model, line } => {
+            Work::Prepare {
+                key,
+                model,
+                line,
+                platform,
+            } => {
                 let name = model.trim();
-                profiles::prepare(
-                    root,
-                    profile,
-                    realm(),
-                    line,
-                    &key,
-                    (!name.is_empty()).then_some(name),
-                )
-                .map(Box::new)
-                .map(Pending::Write)
-                .map(Receipt::Pending)
+                let plan = if let Some(selected) = platform {
+                    if !matches!(tool, Tool::Codex | Tool::CodexDesktop) {
+                        return Err("仅 Codex 支持这个来源。");
+                    }
+                    profiles::deepseek::prepare(root, &key, Some(selected))
+                } else {
+                    profiles::prepare(
+                        root,
+                        profile,
+                        realm(),
+                        line,
+                        &key,
+                        (!name.is_empty()).then_some(name),
+                    )
+                };
+                plan.map(Box::new).map(Pending::Write).map(Receipt::Pending)
             }
             Work::Undo => profiles::prepare_restore(root, profile)
                 .map(Box::new)
@@ -461,18 +535,81 @@ impl Desk {
         .detach();
         cx.notify();
     }
+    fn select_profile_mode(&mut self, mode: ProfileMode, w: &mut Window, cx: &mut Context<Self>) {
+        let m = &mut self.manager;
+        if m.busy() || m.composing(cx) || m.confirming() {
+            return;
+        }
+        if mode.platform().is_some() && !matches!(m.tool, Tool::Codex | Tool::CodexDesktop) {
+            return;
+        }
+        if mode == m.mode {
+            return;
+        }
+        // Only two model choices inside the very same provider may share
+        // the masked input. Never carry a key across credential sources.
+        if m.mode.platform().is_none() || mode.platform().is_none() {
+            m.fields = Fields::new(w, cx);
+        }
+        m.mode = mode;
+        m.status = None;
+        cx.notify()
+    }
+    fn request_association(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.manager.busy()
+            || self.manager.composing(cx)
+            || self.manager.confirming()
+            || !TOOLS_MANAGED.contains(&self.manager.tool)
+        {
+            return;
+        }
+        let Some((session, account_generation, online)) = self.account.installation() else {
+            self.require_install_login(w, cx);
+            return;
+        };
+        let m = &mut self.manager;
+        m.status = None;
+        let line = if realm() == Realm::Legacy {
+            session.line()
+        } else {
+            m.line
+        };
+        m.pending = Some(Pending::Associate(Box::new(install::Association {
+            session,
+            account_generation,
+            generation: m.serial.wrapping_add(1),
+            online,
+            line,
+        })));
+        self.scrolls[Page::Manage as usize].scroll_to_item(0);
+        w.focus(&self.focus, cx);
+        cx.notify();
+    }
     fn preview_profile(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.manager.busy() || self.manager.composing(cx) || self.manager.confirming() {
             return;
         }
+        if self.account.connected()
+            && !self.manager.mode.manual()
+            && TOOLS_MANAGED.contains(&self.manager.tool)
+        {
+            self.request_association(w, cx);
+            return;
+        }
+        if self.account.connected() && !self.manager.mode.manual() {
+            self.manager.status =
+                Some(("请先选择手动填写。当前客户端尚未接通账号自动配置。", true));
+            cx.notify();
+            return;
+        }
         let m = &mut self.manager;
-        let key = Zeroizing::new(if m.manual {
+        let key = Zeroizing::new(if m.mode.manual() {
             m.fields.key.read(cx).value().to_string()
         } else {
             TRIAL.into()
         });
         let mut model = m.fields.model.read(cx).value().to_string();
-        if !m.manual
+        if !m.mode.manual()
             && matches!(m.tool, Tool::AntigravityCli | Tool::AntigravityDesktop)
             && model.trim().is_empty()
         {
@@ -481,7 +618,17 @@ impl Desk {
         let line = m.line;
         // Replace the masked entity too, so Undo cannot recall the old key.
         m.fields = Fields::new(w, cx);
-        self.work_on_tool(Work::Prepare { key, model, line }, w, cx);
+        let platform = m.mode.platform();
+        self.work_on_tool(
+            Work::Prepare {
+                key,
+                model,
+                line,
+                platform,
+            },
+            w,
+            cx,
+        );
     }
     fn approve_tool(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.manager.busy() || self.manager.composing(cx) {
@@ -498,7 +645,15 @@ impl Desk {
                     return;
                 };
                 let m = &self.manager;
+                let line = if realm() == Realm::Legacy {
+                    session.line()
+                } else {
+                    m.line
+                };
                 Work::Install(Box::new(install::Job {
+                    managed_npm: source.is_none()
+                        && m.managed_npm
+                        && matches!(m.tool, Tool::Claude | Tool::Codex),
                     path: source,
                     session,
                     account_generation,
@@ -507,11 +662,12 @@ impl Desk {
                     order: m.order,
                     channel: m.channel,
                     previous: None,
-                    line: m.line,
-                    auto: !m.manual && !online,
+                    line,
+                    auto: !m.mode.manual(),
                 }))
             }
             Pending::Switch(task) => Work::Install(task),
+            Pending::Associate(job) => Work::Associate(job),
             Pending::Remove(item) => Work::Remove(item),
             Pending::Write(item) => Work::Commit(item),
             Pending::Restore(item) => Work::Restore(item),

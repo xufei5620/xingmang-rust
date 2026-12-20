@@ -13,13 +13,13 @@ const INVALID: &str = "安装文件不完整或内容已变更，已停止启动
 const MAX_ENTRIES: usize = 1024;
 const MAX_BYTES: u64 = 1024 * 1024 * 1024;
 
-fn collect(path: &Path, depth: u8, files: &mut Vec<PathBuf>) -> Result<()> {
+fn collect(path: &Path, depth: u8, files: &mut Vec<PathBuf>, limit: usize) -> Result<()> {
     if depth > 24 {
         return Err(INVALID);
     }
     tools::check_directory(path)?;
     for entry in fs::read_dir(path).map_err(|_| INVALID)? {
-        if files.len() >= MAX_ENTRIES {
+        if files.len() >= limit {
             return Err(INVALID);
         }
         let item = entry.map_err(|_| INVALID)?;
@@ -30,15 +30,34 @@ fn collect(path: &Path, depth: u8, files: &mut Vec<PathBuf>) -> Result<()> {
         }
         files.push(path.clone());
         if kind.is_dir() {
-            collect(&path, depth + 1, files)?;
+            collect(&path, depth + 1, files, limit)?;
         }
     }
     Ok(())
 }
 
 pub(super) fn digest(root: &Path, cancel: &AtomicBool) -> Result<String> {
+    digest_with(root, cancel, MAX_ENTRIES)
+}
+
+#[cfg(windows)]
+pub(super) fn node_runtime(root: &Path, cancel: &AtomicBool) -> Result<()> {
+    // Computed independently from the signed-off v24.22.1 win-x64 zip,
+    // covering the relative paths and contents of the 2,387 extracted entries.
+    const EXPECTED: &str = "6QizpObUOMiTOO5YIV6p2GYyl1X7p/IGijb9EDQubZU=";
+    if digest_with(root, cancel, 2387)? != EXPECTED {
+        return Err("Node.js 或 npm 文件和已验证的官方包不一致。");
+    }
+    let exe = root.join("node.exe");
+    let file = tools::open_source(&exe)?;
+    crate::publisher::verify_node(&exe)?;
+    tools::same_file(&exe, &file)?;
+    running(cancel)
+}
+
+fn digest_with(root: &Path, cancel: &AtomicBool, limit: usize) -> Result<String> {
     let mut files = Vec::new();
-    collect(root, 0, &mut files)?;
+    collect(root, 0, &mut files, limit)?;
     files.sort_unstable();
     if files.is_empty() {
         return Err(INVALID);

@@ -93,7 +93,7 @@ impl Plan {
     }
 }
 
-fn metadata_urls(spec: &Spec) -> Result<[String; 2]> {
+pub(super) fn metadata_urls(spec: &Spec) -> Result<[String; 2]> {
     let main = match spec.tool {
         Tool::Claude => "@anthropic-ai/claude-code",
         Tool::Codex => "@openai/codex",

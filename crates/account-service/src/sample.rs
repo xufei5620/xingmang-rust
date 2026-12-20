@@ -21,6 +21,8 @@ impl Exchange for Offline {
             (Xingmang,Call::User(_))=>format!(r#"{{"success":true,"data":{user}}}"#),
             (Legacy,Call::Login(_))=>format!(r#"{{"code":0,"data":{{"access_token":"example-legacy","token_type":"Bearer","user":{HISTORY}}}}}"#),
             (Legacy,Call::User(_))=>format!(r#"{{"code":0,"data":{HISTORY}}}"#),
+            (_,Call::Tool(auth,op)) if auth.account.user_id()==71=>tool_reply(route.realm,op)?,
+            (_,Call::Models(owner,key)) if owner==route.realm=>sample_models(owner,key)?,
             (_,Call::Report(_,kind))=>super::reports::sample(kind,route.realm)?,
             (Xingmang,Call::Status)=>r#"{"success":true,"data":{"quota_per_unit":500000,"register_enabled":true,"password_register_enabled":true,"email_verification":true}}"#.to_owned(),
             (Xingmang,Call::Legal(kind))=>{
@@ -38,4 +40,74 @@ impl Exchange for Offline {
             body: Body::new(body.into_bytes()),
         })
     }
+}
+
+// Deterministic managed keys are different on the two sites. The synthetic
+// account always owns one key per supported CLI, so no mutation is required.
+fn tool_reply(site: Realm, op: crate::provision::Op) -> Result<String, Failure> {
+    use crate::provision::Op;
+    use serde_json::{Value, json};
+    use xingmang_cli_config::groups::managed_cli_profile;
+    use xingmang_install_core::Tool::*;
+    let legacy = site == Realm::Legacy;
+    let mut current = serde_json::Map::new();
+    let mut groups = vec![];
+    let mut entries = vec![];
+    for (n, (tool, platform)) in [
+        (Claude, "anthropic"),
+        (Codex, "openai"),
+        (Grok, "grok"),
+        (AntigravityCli, "gemini"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = 100 + n as u64;
+        let profile = managed_cli_profile(tool, site).ok_or(Failure::WrongRealm)?;
+        current.insert(profile.group.to_owned(), json!({"ratio":1}));
+        groups.push(json!({"id":id,"name":profile.group,"status":"active","platform":platform}));
+        entries.push(if legacy{
+            json!({"id":id,"user_id":71,"group_id":id,"name":profile.key_name,"status":"active",
+                "quota":0,"quota_used":0,"expires_at":null})
+        }else{
+            json!({"id":id,"user_id":71,"group":profile.group,"name":profile.key_name,"status":1,
+                "unlimited_quota":true,"expired_time":-1,"model_limits_enabled":false,"allow_ips":null})
+        });
+    }
+    let data = match op {
+        Op::Groups if legacy => Value::Array(groups),
+        Op::Groups => Value::Object(current),
+        Op::Page(1) => json!({"items":entries,"page":1,"page_size":100,"total":entries.len()}),
+        Op::Detail(id @ 100..=103) => {
+            let mut selected = entries.swap_remove((id - 100) as usize);
+            selected["key"] = json!(format!(
+                "sample-{}-local-{id}",
+                if legacy { "old" } else { "xm" }
+            ));
+            selected
+        }
+        _ => return Err(Failure::Offline),
+    };
+    Ok(if legacy {
+        json!({"code":0,"data":data})
+    } else {
+        json!({"success":true,"data":data})
+    }
+    .to_string())
+}
+
+fn sample_models(site: Realm, key: &str) -> Result<String, Failure> {
+    let prefix = if site == Realm::Legacy {
+        "sample-old-local-"
+    } else {
+        "sk-sample-xm-local-"
+    };
+    let ids = match key.strip_prefix(prefix) {
+        Some("100") => vec!["claude-opus-5-5", "claude-sonnet-5"],
+        Some("101") => vec!["gpt-6.3-astra", "gpt-6-astra"],
+        Some("102") => vec!["grok-4.6"],
+        Some("103") => vec!["gemini-4-neon", "gemini-4-hydrogen", "gemini-3-pro-image"],
+        _ => return Err(Failure::Restricted),
+    };
+    Ok(serde_json::json!({"data":ids}).to_string())
 }

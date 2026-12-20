@@ -7,6 +7,7 @@ pub mod auto_apply;
 mod claude;
 mod claude_desktop;
 mod codex;
+pub mod deepseek;
 mod grok;
 pub mod groups;
 pub mod key_options;
@@ -14,6 +15,7 @@ pub mod managed;
 pub mod model_choices;
 pub mod post_install;
 pub mod project;
+mod route_change;
 mod workbuddy;
 
 use std::path::Path;
@@ -209,6 +211,9 @@ fn previous_model(tool: Tool, original: Option<&str>) -> Result<Option<String>> 
                 .parse::<toml_edit::DocumentMut>()
                 .map_err(|_| invalid)?;
             let model = if tool == Tool::Codex {
+                if deepseek::is_active(&doc) {
+                    return Ok(None);
+                }
                 // A custom catalog is meaningful only with its external file.
                 // Never follow it out of this isolated, app-owned profile.
                 if doc.contains_key("model_catalog_json") {
@@ -261,7 +266,28 @@ pub fn prepare(
     key: &str,
     model: Option<&str>,
 ) -> Result<Prepared> {
+    prepare_checked(base, target, realm, line, key, model, &[])
+}
+
+fn prepare_checked(
+    base: &Path,
+    target: impl Into<Destination>,
+    realm: Realm,
+    line: Line,
+    key: &str,
+    model: Option<&str>,
+    menu: &[&str],
+) -> Result<Prepared> {
     let target = target.into();
+    if !menu.is_empty()
+        && (target.tool != Tool::AntigravityCli
+            || menu.first().copied() != model
+            || menu
+                .iter()
+                .any(|m| !model_choices::valid_id(m) || m.contains(key)))
+    {
+        return Err("无法核对工具型号，请刷新列表。");
+    }
     let tool = target.tool;
     if tool == Tool::AntigravityCli && model.is_none() {
         return Err("请先明确选择已确认可用的 Antigravity 型号。");
@@ -310,8 +336,17 @@ pub fn prepare(
             PreparedFiles::Settings { main, auth: None }
         }
         Tool::AntigravityCli => {
-            let main = Zeroizing::new(agy::render(original, &relay)?);
-            if !agy::verify(&main, &relay) {
+            let rendered = if menu.is_empty() {
+                agy::render(original, &relay)
+            } else {
+                agy::render_with_models(original, &relay, menu)
+            };
+            let main = Zeroizing::new(rendered?);
+            if !(if menu.is_empty() {
+                agy::verify(&main, &relay)
+            } else {
+                agy::verify_with_models(&main, &relay, menu)
+            }) {
                 return Err("Antigravity 配置复查失败。");
             }
             PreparedFiles::Settings { main, auth: None }

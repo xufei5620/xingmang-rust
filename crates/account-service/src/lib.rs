@@ -21,6 +21,7 @@ use zeroize::Zeroizing;
 pub mod details;
 pub mod filters;
 pub mod installation;
+pub mod provision;
 mod registration;
 mod reply;
 pub mod reports;
@@ -102,6 +103,8 @@ pub struct Session {
     owner: Client,
     auth: Option<Arc<Bearer>>,
     active: Option<Arc<()>>,
+    provisioning: Arc<provision::AccountWork>,
+    approved_install: Arc<std::sync::Mutex<Option<Instant>>>,
     profile: Profile,
 }
 
@@ -281,6 +284,8 @@ impl Client {
             owner: self.clone(),
             auth: Some(Arc::new(auth)),
             active: Some(Arc::new(())),
+            provisioning: Default::default(),
+            approved_install: Default::default(),
             profile,
         })
     }

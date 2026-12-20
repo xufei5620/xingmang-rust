@@ -25,6 +25,14 @@ pub(super) fn preflight(root: &Path, spec: &Spec) -> Result<()> {
     enough(available(root)?, spec)
 }
 
+#[cfg(windows)]
+pub(super) fn preflight_npm(root: &Path, spec: &Spec) -> Result<()> {
+    // Runtime, two dependency resolutions and downloads, staged offline
+    // prefix, verified archive and final extraction. No writes to host Node.
+    let remaining = available(root)?.saturating_sub(3 * 1024 * 1024 * 1024);
+    enough(remaining, spec)
+}
+
 fn enough(bytes: u64, spec: &Spec) -> Result<()> {
     if bytes < required(spec) {
         Err(LOW)

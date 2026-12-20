@@ -93,6 +93,8 @@ fn setup(
             expires_at_ms: None,
         })),
         active: Some(Arc::new(())),
+        provisioning: Default::default(),
+        approved_install: Default::default(),
     };
     (session, service)
 }
@@ -116,7 +118,10 @@ fn a_balance_needs_no_subscription_and_parallel_checks_share_one_scope() {
             Ok((402, 42))
         );
         assert_eq!(script.replies.load(Ordering::SeqCst), 1);
-        gate.checked.lock().unwrap().as_mut().unwrap().0 = Instant::now() - REUSE;
+        let second = session.installation().unwrap();
+        assert_eq!(second.eligibility(), Eligibility::Allowed);
+        assert_eq!(script.reads.load(Ordering::SeqCst), 1);
+        *gate.approved.lock().unwrap() = Some(Instant::now() - REUSE);
         assert_eq!(gate.eligibility(), Eligibility::Allowed);
         assert_eq!(script.reads.load(Ordering::SeqCst), 2);
         session.sign_out();
@@ -165,6 +170,12 @@ fn unreadable_data_can_never_issue_a_ticket_or_be_displayed_as_known_empty() {
             Err(Failure::Restricted)
         );
         assert_eq!(script.replies.load(Ordering::SeqCst), 0);
+        let reads = script.reads.load(Ordering::SeqCst);
+        assert_eq!(
+            s.installation().unwrap().eligibility(),
+            Eligibility::Unknown
+        );
+        assert_eq!(script.reads.load(Ordering::SeqCst), reads + 1);
         s.sign_out();
     }
     let (s, script) = setup(

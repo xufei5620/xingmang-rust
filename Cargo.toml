@@ -18,6 +18,7 @@ members = [
     "crates/storage",
     "crates/tool-planner",
     "tools/parity",
+    "tools/cli-trial",
 ]
 default-members = ["apps/desktop"]
 

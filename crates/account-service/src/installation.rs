@@ -12,10 +12,14 @@ use xingmang_install_core::Eligibility;
 const REUSE: Duration = Duration::from_secs(300);
 
 pub struct Installation {
-    owner: Client,
+    pub(crate) owner: Client,
+    pub(crate) provisioning: Arc<crate::provision::AccountWork>,
     account: AccountId,
     auth: Weak<Bearer>,
     active: Weak<()>,
+    approved: Arc<Mutex<Option<Instant>>>,
+    // A failed eligibility lookup may trigger many phase callbacks within
+    // this one job. Do not carry an ambiguous result to the next install.
     checked: Mutex<Option<(Instant, Eligibility)>>,
 }
 
@@ -32,9 +36,11 @@ impl Session {
         }
         Ok(Installation {
             owner: self.owner.clone(),
+            provisioning: self.provisioning.clone(),
             account: self.profile.account,
             active: Arc::downgrade(self.active.as_ref().ok_or(Failure::SessionLost)?),
             auth: Arc::downgrade(self.auth.as_ref().ok_or(Failure::SessionLost)?),
+            approved: self.approved_install.clone(),
             checked: Mutex::new(None),
         })
     }
@@ -51,7 +57,7 @@ impl Installation {
         self.authorized().is_ok()
     }
 
-    fn authorized(&self) -> Result<Arc<Bearer>, Failure> {
+    pub(crate) fn authorized(&self) -> Result<Arc<Bearer>, Failure> {
         if self.active.strong_count() == 0 {
             return Err(Failure::Stale);
         }
@@ -75,8 +81,17 @@ impl Installation {
         let Ok(mut cached) = self.checked.lock() else {
             return Eligibility::Restoring;
         };
+        let Ok(mut approved) = self.approved.lock() else {
+            return Eligibility::Restoring;
+        };
+        if !self.current() {
+            return Eligibility::SignedOut;
+        }
+        if approved.is_some_and(|time| time.elapsed() < REUSE) {
+            return Eligibility::Allowed;
+        }
         if let Some((time, prior)) = *cached
-            && time.elapsed() < REUSE
+            && time.elapsed() < Duration::from_secs(10)
         {
             return if self.current() {
                 prior
@@ -94,7 +109,13 @@ impl Installation {
         if !self.current() {
             return Eligibility::SignedOut;
         }
-        *cached = Some((Instant::now(), result));
+        if result == Eligibility::Allowed {
+            *approved = Some(Instant::now());
+            *cached = None;
+        } else {
+            *approved = None;
+            *cached = Some((Instant::now(), result));
+        }
         result
     }
 

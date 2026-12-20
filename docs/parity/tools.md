@@ -20,7 +20,7 @@
 | TLS-010 | CLI 定位 | electron/tool-installation.test.ts:1452 | 分别准备托管安装、用户 npm、官方原生安装及不在 PATH 的本地命令，识别路径、版本、来源和卸载能力。工具不存在时不虚构已装路径。 | 待迁移 |
 | TLS-011 | npm 包定位 | electron/tool-installation.test.ts:955 | Windows 从 npm 入口、用户前缀及包目录定位实际 CLI，不为查根目录运行用户的 npm。包清单超限或入口不符时拒绝作为可执行命令。 | 待迁移 |
 | TLS-012 | macOS 原生副本 | electron/tool-installation.test.ts:373 | 对签名、版本清单或目录不符的 Codex 和 Grok 显示无法识别，不执行它们。提供安装星芒副本的入口，不覆盖无法安全还原的既有链接。 | 待迁移 |
-| TLS-013 | 地区与来源 | electron/system-scan-service.test.ts:56 | 自动模式复用探测到的地区，首选探测失败时尝试备用来源并限制响应大小。指定镜像策略后按选择排序，手动刷新网络位置重新探测。 | 待迁移 |
+| TLS-013 | 地区与来源 | electron/system-scan-service.test.ts:56 | 自动模式复用探测到的地区，首选探测失败时尝试备用来源并限制响应大小。指定镜像策略后按选择排序，手动刷新网络位置重新探测。 | 部分实现 |
 | TLS-014 | 离线查新 | electron/system-service.test.ts:956 | 模拟地区探测失败且无地区信息，保留已完成的版本结果，超时项标明此次未检查。已联网时正常等待，未安装工具跳过查新。 | 待迁移 |
 | TLS-015 | 单项查新 | electron/ipc/handlers/tools.ts#registerToolHandlers | 分别刷新各 CLI 和 Codex 桌面端，返回当前版、可用版、升级状态和失败原因。查新失败不可显示为已是最新版。 | 待迁移 |
 | TLS-016 | 运行状态 | electron/ipc/handlers/config.ts:274 | 重复请求同一工具只检查一次，分别显示运行、未运行、无法判定。查 Codex 时另报桌面端状态，未知工具和超长列表不能触发查询。 | 待迁移 |
@@ -35,20 +35,20 @@
 | TLS-020 | 运行环境卡 | src/renderer-v2/features/tools/Home.test.tsx:2079 | 检测 Node.js、npm、Python 和 Git，npm 缺失在 Node 行提示。只用桌面端时 Node 标为可选，检测失败不当作未装，已提权的 Windows 不预告重复授权。 | 部分实现 |
 | TLS-021 | 依赖准备 | src/renderer-v2/features/tools/runtime-readiness.test.ts:62 | 安装 Claude Code、Codex CLI 或非 Windows 的 Grok 时，缺少 npm、Node 缺失、过旧或版本读不出则先准备环境。原生 Windows Grok 和已装的官方原生 Claude、Codex 启动不强求 Node，各 CLI 不以 Python 为前置。 | 部分实现 |
 | TLS-022 | 合并环境安装 | src/renderer-v2/features/tools/runtime-readiness.test.ts:163 | 两个工具同时需要 Node 时共用一次准备任务。失败时两者均提示环境步骤失败，工具尚未开始安装。已可用的运行环境不重复安装。 | 部分实现 |
-| TLS-023 | Windows Node 来源 | electron/node-runtime.test.ts:1095 | 海外且允许使用时优先可信的系统 winget，缺失、不可用或复检不通过时改走 MSI。中国大陆和未知地区直接尝试镜像包，并可回退官网。 | 待迁移 |
-| TLS-024 | Windows Node 验证 | electron/node-runtime.test.ts:248 | 针对 x64、arm64 选有对应 MSI 的稳定 LTS，核对唯一匹配的 SHA-256 和发布者。提权安装前重新核对安装文件，校验失败或拒绝授权时不执行该包。 | 待迁移 |
+| TLS-023 | Windows Node 来源 | electron/node-runtime.test.ts:1095 | 海外且允许使用时优先可信的系统 winget，缺失、不可用或复检不通过时改走 MSI。中国大陆和未知地区直接尝试镜像包，并可回退官网。 | 部分实现 |
+| TLS-024 | Windows Node 验证 | electron/node-runtime.test.ts:248 | 针对 x64、arm64 选有对应 MSI 的稳定 LTS，核对唯一匹配的 SHA-256 和发布者。提权安装前重新核对安装文件，校验失败或拒绝授权时不执行该包。 | 部分实现 |
 | TLS-025 | Windows 安装后复检 | electron/node-runtime.test.ts:407 | 核实受保护位置上的 Node 路径、最低版本与签名。安装器返回成功但工具不可用时不能宣告就绪，安装来源失效时允许改用备用来源。 | 待迁移 |
 | TLS-026 | Windows 重启 | src/renderer-v2/features/tools/useToolInstall.tsx:139 | 模拟 MSI 返回 3010，停在环境完成步骤并提供重启选择，暂不安装 CLI。仅 PATH 变化时不要求重启。再次安装时跳过已完成的环境步骤。 | 待迁移 |
 | TLS-027 | 重启保护 | electron/runtime-install-service.ts:335 | 非 Windows 或仍有安装、卸载、打开任务时拒绝重启。Windows 空闲时经用户选择才发出延迟重启指令，选择等待时不重启。 | 待迁移 |
-| TLS-028 | macOS Node | electron/macos-node-runtime.test.ts:149 | 按架构下载固定版本，在产品目录校验摘要、开发者签名和实际版本。验证失败保留旧副本，用户已有合格 Node 时优先使用，版本过旧时本工具切到托管副本。 | 待迁移 |
-| TLS-029 | Linux Node | electron/linux-node-runtime.test.ts:140 | 按 x64 或 arm64 下载并核对包摘要、程序版本，在用户数据目录安装且遵循 XDG_DATA_HOME。缺少可信系统 tar、架构不支持或包不合格时不替换旧版。 | 待迁移 |
-| TLS-030 | 托管 Node 升级 | electron/runtime-install-service.ts:242 | macOS 和 Linux 安装 CLI 前只刷新正在使用且低于固定版本的托管 Node。替换失败继续用仍可用的旧版，刷新后重新定位 npm，保留用户另装版本。 | 待迁移 |
+| TLS-028 | macOS Node | electron/macos-node-runtime.test.ts:149 | 按架构下载固定版本，在产品目录校验摘要、开发者签名和实际版本。验证失败保留旧副本，用户已有合格 Node 时优先使用，版本过旧时本工具切到托管副本。 | 部分实现 |
+| TLS-029 | Linux Node | electron/linux-node-runtime.test.ts:140 | 按 x64 或 arm64 下载并核对包摘要、程序版本，在用户数据目录安装且遵循 XDG_DATA_HOME。缺少可信系统 tar、架构不支持或包不合格时不替换旧版。 | 部分实现 |
+| TLS-030 | 托管 Node 升级 | electron/runtime-install-service.ts:242 | macOS 和 Linux 安装 CLI 前只刷新正在使用且低于固定版本的托管 Node。替换失败继续用仍可用的旧版，刷新后重新定位 npm，保留用户另装版本。 | 部分实现 |
 | TLS-031 | 企业证书兼容 | electron/system-service.test.ts:3943 | 遇到旧版 Node 无法读取企业证书时，在支持的平台由用户确认更换。换完若仍优先命中旧版须说明原因，复检通过且无需重启后才重试原操作。 | 待迁移 |
-| TLS-032 | Windows Python | electron/python-runtime.test.ts:164 | 单独安装 Python 3.12，先用可信 winget，再尝试经签名核验的官网稳定包。拒绝重定向或发布者异常的包，已存在可用版时跳过。 | 待迁移 |
+| TLS-032 | Windows Python | electron/python-runtime.test.ts:164 | 单独安装 Python 3.12，先用可信 winget，再尝试经签名核验的官网稳定包。拒绝重定向或发布者异常的包，已存在可用版时跳过。 | 部分实现 |
 | TLS-033 | macOS 与 Linux Python | src/renderer-v2/features/tools/runtime-install-guide.test.ts:46 | 均说明 Python 可选。macOS 提供手动安装说明和对应教程，Linux 给出本机包管理器步骤，不跳转 macOS 教程或启动 Windows 安装器。 | 待迁移 |
-| TLS-034 | Windows Git | electron/git-runtime-install.test.ts:155 | 缺少 Git 时按架构取固定版本并核验摘要，普通用户采用用户级安装。镜像失败可回退官方来源，安装器退出成功仍须复检到版本。 | 待迁移 |
-| TLS-035 | macOS 与 Linux Git | electron/macos-git-install.test.ts:146 | macOS 已有 Git 时跳过，缺失时只唤起一次 Apple 命令行工具安装窗口。区分用户取消、协议未接受、超时和复检成功，Linux 不提供这项代装。 | 待迁移 |
-| TLS-036 | 合装 Git | electron/system-service.test.ts:3519 | Windows 安装 Claude Code 成功后按需补 Git，补装期间说明无法取消。Git 失败提示后续处理，保留已装好的 Claude Code。主安装失败或取消则跳过 Git。 | 待迁移 |
+| TLS-034 | Windows Git | electron/git-runtime-install.test.ts:155 | 缺少 Git 时按架构取固定版本并核验摘要，普通用户采用用户级安装。镜像失败可回退官方来源，安装器退出成功仍须复检到版本。 | 部分实现 |
+| TLS-035 | macOS 与 Linux Git | electron/macos-git-install.test.ts:146 | macOS 已有 Git 时跳过，缺失时只唤起一次 Apple 命令行工具安装窗口。区分用户取消、协议未接受、超时和复检成功，Linux 不提供这项代装。 | 部分实现 |
+| TLS-036 | 合装 Git | electron/system-service.test.ts:3519 | Windows 安装 Claude Code 成功后按需补 Git，补装期间说明无法取消。Git 失败提示后续处理，保留已装好的 Claude Code。主安装失败或取消则跳过 Git。 | 部分实现 |
 
 ## 安装、升级与取消
 
@@ -133,7 +133,7 @@
 | TLS-098 | 手动模型校验 | src/renderer-v2/features/tools/ConfigDialog.tsx:364 | 用手填密钥检测出模型后才能选可用项，改动密钥使旧结果失效。模型不在新列表或只剩不可用分组时阻止写入并引导更换。 | 待迁移 |
 | TLS-099 | 摘要和主动读取 | electron/config-files.merge.test.ts:1490 | 首页、检测及备份预览不返回明文密钥或官方登录令牌。仅在配置页主动点读取当前密钥时针对选定工具取值，预览模式不读取本机秘密。 | 部分实现 |
 | TLS-100 | 配置目录 | electron/config-directory.test.ts:21 | 高级面板展示实际路径、未创建标记并支持复制和打开目录。仅 Codex 跟随有效的 CODEX_HOME，缺失不自动创建，文件冒充目录或链接重定向时拒绝打开。 | 部分实现 |
-| TLS-101 | 配置来源归属 | electron/tool-config-ownership.test.ts:115 | 同站同工具且密钥确属当前账号才标记匹配。手动来源跨重启保留，即使密钥属于当前账号也不自动接管。账号变更或外部编辑后重新判断。 | 待迁移 |
+| TLS-101 | 配置来源归属 | electron/tool-config-ownership.test.ts:115 | 同站同工具且密钥确属当前账号才标记匹配。手动来源跨重启保留，即使密钥属于当前账号也不自动接管。账号变更或外部编辑后重新判断。 | 部分实现 |
 | TLS-102 | 外部修改 | src/renderer-v2/features/tools/Home.test.tsx:1230 | 外部修改密钥、切到别站或被 CC Switch 接管时分别提示，提供改回当前账号或保留现状的适用操作。保留后按手动配置处理，主动切换来源后清除此选择。 | 部分实现 |
 | TLS-103 | 配置冲突 | electron/config-files.conflict.test.ts:56 | Claude 已启用冲突的云服务、Codex 旧配置选择器妨碍启动或 Grok 自定义列表排除当前模型时说明冲突并给出处理入口，不静默覆盖。 | 部分实现 |
 | TLS-104 | 一键切换 | electron/ipc/handlers/config.ts:164 | 改用当前账号先核对登录，切回官方允许不登录星芒。相同工具同方向连点只切换一次，反方向同时点击须等本次结束，失败后可重试。 | 待迁移 |
@@ -167,9 +167,9 @@
 | TLS-127 | Codex 默认设置 | electron/config-files.merge.test.ts:568 | 新建当前账号配置时应用防睡眠、后台服务、沙箱和更新检查默认值，保留已明确选择的自定义值，已不受推荐版本支持的旧设置仅撤回自身写入部分。 | 部分实现 |
 | TLS-128 | Codex 权限迁移 | electron/config-files.template.test.ts:173 | 仅对可识别为旧模板写入的特定权限组合执行一次完整访问迁移。用户已收窄或迁移后重新选择的值不再覆盖，官方及其他来源配置不扩权。 | 待迁移 |
 | TLS-129 | Codex 模型目录 | electron/config-files.template.test.ts:813 | 生成目录文件后才写引用，模型清单无变化不重写。用户另指定目录时保留，缺失或不可读时只撤回自身引用，切到官方后不残留星芒目录引用。 | 待迁移 |
-| TLS-130 | DeepSeek 来源 | electron/deepseek-platform.ts#deepSeekCodexModels | 仅 Codex 提供 DeepSeek 开放平台，可打开固定的密钥创建页面。可选 deepseek-flash 和 deepseek-v4-pro，默认前者，明确费用由 DeepSeek 结算。 | 待迁移 |
-| TLS-131 | DeepSeek 验证 | electron/config-save-service.test.ts:186 | 单独验证不写盘，正式保存重新验证。仅原配置已是 DeepSeek 时留空可复用，密钥失效、余额不足或服务不可达分别提示且不改原配置。 | 待迁移 |
-| TLS-132 | DeepSeek 配置往返 | electron/config-files.deepseek.test.ts:53 | 保存后通过 Responses 接入并使用独立模型目录。在 DeepSeek、当前账号、ChatGPT 间往返恢复各自的推理强度、模型与登录，已有用户自定义提供方不被清除。 | 待迁移 |
+| TLS-130 | DeepSeek 来源 | electron/deepseek-platform.ts#deepSeekCodexModels | 仅 Codex 提供 DeepSeek 开放平台，可打开固定的密钥创建页面。可选 deepseek-flash 和 deepseek-v4-pro，默认前者，明确费用由 DeepSeek 结算。 | 部分实现 |
+| TLS-131 | DeepSeek 验证 | electron/config-save-service.test.ts:186 | 单独验证不写盘，正式保存重新验证。仅原配置已是 DeepSeek 时留空可复用，密钥失效、余额不足或服务不可达分别提示且不改原配置。 | 部分实现 |
+| TLS-132 | DeepSeek 配置往返 | electron/config-files.deepseek.test.ts:53 | 保存后通过 Responses 接入并使用独立模型目录。在 DeepSeek、当前账号、ChatGPT 间往返恢复各自的推理强度、模型与登录，已有用户自定义提供方不被清除。 | 部分实现 |
 | TLS-133 | Grok 模型及路由 | electron/config-files.merge.test.ts:807 | 更新当前默认模型表和对话标题、图像等相关入口，保留其他 TOML 设置。补齐缺省视频工具选项，允许用户已有的选项继续生效。 | 部分实现 |
 | TLS-134 | Grok 官方模式 | electron/config-files.official-switch.test.ts:1135 | 切回 Grok 官方登录时撤回指向相应中转线路及旧别名的表，保留无关设置。再次切到当前账号恢复可用模型，检测官方登录仅用非敏感状态。 | 待迁移 |
 | TLS-135 | 终端提醒和状态行 | electron/config-files.merge.test.ts:200 | 在具备条件的环境安装工具提醒和 Claude 状态行，保留用户已有钩子和 Codex 通知命令。切回官方只撤回自身项目，缺少必要运行环境不阻止保存主配置。 | 待迁移 |
@@ -194,7 +194,7 @@
 | TLS-149 | 恢复来源同步 | electron/ipc/handlers/backups.ts#registerBackupHandlers | 恢复后同步密钥归属和官方登录标记，Claude 官方密钥随来源还原。期间切账号不沿用旧归属，落盘成功后来源登记失败只告警，不误报恢复失败。 | 待迁移 |
 | TLS-150 | 启动补齐 | electron/tool-config-ownership.test.ts:723 | 旧模板仅补当前账号配置的缺省项，先备份，不改用户选项。工具可能运行时延后，退出后重试。备份失败不提前标完成，换账号后不继续旧任务。 | 待迁移 |
 | TLS-151 | 迁移旧上下文设置 | electron/codex-config-migration.test.ts:40 | 按实际 Codex 根目录一次性迁移旧的上下文限制，活动文件和来源快照同步，保留其余设置。任一替换失败恢复原件并允许下次重试，用户后加的限制不反复移除。 | 待迁移 |
-| TLS-152 | 线路跟随 | electron/system-service.route-follow.test.ts:178 | 自动线路尚未确定时保留当前地址，确定后更新符合条件的工具，保留密钥和模型。识别旧直连地址，换账号或配置被外部修改时终止过期迁移。 | 待迁移 |
+| TLS-152 | 线路跟随 | electron/system-service.route-follow.test.ts:178 | 自动线路尚未确定时保留当前地址，确定后更新符合条件的工具，保留密钥和模型。识别旧直连地址，换账号或配置被外部修改时终止过期迁移。 | 部分实现 |
 
 ## Codex 桌面端
 
@@ -203,8 +203,8 @@
 | TLS-153 | Windows 安装识别 | electron/codex-desktop-service.test.ts:955 | 合并当前用户的应用包、开始菜单和进程结果，版本查询失败不抹去独立安装证据。探测不完整时标为未知，其他用户装过不阻止本用户首次安装。 | 待迁移 |
 | TLS-154 | 稳定版与测试版 | electron/codex-desktop.test.ts:36 | 稳定版和测试版共存时优先选稳定版，更新稳定版不关闭测试版。只装测试版时允许识别，桌面包附带的 codex.exe 不计作独立 CLI。 | 待迁移 |
 | TLS-155 | Windows 版本检测 | electron/codex-desktop-service.test.ts:459 | 独立查询官方和国内包，展示可比较的较新版本与各自错误。仅官方领先时不把国内版本标成可安装，版本未变化时按实提示并视情况引导去商店。 | 待迁移 |
-| TLS-156 | Windows 安装来源 | electron/codex-desktop-service.ts:3389 | 先尝试可用的新鲜存储桶包，其次微软商店，再试 OpenAI 离线包。明确没有商店就跳过，仅因索引过期被跳过的存储桶可在最后重试，不以旧包降级。 | 待迁移 |
-| TLS-157 | 包身份与续传 | electron/codex-desktop-service.test.ts:702 | 中断下载后从同一资源续传并显示累计进度。官网重定向离开原资源、返回网页、存储桶内容与索引不符时拒绝安装并清理本次临时文件。 | 待迁移 |
+| TLS-156 | Windows 安装来源 | electron/codex-desktop-service.ts:3389 | 先尝试可用的新鲜存储桶包，其次微软商店，再试 OpenAI 离线包。明确没有商店就跳过，仅因索引过期被跳过的存储桶可在最后重试，不以旧包降级。 | 部分实现 |
+| TLS-157 | 包身份与续传 | electron/codex-desktop-service.test.ts:702 | 中断下载后从同一资源续传并显示累计进度。官网重定向离开原资源、返回网页、存储桶内容与索引不符时拒绝安装并清理本次临时文件。 | 部分实现 |
 | TLS-158 | Windows 包验证 | electron/codex-desktop.test.ts:329 | 核对 MSIX 包族、发布者、签名、处理器架构和版本下限。任一不符拒绝交给系统，安装器结束后以当前用户实际的安装版本为准。 | 待迁移 |
 | TLS-159 | Windows 安装授权 | electron/codex-desktop-appx.test.ts:98 | 普通安装成功不申请额外权限，仅命中特定授权错误时使用一次系统授权。拒绝、换用户或安装文件变化时停止，不重复提权。 | 待迁移 |
 | TLS-160 | 安装进度与取消 | electron/codex-desktop-install-cancel.test.ts:59 | 排队及下载阶段取消后停止且不换源，区分用户取消和网络超时。关闭程序并交给系统安装后不假报已取消，显示阶段、等待时间或实际百分比。 | 待迁移 |
@@ -226,7 +226,7 @@
 
 | 编号 | 功能 | 旧版依据 | 验收场景 | 状态 |
 | --- | --- | --- | --- | --- |
-| TLS-174 | 安装包来源 | electron/macos-desktop-app-installer.test.ts:1611 | 对 Codex、Claude Desktop、Antigravity 按实际芯片取星芒存储桶中的对应包，校验不通过转官方。索引超过一天优先厂商，厂商不可达才考虑仍符合条件的旧索引。 | 待迁移 |
+| TLS-174 | 安装包来源 | electron/macos-desktop-app-installer.test.ts:1611 | 对 Codex、Claude Desktop、Antigravity 按实际芯片取星芒存储桶中的对应包，校验不通过转官方。索引超过一天优先厂商，厂商不可达才考虑仍符合条件的旧索引。 | 部分实现 |
 | TLS-175 | 应用完整性 | electron/macos-desktop-app-installer.test.ts:330 | 确认安装包中的应用标识、开发者签名和系统安全核验均通过，目录结构异常、版本不兼容时停止。系统应用程序目录不可写时在用户目录安装，不提升权限。 | 待迁移 |
 | TLS-176 | 跨卷安装 | electron/macos-desktop-app-installer.test.ts:464 | 跨磁盘安装时先复制到隐藏临时位置再改名，复制失败清理本次残缺副本。已有或复制期间出现的同名应用不被覆盖。 | 待迁移 |
 | TLS-177 | 更新前检查 | electron/macos-desktop-app-update.test.ts:100 | Codex 和 Claude Desktop 仅在新版本更高且当前应用在可替换位置时给出更新。发现运行中须经用户确认才请求关闭，其他用户进程或无法正常退出时停止。 | 待迁移 |
@@ -247,9 +247,9 @@
 | TLS-187 | 连接复检 | electron/external-client-service.test.ts:185 | 保存后从实际客户端文件重新读取并核对本次选择的模型，未安装、未配置、官方模式或凭据归属不明时不携带保存的密钥请求。写入与自检失败分别说明。 | 待迁移 |
 | TLS-188 | 外部客户端线路跟随 | electron/external-client-service.route-follow.test.ts:105 | 只改可确认由当前账号管理的连接地址。运行中延后并显示待切换，退出后复核再同步。期间客户端另存或用户修改时不覆盖，保留其他协议和模型。 | 待迁移 |
 | TLS-189 | 借用密钥更换 | electron/external-client-service.key-follow.test.ts:161 | 来源工具完成换钥后才同步借用方，手填或来自别的工具的密钥保持不变。新密钥不支持对应模型时不替换该项，出现运行中的客户端按其写入规则处理。 | 待迁移 |
-| TLS-190 | Windows Claude Desktop 安装 | electron/external-client-runtime.test.ts:1457 | 按支持架构优先核验存储桶包，条件不满足时尝试系统安装组件，缺少组件或失败后可回退 Claude 官网。复检已装或无法确认时不盲目再装，成功以实际检测为准。 | 待迁移 |
-| TLS-191 | Claude Desktop 包检查 | electron/claude-desktop-msix-installer.test.ts:203 | Windows 核对官方跳转、MSIX 包族、Anthropic 签名、架构与下载内容，拒绝不匹配包。排队或下载可取消，交给 Windows 后说明不可取消。 | 待迁移 |
-| TLS-192 | macOS Claude Desktop 安装 | electron/macos-desktop-app-installer.test.ts:982 | 根据系统版本和真实芯片选取兼容安装包，核对官方包大小、摘要及应用身份。存储桶提供 PKG 时先核对安装包签名，只取经验证的 Claude 应用。 | 待迁移 |
+| TLS-190 | Windows Claude Desktop 安装 | electron/external-client-runtime.test.ts:1457 | 按支持架构优先核验存储桶包，条件不满足时尝试系统安装组件，缺少组件或失败后可回退 Claude 官网。复检已装或无法确认时不盲目再装，成功以实际检测为准。 | 部分实现 |
+| TLS-191 | Claude Desktop 包检查 | electron/claude-desktop-msix-installer.test.ts:203 | Windows 核对官方跳转、MSIX 包族、Anthropic 签名、架构与下载内容，拒绝不匹配包。排队或下载可取消，交给 Windows 后说明不可取消。 | 部分实现 |
+| TLS-192 | macOS Claude Desktop 安装 | electron/macos-desktop-app-installer.test.ts:982 | 根据系统版本和真实芯片选取兼容安装包，核对官方包大小、摘要及应用身份。存储桶提供 PKG 时先核对安装包签名，只取经验证的 Claude 应用。 | 部分实现 |
 | TLS-193 | Claude Desktop 组件 | electron/claude-desktop-code-seed.test.ts:408 | 按桌面应用指定的版本与架构补齐其需要的 Claude Code 程序，复用完整副本。缺失官方摘要、空间不足或程序已运行时跳过，辅助组件失败不阻塞打开客户端。 | 待迁移 |
 | TLS-194 | Cowork 工作区 | electron/claude-desktop-workspace-seed.test.ts:149 | 有可用清单、已确认额度和足够空间时仅补缺少的工作区缓存，核对大小和摘要，不覆盖已解包的工作区。无可用清单或受限时不下载。 | 待迁移 |
 | TLS-195 | Cowork 虚拟机程序 | electron/claude-desktop-vm-code-seed.test.ts:154 | 对需要的虚拟机组件按对应架构核对官方校验值，镜像不符可回退官方。程序架构不符、无固定版本或空间不足时不放置文件。 | 待迁移 |
@@ -275,14 +275,14 @@
 | TLS-210 | Windows 命令行 | electron/antigravity-cli-installer.test.ts:259 | 核对 Google 清单、架构、摘要和签名后把 agy.exe 安装在用户目录并尝试加入用户 PATH。存储桶不符改用官方，PATH 写入失败保留已装程序，提权会话不写入用户目录。 | 部分实现 |
 | TLS-211 | macOS 命令行 | electron/antigravity-cli-installer.test.ts:464 | 按芯片解开官方归档，核对布局、程序架构和 Google 签名。存储桶不合格时可尝试官方，异常归档或错误架构不能替换原有命令，保持用户链接和目录不动。 | 待迁移 |
 | TLS-212 | Windows 桌面端 | electron/antigravity-desktop-windows.test.ts:203 | 使用当前用户安装器并核对 Google 签名和内容未变。支持 ARM，提权会话在下载前停止。安装器退出后复查预期位置的程序，缺失则报未安装完成。 | 待迁移 |
-| TLS-213 | 桌面端来源 | electron/antigravity-desktop-windows.test.ts:391 | 优先新鲜且匹配的存储桶包，不符合时向 Google 获取。过期索引先试官方，不可达方可回退旧索引。下载取消后不换源，不打断已经执行的系统安装器。 | 待迁移 |
+| TLS-213 | 桌面端来源 | electron/antigravity-desktop-windows.test.ts:391 | 优先新鲜且匹配的存储桶包，不符合时向 Google 获取。过期索引先试官方，不可达方可回退旧索引。下载取消后不换源，不打断已经执行的系统安装器。 | 部分实现 |
 | TLS-214 | macOS 桌面端 | electron/macos-desktop-app-installer.test.ts:1416 | Intel 和 Apple 芯片按真实架构选 Google 发布，拒绝错误芯片、版本、大小或开发者身份。系统和用户应用程序目录中的已安装副本均可识别。 | 待迁移 |
 | TLS-215 | 安装和配置分开 | electron/antigravity-service.test.ts:499 | 程序落地后再获取当前账号设置，取密钥或写入失败仍显示已安装并说明关联失败。程序未装成、关闭应用或期间换账号时不替旧账号写设置。 | 部分实现 |
 | TLS-216 | 配置范围 | electron/antigravity-config-file.test.ts:144 | 命令行和桌面端同读用户目录下的 .gemini/config/config.json。只合并 gateway 和 models，保留其他字段及顺序，重复保存无变化时不写，损坏或重定向的文件不覆盖。 | 部分实现 |
 | TLS-217 | 原有网关恢复 | electron/antigravity-service.test.ts:1324 | 接管前备份用户自己的网关和模型区块，保存备份失败即停止。切回官方时恢复原区块，用户已另配则不覆盖，恢复失败保留备份和先前选择供重试。 | 部分实现 |
 | TLS-218 | 旧版设置迁移 | electron/antigravity-service.test.ts:1727 | 识别旧版 Windows 用户环境或 macOS gateway.sh 中星芒写入的配置，按需转入共享文件并撤回旧值。已有用户网关不覆盖，旧值未清除时不能宣告切回官方成功。 | 待迁移 |
 | TLS-219 | 切回 Google | electron/antigravity-service.test.ts:1897 | 切回官方后两张卡同步，打开前撤回自身设置并排除继承的星芒网关，保留用户自建网关。官方模式安装不签发新密钥，也不后台跟随账号或线路。 | 待迁移 |
-| TLS-220 | 当前账号与线路 | electron/antigravity-service.test.ts:1548 | 当前账号模式仅对可识别的受管网关跟随变化。换账号后更新对应密钥，同一账号换已确定的线路只改地址。期间切账号或切回官方时放弃过期写入。 | 待迁移 |
+| TLS-220 | 当前账号与线路 | electron/antigravity-service.test.ts:1548 | 当前账号模式仅对可识别的受管网关跟随变化。换账号后更新对应密钥，同一账号换已确定的线路只改地址。期间切账号或切回官方时放弃过期写入。 | 部分实现 |
 | TLS-221 | 命令行工作目录 | src/renderer-v2/features/tools/antigravity.test.ts:102 | 启动 agy 复用已选目录或另选，原目录已消失则重新选择。敏感目录需确认，取消选取或期间换账号时不启动、不写配置。 | 待迁移 |
 | TLS-222 | 命令行启动 | electron/antigravity-service.test.ts:1398 | 打开前确认 agy 存在且通过签名检查。Windows 在目标目录打开 PowerShell，macOS 由程序读取共享文件，启动文件不包含密钥。签名异常不得配置或启动。 | 待迁移 |
 | TLS-223 | 桌面端启动 | electron/antigravity-service.test.ts:636 | Windows 缺少应用时先提示安装，已运行且仍用本次设置时前置窗口。运行中设置已改变则提示先关闭，即使重复点击也不能误报新设置已生效。 | 待迁移 |

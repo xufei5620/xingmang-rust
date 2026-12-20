@@ -1,11 +1,13 @@
 //! Bridge between the post-install decision and the isolated CLI profile transaction.
-//! A previous write is not proof of ownership. Until an authenticated record can
-//! bind an account and tool to the exact prior files, preserve even backup-only profiles.
+//! Bind each verified write to the exact files and current account session.
+//! Unknown or changed profiles and unowned recovery sets are never claimed.
+mod ownership;
+pub use ownership::Ownership;
 
 use crate::post_install::{
     self, Host, ReadBack, Report, Request, Snapshot, Source, Status, Target,
 };
-use crate::{Prepared, PreparedFiles, Relay, Result, Summary, inspect, prepare};
+use crate::{Prepared, PreparedFiles, Relay, Result, Summary, inspect};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use xingmang_account_core::Realm;
@@ -16,6 +18,8 @@ use zeroize::Zeroizing;
 pub struct Material {
     pub key: Zeroizing<String>,
     pub model: Option<String>,
+    /// Full verified list for the shared Antigravity gateway, empty for other CLIs.
+    pub menu: Vec<String>,
 }
 
 pub struct Outcome {
@@ -42,25 +46,41 @@ pub fn sync(
     cancel: &AtomicBool,
     issue: impl FnOnce() -> Result<Material>,
 ) -> Outcome {
-    let mut host = Local {
-        base,
-        request,
-        line,
-        current,
-        cancel,
-        issue: Some(issue),
-        written: None,
-        summary: None,
-    };
-    let initial = host.check();
-    let report = post_install::finish(request, initial, &mut host);
-    Outcome {
-        report,
-        summary: host.summary,
-    }
+    Ownership::default().sync(base, request, line, current, cancel, issue)
 }
 
+impl Ownership {
+    #[must_use]
+    pub fn sync(
+        &self,
+        base: &Path,
+        request: Request,
+        line: Line,
+        current: impl Fn() -> bool,
+        cancel: &AtomicBool,
+        issue: impl FnOnce() -> Result<Material>,
+    ) -> Outcome {
+        let mut host = Local {
+            ownership: self,
+            base,
+            request,
+            line,
+            current,
+            cancel,
+            issue: Some(issue),
+            written: None,
+            summary: None,
+        };
+        let initial = host.check();
+        let report = post_install::finish(request, initial, &mut host);
+        Outcome {
+            report,
+            summary: host.summary,
+        }
+    }
+}
 struct Local<'a, C, I> {
+    ownership: &'a Ownership,
     base: &'a Path,
     request: Request,
     line: Line,
@@ -80,13 +100,17 @@ impl<C: Fn() -> bool, I: FnOnce() -> Result<Material>> Local<'_, C, I> {
 
     fn check(&self) -> Snapshot {
         let request = self.request;
-        let (status, source) = if !supported(request.tool) {
-            (Status::Untrusted, Source::Unknown)
+        let (status, source, revision) = if !supported(request.tool) {
+            (Status::Untrusted, Source::Unknown, 0)
         } else {
-            match inspect(self.base, request.tool) {
-                Ok(summary) if summary == Summary::default() => (Status::Verified, Source::Missing),
-                Ok(_) => (Status::Verified, Source::Unknown),
-                Err(_) => (Status::ConfigurationFailed, Source::Unknown),
+            match crate::store(self.base, request.tool).and_then(|s| s.snapshot()) {
+                Ok(files) => {
+                    let (source, revision) = request.scope.map_or((Source::Unknown, 0), |scope| {
+                        self.ownership.classify(scope, request.tool, &files)
+                    });
+                    (Status::Verified, source, revision)
+                }
+                Err(_) => (Status::ConfigurationFailed, Source::Unknown, 0),
             }
         };
         Snapshot {
@@ -100,21 +124,30 @@ impl<C: Fn() -> bool, I: FnOnce() -> Result<Material>> Local<'_, C, I> {
             official_selected: false,
             running: false,
             cancelled: self.cancel.load(Ordering::Acquire),
-            revision: 0,
+            revision,
             pristine: false,
             choice: None,
         }
     }
 
     fn save(&mut self, target: Target) -> Option<(Prepared, Material)> {
-        if target.profile != self.request.tool || target.source != Source::Missing || !self.live() {
+        if target.profile != self.request.tool
+            || !self.live()
+            || !(target.source == Source::Missing
+                || target.source == Source::Managed(target.scope.account))
+        {
             return None;
         }
         let before = crate::store(self.base, target.profile)
             .ok()?
             .snapshot()
             .ok()?;
-        if Summary::from(&before) != Summary::default() || !self.live() {
+        if self
+            .ownership
+            .classify(target.scope, target.profile, &before)
+            != (target.source, target.revision)
+            || !self.live()
+        {
             return None;
         }
         let issue = self.issue.take()?;
@@ -122,13 +155,15 @@ impl<C: Fn() -> bool, I: FnOnce() -> Result<Material>> Local<'_, C, I> {
         if !self.live() {
             return None;
         }
-        let prepared = prepare(
+        let menu = material.menu.iter().map(String::as_str).collect::<Vec<_>>();
+        let prepared = crate::prepare_checked(
             self.base,
             target.profile,
             target.scope.account.realm(),
             self.line,
             &material.key,
             material.model.as_deref(),
+            &menu,
         )
         .ok()?;
         // Issuance can take time. A file created meanwhile, even empty or
@@ -139,6 +174,12 @@ impl<C: Fn() -> bool, I: FnOnce() -> Result<Material>> Local<'_, C, I> {
         let PreparedFiles::Settings { main, auth } = &prepared.files else {
             return None;
         };
+        if prepared.unchanged() {
+            if prepared.store.snapshot().ok()? != before || !self.live() {
+                return None;
+            }
+            return Some((prepared, material));
+        }
         prepared
             .store
             .commit_if(
@@ -187,6 +228,10 @@ impl<C: Fn() -> bool, I: FnOnce() -> Result<Material>> Host for Local<'_, C, I> 
             Tool::Claude => crate::claude::verify(main, &relay),
             Tool::Codex => crate::codex::verify(main, actual.auth()?, &relay),
             Tool::Grok => crate::grok::verify(main, &relay),
+            Tool::AntigravityCli if !material.menu.is_empty() => {
+                let menu = material.menu.iter().map(String::as_str).collect::<Vec<_>>();
+                crate::agy::verify_with_models(main, &relay, &menu)
+            }
             Tool::AntigravityCli => crate::agy::verify(main, &relay),
             _ => return None,
         };
@@ -200,8 +245,15 @@ impl<C: Fn() -> bool, I: FnOnce() -> Result<Material>> Host for Local<'_, C, I> 
         } else {
             Source::Changed
         };
+        let mut snapshot =
+            Snapshot::fresh(target.tool, target.scope, target.install_generation, source);
+        if verified && has_model && exact {
+            snapshot.revision = self
+                .ownership
+                .confirm(target.scope, tool, &actual, self.line)?;
+        }
         Some(ReadBack {
-            snapshot: Snapshot::fresh(target.tool, target.scope, target.install_generation, source),
+            snapshot,
             has_key: verified,
             relay_matches: verified,
             has_model,
@@ -243,6 +295,7 @@ mod tests {
 
     fn material(tool: Tool) -> Material {
         Material {
+            menu: vec![],
             key: Zeroizing::new("synthetic-cli-only".to_owned()),
             model: (tool == Tool::AntigravityCli).then(|| "gemini-4-carbon".to_owned()),
         }
@@ -459,6 +512,7 @@ mod tests {
         for issued in [
             Err("synthetic-private-error"),
             Ok(Material {
+                menu: vec![],
                 key: Zeroizing::new("masked***".to_owned()),
                 model: Some("gemini-4-neon".to_owned()),
             }),
@@ -502,5 +556,154 @@ mod tests {
             assert_eq!(result.report.link, Link::VerificationFailed);
             assert!(result.summary.unwrap().has_main);
         }
+    }
+
+    #[test]
+    fn resync_does_not_rotate_backup_and_replacement_invalidates_ownership() {
+        for tool in CLI {
+            let tmp = tempdir().unwrap();
+            let root = tmp.path();
+            let owner = Ownership::default();
+            let stop = AtomicBool::new(false);
+            let req = request(tool);
+            let old = req.scope.unwrap();
+            let config = crate::store(root, tool).unwrap();
+            let task = || {
+                owner.sync(
+                    root,
+                    req,
+                    Line::Primary,
+                    || true,
+                    &stop,
+                    || Ok(material(tool)),
+                )
+            };
+            assert!(task().report.linked());
+            let first = config.snapshot().unwrap();
+            assert!(task().report.linked());
+            assert!(config.snapshot().unwrap() == first);
+            for scope in [
+                Scope {
+                    generation: old.generation + 1,
+                    ..old
+                },
+                Scope {
+                    account: AccountId::new(Realm::Legacy, 18).unwrap(),
+                    ..old
+                },
+                Scope {
+                    account: AccountId::new(Realm::Xingmang, 17).unwrap(),
+                    ..old
+                },
+            ] {
+                let foreign = Request {
+                    scope: Some(scope),
+                    ..req
+                };
+                let result = owner.sync(root, foreign, Line::Direct, || true, &stop, forbidden);
+                assert!(matches!(
+                    result.report.link,
+                    Link::Skipped(Skip::Preserve(_))
+                ));
+                assert!(
+                    owner
+                        .follow(root, scope, tool, Line::Direct, || true)
+                        .unwrap()
+                        .is_none()
+                );
+            }
+            assert!(
+                owner
+                    .follow(root, old, tool, Line::Direct, || false)
+                    .is_err()
+            );
+            assert!(config.snapshot().unwrap() == first);
+            assert!(
+                owner
+                    .follow(root, old, tool, Line::Direct, || true)
+                    .unwrap()
+                    .is_some()
+            );
+            let after = config.snapshot().unwrap();
+            let prior = crate::endpoint(tool, old.account.realm(), Line::Primary).unwrap();
+            let new = crate::endpoint(tool, old.account.realm(), Line::Direct).unwrap();
+            assert!(first.main().unwrap().replace(prior, new) == after.main().unwrap());
+            assert!(first.auth() == after.auth());
+            let target = match tool {
+                Tool::Claude => "profiles/claude/settings.json",
+                Tool::Codex => "profiles/codex/auth.json",
+                Tool::Grok => "profiles/grok/config.toml",
+                Tool::AntigravityCli => "profiles/antigravity/config.json",
+                _ => unreachable!(),
+            };
+            // Identical bytes under a different file identity are not an
+            // authorization from the current session.
+            let path = root.join(target);
+            let temp = path.with_extension("old-copy");
+            fs::rename(&path, &temp).unwrap();
+            fs::copy(temp, &path).unwrap();
+            let next = config.snapshot().unwrap();
+            assert!(next != after);
+            assert!(
+                owner
+                    .follow(root, old, tool, Line::Primary, || true)
+                    .unwrap()
+                    .is_none()
+            );
+            let result = owner.sync(root, req, Line::Primary, || true, &stop, forbidden);
+            assert!(matches!(
+                result.report.link,
+                Link::Skipped(Skip::Preserve(_))
+            ));
+            assert!(config.snapshot().unwrap() == next);
+        }
+    }
+
+    #[test]
+    fn manual_edits_in_place_and_stale_issued_material_keep_the_user_change() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        let owner = Ownership::default();
+        let stop = AtomicBool::new(false);
+        let tool = Tool::Codex;
+        let req = request(tool);
+        let begin = || {
+            owner.sync(
+                root,
+                req,
+                Line::Primary,
+                || true,
+                &stop,
+                || Ok(material(tool)),
+            )
+        };
+        assert!(begin().report.linked());
+        let file = root.join("profiles/codex/config.toml");
+        let original = fs::read_to_string(&file).unwrap();
+        let update = format!("{original}\n# local preference\n");
+        let answer = owner.sync(
+            root,
+            req,
+            Line::Primary,
+            || true,
+            &stop,
+            || {
+                fs::write(&file, &update).unwrap();
+                Ok(material(tool))
+            },
+        );
+        assert_eq!(answer.report.link, Link::WriteFailed);
+        assert!(fs::read_to_string(&file).unwrap() == update);
+        let after = owner.sync(root, req, Line::Direct, || true, &stop, forbidden);
+        assert_eq!(
+            after.report.link,
+            Link::Skipped(Skip::Preserve(Source::Unknown))
+        );
+        assert!(
+            owner
+                .follow(root, req.scope.unwrap(), tool, Line::Direct, || true)
+                .unwrap()
+                .is_none()
+        );
     }
 }

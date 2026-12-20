@@ -63,6 +63,13 @@ fn stage_label(stage: Stage, local: bool) -> &'static str {
         Stage::Downloading(origin, _) => origin.label(),
         Stage::Copying(_) if local => "正在读取本地安装包",
         Stage::Copying(_) => "正在从官方源下载",
+        Stage::NodeRuntime => "正在准备独立 Node.js 环境",
+        Stage::NpmReference => "正在核对 npm 官方依赖",
+        Stage::NpmResolve(distribution::Origin::Mirror) => "正在核对镜像依赖",
+        Stage::NpmResolve(_) => "正在核对官方源依赖",
+        Stage::NpmVerify => "正在核对包内容和签名",
+        Stage::NpmOffline => "正在从本次缓存离线安装",
+        Stage::NpmStage => "正在检查离线安装的版本",
         Stage::Extracting => "正在展开安装文件",
         Stage::Checking => "正在核对文件和签名",
         Stage::Activating => "正在切换预览版本",
@@ -385,7 +392,7 @@ impl Desk {
                     ),
                     (
                         I::Box,
-                        "安装包",
+                        "程序包",
                         format!("{:.1} MiB", pkg.bytes as f64 / 1048576.),
                     ),
                     (I::BadgeCheck, "安装校验", "摘要、发布者和版本".into()),
@@ -447,7 +454,38 @@ impl Desk {
                             .child(
                                 row()
                                     .gap(px(8.))
-                                    .child(small("也可选择同版本本地包"))
+                                    .when(npm, |d| {
+                                        d.child(
+                                            interactive(
+                                                "npm-mode",
+                                                |s, _, c| {
+                                                    if !s.manager.busy()
+                                                        && !s.manager.composing(c)
+                                                        && !s.manager.confirming()
+                                                    {
+                                                        s.manager.managed_npm =
+                                                            !s.manager.managed_npm;
+                                                        s.manager.status = None;
+                                                        c.notify();
+                                                    }
+                                                },
+                                                cx,
+                                            )
+                                            .h(px(22.))
+                                            .px(px(5.))
+                                            .text_size(px(13.))
+                                            .text_color(rgb(BLUE))
+                                            .aria_label("切换独立包安装和托管 npm 安装")
+                                            .child(
+                                                if m.managed_npm {
+                                                    "托管 npm 安装 ↻"
+                                                } else {
+                                                    "独立包安装 ↻"
+                                                },
+                                            ),
+                                        )
+                                    })
+                                    .when(!npm, |d| d.child(small("也可选择同版本本地包")))
                                     .child(gap())
                                     .when(npm, |d| {
                                         d.child(
@@ -541,8 +579,15 @@ impl Desk {
     fn profile_card(&self, cx: &Context<Self>) -> Div {
         let m = &self.manager;
         let t = m.tool;
+        let online = self.account.connected() && TOOLS_MANAGED.contains(&t);
+        let from_account = online && !m.mode.manual();
+        let deep = m.mode.platform();
         let standard = profiles::default_model(t).unwrap_or("按工具默认");
-        let site = profiles::endpoint(t, realm(), m.line).unwrap_or("尚未支持");
+        let site = if deep.is_some() {
+            profiles::deepseek::BASE_URL
+        } else {
+            profiles::endpoint(t, realm(), m.line).unwrap_or("尚未支持")
+        };
         let zone = if realm() == Realm::Legacy {
             "历史账号"
         } else {
@@ -561,10 +606,20 @@ impl Desk {
             .child(
                 row()
                     .gap(px(10.))
-                    .child(small(zone))
+                    .child(small(if deep.is_some() {
+                        "DeepSeek 开放平台"
+                    } else {
+                        zone
+                    }))
                     .child(gap())
-                    .child(line_picker("线路 1", Line::Primary, m.line, cx))
-                    .child(line_picker("线路 2", Line::Direct, m.line, cx)),
+                    .when(deep.is_some(), |d| d.child(small("独立配置").h(px(30.))))
+                    .when(deep.is_none() && realm() == Realm::Legacy, |d| {
+                        d.child(small("跟随历史账号线路").h(px(30.)))
+                    })
+                    .when(deep.is_none() && realm() != Realm::Legacy, |d| {
+                        d.child(line_picker("线路 1", Line::Primary, m.line, cx))
+                            .child(line_picker("线路 2", Line::Direct, m.line, cx))
+                    }),
             )
             .child(small(site).text_color(rgb(BLUE)))
             .child(rule())
@@ -572,65 +627,162 @@ impl Desk {
                 row()
                     .gap(px(9.))
                     .child(glyph(I::KeyRound, 16.).text_color(rgb(GREY)))
-                    .child(if m.manual {
-                        "手动填写密钥"
+                    .child(if deep.is_some() {
+                        "独立密钥"
+                    } else if m.mode.manual() {
+                        "手动密钥"
+                    } else if online {
+                        "当前账号自动准备"
+                    } else if self.account.connected() {
+                        "请手动填写"
                     } else {
                         "练习用示例密钥"
                     })
                     .child(gap())
+                    .when(matches!(t, Tool::Codex | Tool::CodexDesktop), |row| {
+                        row.child(
+                            interactive(
+                                "deepseek-mode",
+                                |s, w, c| {
+                                    let mode = if s.manager.mode.platform().is_some() {
+                                        ProfileMode::Manual
+                                    } else {
+                                        ProfileMode::DeepSeek(profiles::deepseek::DEFAULT_MODEL)
+                                    };
+                                    s.select_profile_mode(mode, w, c)
+                                },
+                                cx,
+                            )
+                            .h(px(26.))
+                            .text_size(px(13.))
+                            .px(px(4.))
+                            .text_color(rgb(if deep.is_some() { GOLD } else { BLUE }))
+                            .aria_label("切换 Codex 的 DeepSeek 开放平台配置")
+                            .child(if deep.is_some() {
+                                "星芒密钥"
+                            } else {
+                                "DeepSeek"
+                            }),
+                        )
+                    })
                     .child(
                         interactive(
                             "toggle-manual",
                             |s, w, c| {
-                                if !s.manager.composing(c) {
-                                    s.manager.fields = Fields::new(w, c);
-                                    s.manager.manual = !s.manager.manual;
-                                    s.manager.status = None;
-                                    c.notify();
-                                }
+                                let mode = if s.manager.mode.manual() {
+                                    ProfileMode::Account
+                                } else {
+                                    ProfileMode::Manual
+                                };
+                                s.select_profile_mode(mode, w, c);
                             },
                             cx,
                         )
                         .text_color(rgb(BLUE))
                         .h(px(26.))
                         .px(px(6.))
-                        .child(if m.manual {
-                            "用示例"
+                        .child(if m.mode.manual() {
+                            if online {
+                                "用当前账号"
+                            } else if self.account.connected() {
+                                "收起"
+                            } else {
+                                "用示例"
+                            }
                         } else {
                             "手动填写"
                         }),
                     ),
             );
-        if m.manual {
-            card = card.child(input("手动密钥", &m.fields.key)).child(
-                small("工具会将密钥以明文写入配置及备份。请仅使用专门的测试密钥。")
-                    .text_color(rgb(GOLD)),
-            );
+        if m.mode.manual() {
+            card = card
+                .child(input(
+                    if deep.is_some() {
+                        "DeepSeek 密钥"
+                    } else {
+                        "手动密钥"
+                    },
+                    &m.fields.key,
+                ))
+                .child(
+                    small("工具会将密钥以明文写入配置及备份。请仅使用专门的测试密钥。")
+                        .text_color(rgb(GOLD)),
+                );
         } else {
-            card = card.child(small("可直接练习保存和恢复，示例密钥不能用于真实请求。"));
+            card = card.child(small(if online {
+                "自动匹配分组，复用或签发工具密钥，核对可用型号。"
+            } else if self.account.connected() {
+                "此客户端目前仅支持手动配置。"
+            } else {
+                "可直接练习保存和恢复，示例密钥不能用于真实请求。"
+            }));
         }
-        card.child(input(
-            if matches!(t, Tool::AntigravityCli | Tool::AntigravityDesktop) && m.manual {
-                "可用模型"
-            } else {
-                "模型（可选）"
-            },
-            &m.fields.model,
-        ))
-        .child(small(
-            if matches!(t, Tool::AntigravityCli | Tool::AntigravityDesktop) && m.manual {
-                "手动配置时请填写 Gemini 分组已开通的型号。".to_owned()
-            } else {
-                format!("新配置默认使用 {standard}，未核对账号权限。")
-            },
-        ))
-        .child(
+        if let Some(current) = deep {
+            card = card
+                .child(
+                    row().gap(px(8.)).flex_wrap().children(
+                        profiles::deepseek::MODELS
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, model)| {
+                                let selected = current == model;
+                                interactive(
+                                    ("deepseek-variant", i),
+                                    move |s, w, c| {
+                                        s.select_profile_mode(ProfileMode::DeepSeek(model), w, c)
+                                    },
+                                    cx,
+                                )
+                                .h(px(30.))
+                                .px(px(10.))
+                                .rounded(px(5.))
+                                .text_size(px(13.))
+                                .bg(rgb(if selected { ACTIVE } else { ROLL }))
+                                .text_color(rgb(if selected { GOLD } else { TEXT }))
+                                .child(model)
+                            }),
+                    ),
+                )
+                .child(small(
+                    "与星芒账号分开，保存前会预览。未连接 DeepSeek 验证密钥。",
+                ));
+        } else if from_account {
+            card = card.child(small(
+                "仅更新空白配置或本次登录已核对的配置，明文保存在预览目录。",
+            ));
+        } else {
+            card = card
+                .child(input(
+                    if matches!(t, Tool::AntigravityCli | Tool::AntigravityDesktop)
+                        && m.mode.manual()
+                    {
+                        "可用模型"
+                    } else {
+                        "模型（可选）"
+                    },
+                    &m.fields.model,
+                ))
+                .child(small(
+                    if matches!(t, Tool::AntigravityCli | Tool::AntigravityDesktop)
+                        && m.mode.manual()
+                    {
+                        "手动配置时请填写 Gemini 分组已开通的型号。".to_owned()
+                    } else {
+                        format!("新配置默认使用 {standard}，未核对账号权限。")
+                    },
+                ));
+        }
+        card.child(
             row()
                 .gap(px(9.))
                 .child(control(
                     interactive("profile-review", Self::preview_profile, cx),
                     I::Settings2,
-                    "预览变更",
+                    if from_account {
+                        "关联当前账号"
+                    } else {
+                        "预览变更"
+                    },
                     true,
                 ))
                 .child(control(
@@ -649,6 +801,18 @@ impl Desk {
             row()
                 .gap(px(6.))
                 .child(small(profile_file(t, m.international)).min_w_0())
+                .when(
+                    !online && TOOLS_MANAGED.contains(&t) && !m.mode.manual(),
+                    |row| {
+                        row.child(
+                            interactive("associate-preview", Self::request_association, cx)
+                                .text_size(px(13.))
+                                .h(px(23.))
+                                .text_color(rgb(BLUE))
+                                .child("关联示例账号"),
+                        )
+                    },
+                )
                 .child(gap())
                 .child(
                     interactive(
@@ -672,10 +836,17 @@ impl Desk {
                 let Ok(pkg) = distribution::package_for(t, self.manager.channel) else {
                     return home::frame().child("未找到对应的安装包。");
                 };
+                let managed =
+                    source.is_none() && m.managed_npm && matches!(t, Tool::Claude | Tool::Codex);
                 let text = if let Some(path) = source {
                     format!(
                         "读取本地文件 {}",
                         path.file_name().unwrap_or_default().to_string_lossy()
+                    )
+                } else if managed {
+                    format!(
+                        "{} · 临时 Node 24 + npm 11 · 离线安装",
+                        self.sources_label()
                     )
                 } else {
                     format!(
@@ -690,16 +861,36 @@ impl Desk {
                         "{} {}   ·   {text}   ·   预留 {} MiB",
                         t.title(),
                         pkg.version,
-                        pkg.required_bytes.div_ceil(1048576)
+                        pkg.required_bytes.div_ceil(1048576) + if managed { 3072 } else { 0 }
                     ),
-                    if !m.manual && !self.account.connected() {
-                        "仅安装到独立目录。没有已有配置时同步示例账号，示例密钥不能调用模型。"
+                    if !m.mode.manual() && self.account.connected() {
+                        "将复用或新建账号密钥，核对型号并明文保存。仅更新空白或本次登录已核对的配置。"
+                    } else if !m.mode.manual() {
+                        "仅安装到独立目录。空白或本次登录已核对的配置会同步示例账号，示例密钥不能调用模型。"
                     } else {
                         "仅安装到独立目录，验证签名与版本。原有配置会保留。"
                     },
-                    "确认安装",
+                    if !m.mode.manual() && self.account.connected() {
+                        "安装并关联"
+                    } else {
+                        "确认安装"
+                    },
                 )
             }
+            Pending::Associate(job) => (
+                "确认关联账号",
+                format!(
+                    "{}   ·   {}",
+                    t.title(),
+                    profiles::endpoint(t, realm(), job.line).unwrap_or("当前站点")
+                ),
+                if job.online {
+                    "仅更新空白或本次登录已确认的配置。可复用或新建工具密钥并明文保存。仅换线时保留密钥和型号。"
+                } else {
+                    "使用模拟账号检查分组和型号，更新空白或本次登录已核对的配置。不会请求真实账号或调用模型。"
+                },
+                "确认关联",
+            ),
             Pending::Switch(job) => {
                 let Some((old, new)) = job
                     .previous
@@ -711,7 +902,11 @@ impl Desk {
                 (
                     "切换已安装版本",
                     format!("{}   ·   {} → {}", t.title(), old.version, new.version),
-                    "当前程序通过了校验。切换后会保留原副本，已有配置和备份不变。",
+                    if job.auto {
+                        "将保留程序原副本，并按刚才确认的账号方式关联配置。"
+                    } else {
+                        "将保留程序原副本，已有配置和备份不变。"
+                    },
                     "确认切换",
                 )
             }
@@ -732,12 +927,18 @@ impl Desk {
                 } else {
                     "新建预览配置"
                 };
-                let kind = if m.manual {
+                let kind = if m.mode.platform().is_some() {
+                    "DeepSeek 密钥"
+                } else if m.mode.manual() {
                     "手动密钥"
                 } else {
                     "无效的示例密钥"
                 };
-                let site = profiles::endpoint(t, realm(), m.line).unwrap_or_default();
+                let site = if m.mode.platform().is_some() {
+                    profiles::deepseek::BASE_URL
+                } else {
+                    profiles::endpoint(t, realm(), m.line).unwrap_or_default()
+                };
                 (
                     label,
                     format!(
@@ -788,6 +989,7 @@ impl Desk {
         let stage = job.progress.lock().map(|s| *s).unwrap_or(Stage::Preparing);
         let caption = match job.status {
             Activity::Pick => "等待选择本地文件",
+            Activity::Associate => "复检程序、核对分组与可用型号",
             Activity::Install => stage_label(stage, job.local),
             Activity::Check => "复检程序文件、签名和版本",
             Activity::RemovePreview => "核对要移除的文件",
@@ -831,7 +1033,7 @@ impl Desk {
         }
         if matches!(
             job.status,
-            Activity::Install | Activity::Check | Activity::RemovePreview
+            Activity::Install | Activity::Check | Activity::RemovePreview | Activity::Associate
         ) && !cancelling
             && !matches!(stage, Stage::Activating | Stage::Testing | Stage::Reverting)
         {
