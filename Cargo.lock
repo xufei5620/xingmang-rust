@@ -3456,6 +3456,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tower-service",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -6048,6 +6049,7 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "encoding_rs",
+ "futures-channel",
  "futures-core",
  "futures-util",
  "h2",
@@ -6082,6 +6084,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "wasm-streams",
  "web-sys",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -7862,6 +7865,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "webpki-roots"
+version = "1.0.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297"
+dependencies = [
+ "rustls-pki-types",
+]
+
+[[package]]
 name = "weezl"
 version = "0.1.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8710,6 +8722,19 @@ name = "xingmang-account-core"
 version = "0.1.0-dev.1"
 
 [[package]]
+name = "xingmang-account-service"
+version = "0.1.0-dev.1"
+dependencies = [
+ "reqwest",
+ "serde",
+ "serde_json",
+ "time",
+ "xingmang-account-core",
+ "xingmang-route-policy",
+ "zeroize",
+]
+
+[[package]]
 name = "xingmang-canvas-core"
 version = "0.1.0-dev.1"
 dependencies = [
@@ -8738,6 +8763,7 @@ dependencies = [
  "png 0.17.16",
  "tempfile",
  "xingmang-account-core",
+ "xingmang-account-service",
  "xingmang-canvas-core",
  "xingmang-canvas-ui",
  "xingmang-flow",
@@ -8747,6 +8773,7 @@ dependencies = [
  "xingmang-route-policy",
  "xingmang-storage",
  "xingmang-tool-planner",
+ "zeroize",
 ]
 
 [[package]]

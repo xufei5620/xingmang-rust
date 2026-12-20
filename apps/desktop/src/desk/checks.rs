@@ -9,29 +9,29 @@ use std::{
     time::Duration,
 };
 
-struct Report<'a> {
+pub(super) struct Report<'a> {
     log: File,
     root: &'a Path,
 }
 impl Report<'_> {
-    fn test(&mut self, ok: bool, msg: &str) -> gpui::Result<()> {
+    pub(super) fn test(&mut self, ok: bool, msg: &str) -> gpui::Result<()> {
         if !ok {
             return Err(Error::other(msg.to_string()).into());
         }
         writeln!(self.log, "OK {msg}")?;
         Ok(())
     }
-    fn capture(&self, name: &str, w: &mut Window, cx: &mut App) -> gpui::Result<()> {
+    pub(super) fn capture(&self, name: &str, w: &mut Window, cx: &mut App) -> gpui::Result<()> {
         draw(w, cx);
         draw(w, cx);
         write_png(&self.root.join(format!("{name}.png")), &pixels(w)?)
     }
 }
-fn key(k: &'static str, w: &mut Window, c: &mut App) {
+pub(super) fn key(k: &'static str, w: &mut Window, c: &mut App) {
     w.dispatch_keystroke(Keystroke::parse(k).expect("key"), c);
     draw(w, c)
 }
-fn click(x: f32, y: f32, w: &mut Window, cx: &mut App) {
+pub(super) fn click(x: f32, y: f32, w: &mut Window, cx: &mut App) {
     let position = point(px(x), px(y));
     for event in [
         PlatformInput::MouseMove(MouseMoveEvent {
@@ -187,6 +187,10 @@ pub(crate) async fn run(root: &Path, dims: (f32, f32), cx: &mut AsyncApp) -> gpu
             "tool plan avoids duplicates",
         )?;
         report.capture("inspect", w, c)?;
+        account::probe::exercise(&desk, &mut report, w, c)
+    })??;
+    account::probe::registration(main, &desk, &mut report, cx)?;
+    main.update(cx, |_, w, c| -> gpui::Result<()> {
         desk.update(c, |s, c| s.visit(Page::Home, w, c));
         draw(w, c);
         click(dims.0 - 222., 31., w, c);

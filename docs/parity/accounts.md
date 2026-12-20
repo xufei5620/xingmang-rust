@@ -12,8 +12,8 @@
 | ACC-006 | 账号客服入口 | electron/relay-sites.test.ts:51 | 未登录时分别从两套包打开客服入口，再以模拟已登录账号打开。目标应匹配当前包或已登录账号的企业微信客服，不受残留账号资料干扰。 | 待迁移 |
 | ACC-007 | 账号输入校验 | src/renderer-v2/features/auth/AuthFlow.tsx:241 | 星芒版用用户名或邮箱登录，历史版仅用注册邮箱。空账号、空密码或历史版填昵称均就地提示，不发登录请求。 | 部分实现 |
 | ACC-008 | 中文输入法邮箱 | src/renderer-v2/features/auth/state.ts#normalizeLoginAccount | 用带全角＠、中文句号和首尾空格的有效邮箱登录，转换为半角邮箱。普通用户名仅去首尾空格，保留内部标点。 | 部分实现 |
-| ACC-009 | 协议确认 | src/renderer-v2/features/auth/AuthFlow.tsx:248 | 填对登录资料但不勾协议时提交，先显示确认框。取消后保留输入且未登录，选择同意后仅提交一次。 | 部分实现 |
-| ACC-010 | 协议和隐私政策 | src/renderer-v2/features/auth/LegalDocument.tsx#LegalDocument | 分别打开两份文档，返回后保留表单。模拟空文档、读取失败和受限链接，应分别显示空态、重读入口和链接提示，文档图片仅显示替代文字。 | 待迁移 |
+| ACC-009 | 协议确认 | src/renderer-v2/features/auth/AuthFlow.tsx:248 | 填对登录资料但不勾协议时提交，先显示确认框。取消后保留输入且未登录，选择同意后仅提交一次。 | 待实机 |
+| ACC-010 | 协议和隐私政策 | src/renderer-v2/features/auth/LegalDocument.tsx#LegalDocument | 分别打开两份文档，返回后保留表单。模拟空文档、读取失败和受限链接，应分别显示空态、重读入口和链接提示，文档图片仅显示替代文字。 | 部分实现 |
 | ACC-011 | 登录状态复核 | src/renderer-v2/features/auth/AuthFlow.tsx:286 | 模拟登录成功后实际会话已退出或切到另一站同编号账号，停在预填登录框并提示再次登录。仅会话与结果一致时进入客户端并应用记住密码选项。 | 部分实现 |
 | ACC-012 | 登录错误处理 | src/renderer-v2/features/auth/state.ts#authFailure | 分别模拟密码错误、账号受限、请求过频、离线和连接超时，展示相应中文提示。限流提示等待一分钟，网络错误提供重试，错误信息不回显密码。 | 部分实现 |
 | ACC-013 | 本地存储异常 | src/renderer-v2/features/auth/state.ts:264 | 分别模拟本机已存满 16 个账号、磁盘已满和 macOS 钥匙串拒绝，提示移除旧记录、清理空间或重新打开并授权，不能自动删除已有账号。 | 部分实现 |
@@ -21,19 +21,19 @@
 | ACC-015 | 本机密码保护 | electron/account-credential-store.test.ts:90 | 关闭系统加密能力或载入其他系统用户保存的记录，表单不回填，磁盘无明文密码。恢复加密能力后原有有效记录仍可用。 | 待迁移 |
 | ACC-016 | 仅本次运行登录 | electron/realm-account-service.test.ts:1535 | 在无密钥环的 Linux 临时会话模式登录并切换两个账号，应提示仅本次有效并隐藏记住密码，退出程序后重开为未登录。 | 部分实现 |
 | ACC-017 | 验证器二次登录 | electron/realm-account-service.test.ts:192 | 已登录甲时登录需要两步验证的星芒账号乙，验证完成前甲仍可识别且乙未被记住。验证成功才切换到乙，验证流程凭据仅存在内存。 | 部分实现 |
-| ACC-018 | 验证码与备用码 | src/renderer-v2/features/auth/state.ts#parseTwoFactorCode | 输入全角数字、空格和短横线混排的六位数字，应正常识别。长度错误或含字母的验证器代码不可提交，切换备用码后允许非空文本并保留内部字符。 | 部分实现 |
-| ACC-019 | 二次验证到期 | electron/realm-account-service.test.ts:257 | 令待验证流程超过五分钟、服务端返回过期或发起另一轮密码登录，再提交旧验证码均需重新输入密码，不能激活旧账号。 | 部分实现 |
+| ACC-018 | 验证码与备用码 | src/renderer-v2/features/auth/state.ts#parseTwoFactorCode | 输入全角数字、空格和短横线混排的六位数字，应正常识别。长度错误或含字母的验证器代码不可提交，切换备用码后允许非空文本并保留内部字符。 | 待实机 |
+| ACC-019 | 二次验证到期 | electron/realm-account-service.test.ts:257 | 令待验证流程超过五分钟、服务端返回过期或发起另一轮密码登录，再提交旧验证码均需重新输入密码，不能激活旧账号。 | 待实机 |
 | ACC-020 | 历史账号二次验证 | src/renderer-v2/features/auth/AuthFlow.tsx:254 | 模拟历史站要求双重验证，客户端引导至对应官网，不显示星芒站验证器表单，也不向星芒站发送验证码。 | 部分实现 |
 | ACC-021 | 注册能力与安全验证 | src/renderer-v2/features/auth/AuthFlow.tsx:388 | 未取得注册状态、关闭注册或关闭密码注册时无法提交。开启人机验证时给出官网注册入口，完成后可回客户端登录。 | 部分实现 |
 | ACC-022 | 注册状态重试 | src/renderer-v2/features/auth/AuthFlow.tsx:171 | 模拟读取注册开关超时，约两秒后自动再读一次，仍失败可手动重读。离线时等待联网，明确不可重试的错误不循环请求。 | 部分实现 |
-| ACC-023 | 注册用户名跟随邮箱 | src/renderer-v2/features/auth/AuthFlow.tsx:353 | 填邮箱后用户名取邮箱前缀，最多 20 个字符。手改用户名后再改邮箱不得覆盖，清空用户名后恢复跟随。 | 部分实现 |
+| ACC-023 | 注册用户名跟随邮箱 | src/renderer-v2/features/auth/AuthFlow.tsx:353 | 填邮箱后用户名取邮箱前缀，最多 20 个字符。手改用户名后再改邮箱不得覆盖，清空用户名后恢复跟随。 | 待实机 |
 | ACC-024 | 邮箱拼写提醒 | src/renderer-v2/features/auth/AuthFlow.tsx:372 | 输入可识别的常见邮箱域名拼写错误，离开输入框或首次发送时给出修正建议。可接受建议，也能再次点击坚持用原地址。 | 部分实现 |
 | ACC-025 | 注册字段与邀请码 | src/renderer-v2/features/auth/state.ts#validateRegistration | 分别输入无效邮箱、空用户名、超过 20 位的用户名及不足 8 位或超过 20 位的密码，显示对应字段错误。邀请码可空，可粘贴裸码或含 aff 的邀请链接，缺码链接或超过 32 位的码被拒绝。 | 部分实现 |
 | ACC-026 | 注册验证码开关 | src/renderer-v2/features/auth/AuthFlow.tsx:392 | 关闭邮箱验证后允许无验证码注册，开启时区分还未点获取和已发送但漏填。成功发送后才启动倒计时，发信失败可按原因重试。 | 部分实现 |
 | ACC-027 | 邮件验证码输入 | src/renderer-v2/features/auth/AuthFlow.test.tsx:135 | 粘贴含数字、字母、全角字符或分隔符的验证码及整段邮件文字，六个输入位正确提取代码。填满后修改中间一位不得挤掉末位。 | 部分实现 |
 | ACC-028 | 发送冷却 | src/renderer-v2/features/auth/useCooldown.ts#useCooldown | 发送注册验证码或重置邮件成功后，相应按钮显示 60 秒倒计时，提前重复点击不发信。切出窗口再返回按实际截止时间恢复。 | 部分实现 |
 | ACC-029 | 注册冲突与协议 | src/renderer-v2/features/auth/AuthFlow.tsx:401 | 字段已正确但未勾协议时先确认再注册。模拟用户名占用，聚焦用户名改填。邮箱被占用时提供带入邮箱登录或找回密码的入口。 | 部分实现 |
-| ACC-030 | 注册成功后登录 | src/renderer-v2/features/auth/AuthFlow.tsx:412 | 创建账号成功后用所填用户名自动登录并核实当前会话。登录失败应告知账号已创建并回到登录页，不重复注册或误报已登录。 | 部分实现 |
+| ACC-030 | 注册成功后登录 | src/renderer-v2/features/auth/AuthFlow.tsx:412 | 创建账号成功后用所填用户名自动登录并核实当前会话。登录失败应告知账号已创建并回到登录页，不重复注册或误报已登录。 | 待实机 |
 | ACC-031 | 找回密码的站点限制 | src/renderer-v2/features/auth/AuthFlow.tsx:595 | 在星芒版从登录页进入找回密码，带入有效邮箱并按步骤发信。历史版仅引导到历史账号官网，不能调用星芒站重置接口。 | 部分实现 |
 | ACC-032 | 重置邮件解析 | src/renderer-v2/features/auth/state.ts#parseRecoveryCode | 粘贴裸重置码或本站带唯一有效码的重置链接应可继续。异站链接、非网页协议、缺码、重复参数及含空白的码均拒绝。 | 部分实现 |
 | ACC-033 | 设置新密码并登录 | src/renderer-v2/features/auth/AuthFlow.tsx:486 | 用有效重置码取得临时密码，填写两次相同的 8 至 20 位新密码。先以临时密码登录，若需两步验证则完成后再改密，核实会话后才提示成功。 | 部分实现 |
@@ -57,10 +57,10 @@
 | ACC-051 | 外部客户端跟随切号 | electron/external-client-service.account-follow.test.ts:70 | 切号时勾选 Claude Code，使用其密钥的 Claude Desktop 应仅换密钥，运行中等退出后补写。未勾选、手填或使用其他密钥的客户端保持原样。 | 待迁移 |
 | ACC-052 | 删除本机账号 | electron/realm-account-service.test.ts:1458 | 移除非当前账号后仅终止被移除账号的已存会话，服务端无响应仍完成本机移除。当前账号不能直接移除，未实际移除时不终止任何会话。 | 待迁移 |
 | ACC-053 | 同一账号重新登录 | electron/realm-account-service.test.ts:1354 | 同账号重新登录成功后结束被替换的旧会话。新登录无法持久化时撤销新会话并保留原账号，单纯在多个账号间切换不注销其他账号。 | 待迁移 |
-| ACC-054 | 退出登录 | electron/realm-account-service.test.ts:1277 | 主动退出后重启不再恢复该会话。远端注销失败仍应本机退出，本机退出无法保存时不发远端注销请求。 | 待迁移 |
+| ACC-054 | 退出登录 | electron/realm-account-service.test.ts:1277 | 主动退出后重启不再恢复该会话。远端注销失败仍应本机退出，本机退出无法保存时不发远端注销请求。 | 部分实现 |
 | ACC-055 | 退出时清理业务 | electron/ipc/handlers/account.ts:145 | 登录后启动模拟聊天、图片、视频和支付，再退出。旧请求停止，支付窗口及监测关闭，旧账号画图技能凭据清理，迟到结果不得显示给下个账号。 | 待迁移 |
-| ACC-056 | 个人中心导航 | src/renderer-v2/registry/business.ts#resolveAccountLanding | 依次打开账号概览、充值订阅、用量账单、密钥管理、账号安全和邀请返利。旧看板入口落到用量，订单、设备等定位到对应区块，未知入口回到概览。 | 待迁移 |
-| ACC-057 | 个人中心会话和刷新 | src/renderer-v2/pages-account.tsx:422 | 让个人中心先读到未登录，再让外壳收到同账号登录成功事件。页面应自动恢复。重读资料失败时保留当前账号上次结果并提示，换号后不得沿用。 | 待迁移 |
+| ACC-056 | 个人中心导航 | src/renderer-v2/registry/business.ts#resolveAccountLanding | 依次打开账号概览、充值订阅、用量账单、密钥管理、账号安全和邀请返利。旧看板入口落到用量，订单、设备等定位到对应区块，未知入口回到概览。 | 部分实现 |
+| ACC-057 | 个人中心会话和刷新 | src/renderer-v2/pages-account.tsx:422 | 让个人中心先读到未登录，再让外壳收到同账号登录成功事件。页面应自动恢复。重读资料失败时保留当前账号上次结果并提示，换号后不得沿用。 | 部分实现 |
 | ACC-058 | 编辑资料 | src/renderer-v2/features/account/AccountProfileDialog.tsx#AccountProfileDialog | 修改显示名称并保存，去掉首尾空格后刷新页面，最多输入 20 个字。仅空格、未改动或无编辑权限时不能保存，用户名和邮箱只读。 | 待迁移 |
 | ACC-059 | 本地头像 | src/renderer-v2/features/account/AccountProfileDialog.tsx:75 | 选择不超过 2 MB 的 JPG、PNG 或 WebP，裁剪后仅本机生效。超限文件拒绝，取消裁剪不改变原头像。 | 待迁移 |
 | ACC-060 | 头像隔离 | src/renderer-v2/local-avatar.test.ts:20 | 两站分别以同编号账号保存头像，切换后互不串用。保存空间不足保留原头像，损坏或非规定尺寸的记录不得作为头像显示。 | 待迁移 |
@@ -77,10 +77,10 @@
 | ACC-071 | 历史站公告回执 | electron/sub2api-relay-backend.test.ts:189 | 登录历史账号后打开单条未读公告，只确认当前列表中所选条目。发送失败保留未读以便重试，登出、换号或新版公告到达后丢弃旧回执。 | 待迁移 |
 | ACC-072 | 公告图片 | electron/announcement-image.test.ts:101 | 加载本站有效图片时无账号凭据，同图并发读取共享结果。异站、重定向、网页、超限或损坏文件不展示，失败后下次打开可重新加载。 | 待迁移 |
 | ACC-073 | 余额换算 | electron/new-api-client.test.ts:1594 | 变更星芒站的额度换算单位后刷新，按实时额度除以单位显示金额。缺失金额或换算单位时不得伪造余额为零。 | 待迁移 |
-| ACC-074 | 历史站美元余额 | electron/sub2api-relay-backend.test.ts:724 | 给历史账号设置带小数的原生美元余额，个人中心与首页应显示同一数值，不能套用星芒站额度单位再次换算。 | 待迁移 |
+| ACC-074 | 历史站美元余额 | electron/sub2api-relay-backend.test.ts:724 | 给历史账号设置带小数的原生美元余额，个人中心与首页应显示同一数值，不能套用星芒站额度单位再次换算。 | 部分实现 |
 | ACC-075 | 共享余额刷新 | src/renderer-v2/features/app/balance-store.test.ts:49 | 多处同时显示余额仅共用一次查询。前台聚焦时每分钟刷新，隐藏或失焦时每十分钟，返回窗口及时刷新，手动刷新可绕过五秒复用期。 | 待迁移 |
 | ACC-076 | 余额变更通知 | src/renderer-v2/features/app/balance-store.test.ts:137 | 在余额查询期间模拟支付完成，应补读一次。连续生成完成在两秒内合并刷新，忽略其他账号的活动，隐藏期间的刷新在返回时补做。 | 待迁移 |
-| ACC-077 | 余额异常和换号 | src/renderer-v2/features/app/balance-store.test.ts:115 | 模拟读取失败，保留上次金额和更新时间并提示，恢复后清除错误。切号或退出立即清理旧余额，旧请求晚到不回填。 | 待迁移 |
+| ACC-077 | 余额异常和换号 | src/renderer-v2/features/app/balance-store.test.ts:115 | 模拟读取失败，保留上次金额和更新时间并提示，恢复后清除错误。切号或退出立即清理旧余额，旧请求晚到不回填。 | 部分实现 |
 | ACC-078 | 可用天数估算 | src/renderer-v2/features/app/balance-runway.test.ts:12 | 用已知七日花费、余额和有效订阅核对估算天数。只用订阅时排除钱包，考虑有效期和周期重置，未读取订阅或不限量时不误报低余额。 | 待迁移 |
 | ACC-079 | 低余额提示 | src/renderer-v2/features/app/balance-runway.test.ts:63 | 有用量记录时预计不足七天给低余额提示，无记录时按 5 美元阈值判断。可用订阅未读完前保持中性，确认余额与可用订阅均耗尽后明确提示。 | 待迁移 |
 | ACC-080 | 订阅概览 | src/renderer-v2/features/account/account-center.test.ts:105 | 输入多份有效和过期订阅，显示有效期结束最晚的方案、用量与临期提示。历史站按最紧张的额度周期展示，钱包优先级变化不隐藏已有订阅。 | 待迁移 |

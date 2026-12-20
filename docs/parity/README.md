@@ -40,7 +40,8 @@
 | WRK-001 至 003、005、006、008 至 015、017、018、020、021、023 | [备份和检索](../../crates/records/src)、[工具记录页](../../apps/desktop/src/desk/history.rs) | 自动发现、归档、日期分组、对话编号、摘要重试和实际工具续接 |
 | WRK-024 至 027 | [导出格式与来源核对](../../crates/records/src/export.rs)、[原生保存流程](../../apps/desktop/src/desk/history/export.rs)、[防覆盖测试](../../crates/storage/tests/markdown.rs) | 系统保存框、实际长对话样本、文件定位、跨平台兼容 |
 | TLS-003、021、022、037 至 040、043、054 至 057、062 | [依赖与顺序](../../apps/desktop/src/desk/home.rs)、[调度与事务测试](../../crates/install-core/tests) | 真实授权与下载、可信命令和签名、系统写入、实机中断与回滚 |
-| ACC-001 至 005、007 至 009、011 至 014、016 至 033 | [身份与表单回归](../../crates/account-core/tests) | 正式界面、服务端响应、临时密码登录、加密存储及平台差异 |
+| ACC-001 至 005、007 至 014、016 至 033 | [身份与表单回归](../../crates/account-core/tests)、[网络边界和回复](../../crates/account-service/src)、[协议显示](../../apps/desktop/src/desk/account/document.rs)、[原生交互](../../apps/desktop/src/desk/account/probe.rs) | 真实服务端与输入法、找回密码界面、记住密码、加密存储、多账号切换和平台差异 |
+| ACC-054、056、057、074、077 | [会话复核与登出](../../crates/account-service/src/tests.rs)、[资料和注销流程](../../apps/desktop/src/desk/account/jobs.rs) | 资料页真实数据、完整个人中心、首页联动、余额刷新、持久会话和退出后的环境清理 |
 | ACC-172 至 189 | [线路决策与请求回归](../../crates/route-policy/tests)、[两站预览](../../apps/desktop/src/ui/tools.rs) | 网络层、持久化、重启生效、独立工具线路及真实切换 |
 | TLS-001、002、007、008、017、019 至 022 | [工具目录与检测测试](../../crates/tool-planner/src)、[整窗工具视图](../../apps/desktop/src/probe.rs) | 安装与启动、签名、版本、真实环境判定及各平台实测 |
 | CNV-020、033、037 至 039、041 至 043、045、046 | [工程事务](../../apps/desktop/src/project.rs)、[版本恢复](../../apps/desktop/src/project/tests.rs)、[文档边界与图片测试](../../crates/canvas-core/tests)、[文件保护](../../crates/storage/tests) | 账号切换、旧工程完整往返、自动保存和真实跨进程竞争 |

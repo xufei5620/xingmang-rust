@@ -33,7 +33,7 @@ jobs:
           -p xingmang-canvas-core -p xingmang-legacy-import
           -p xingmang-storage -p xingmang-tool-planner
           -p xingmang-media -p xingmang-parity -p xingmang-flow
-          -p xingmang-account-core -p xingmang-route-policy
+          -p xingmang-account-core -p xingmang-account-service -p xingmang-route-policy
           -p xingmang-records -p xingmang-install-core
 
   windows:
@@ -52,6 +52,7 @@ jobs:
           if (-not $fxc) { throw 'Windows SDK x64 fxc.exe is missing' }
           Add-Content -LiteralPath $env:GITHUB_ENV -Value "GPUI_FXC_PATH=$($fxc.FullName)"
       - run: cargo check --locked -p xingmang-desktop
+      - run: cargo check --locked -p xingmang-desktop --features online-account
       - name: Test the workspace and compile the UI probes
         run: cargo test --locked --workspace --all-features
 

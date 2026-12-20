@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "apps/desktop",
     "crates/account-core",
+    "crates/account-service",
     "crates/route-policy",
     "crates/records",
     "crates/install-core",
@@ -22,6 +23,8 @@ version = "0.1.0-dev.1"
 edition = "2024"
 
 [workspace.dependencies]
+zeroize = "1.9"
+xingmang-account-service = { path = "crates/account-service" }
 xingmang-account-core = { path = "crates/account-core" }
 xingmang-route-policy = { path = "crates/route-policy" }
 xingmang-records = { path = "crates/records" }

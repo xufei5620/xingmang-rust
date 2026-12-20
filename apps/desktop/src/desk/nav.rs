@@ -9,15 +9,17 @@ pub(super) enum Page {
     History,
     Guide,
     Inspect,
+    Account,
 }
 
 impl Page {
-    pub(super) const ALL: [Self; 5] = [
+    pub(super) const ALL: [Self; 6] = [
         Self::Home,
         Self::Create,
         Self::History,
         Self::Guide,
         Self::Inspect,
+        Self::Account,
     ];
 
     pub(super) fn title(self) -> &'static str {
@@ -27,6 +29,7 @@ impl Page {
             Self::History => "记录",
             Self::Guide => "教程",
             Self::Inspect => "检查",
+            Self::Account => "账号",
         }
     }
 
@@ -36,6 +39,12 @@ impl Page {
             Self::Create => "工作区 无限画布 作品库 项目 create studio canvas",
             Self::History => "历史记录 最近访问 history recent",
             Self::Guide => "帮助中心 使用指南 新手入门 guide tutorial help",
+            Self::Account if cfg!(feature = "legacy-account") => {
+                "账户 个人中心 登录 隐私政策 用户协议 余额 account sign in"
+            }
+            Self::Account => {
+                "账户 个人中心 登录 注册 隐私政策 用户协议 验证器 余额 account sign in register"
+            }
             Self::Inspect => "环境检测 健康检查 诊断 自检 inspect health diagnostics check",
         }
     }

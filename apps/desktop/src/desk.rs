@@ -1,4 +1,5 @@
 //! Native desktop front door. No implicit disk scan and no session restoration.
+mod account;
 #[cfg(feature = "ui-tests")]
 pub(crate) mod checks;
 mod guide;
@@ -37,7 +38,8 @@ pub(crate) struct Desk {
     focus: FocusHandle,
     compact_sidebar: bool,
     drawer: bool,
-    scrolls: [ScrollHandle; 5],
+    scrolls: [ScrollHandle; Page::ALL.len()],
+    account: account::Panel,
     command: palette::CommandBox,
     tools: Vec<Tool>,
     selected: Vec<Tool>,
@@ -55,6 +57,7 @@ fn page_icon(page: Page) -> I {
         Page::Guide => I::BookOpen,
         Page::History => I::MessagesSquare,
         Page::Inspect => I::Activity,
+        Page::Account => I::CircleUserRound,
     }
 }
 
@@ -123,14 +126,14 @@ fn badge(text: impl IntoElement, tint: u32) -> Div {
 impl Desk {
     pub fn new(w: &mut Window, cx: &mut Context<Self>) -> Self {
         let weak = cx.weak_entity();
-        w.on_window_should_close(cx, move |_, c| {
+        w.on_window_should_close(cx, move |window, c| {
             weak.update(c, |s, c| {
                 if s.history.writing {
                     s.notice = Some("导出完成后再关闭工作台");
                     c.notify();
                     return false;
                 }
-                true
+                s.account_close(window, c)
             })
             .unwrap_or(true)
         });
@@ -146,6 +149,7 @@ impl Desk {
             .unwrap_or_default();
         let command = palette::CommandBox::new(w, cx);
         let history = history::History::new(w, cx);
+        let account = account::Panel::new(w, cx);
         Self {
             nav: Navigation::default(),
             focus,
@@ -158,14 +162,20 @@ impl Desk {
             selected: Vec::new(),
             scanning: false,
             history,
+            account,
             covers: [panorama(1, home::INK), panorama(2, home::INK)],
             notice: None,
         }
     }
     fn composing(&self, cx: &App) -> bool {
-        self.command.input.read(cx).is_composing() || self.history.input.read(cx).is_composing()
+        self.command.input.read(cx).is_composing()
+            || self.history.input.read(cx).is_composing()
+            || (self.nav.page() == Page::Account && self.account.composing(cx))
     }
     fn visit(&mut self, p: Page, w: &mut Window, cx: &mut Context<Self>) {
+        if self.nav.page() == Page::Account && p != Page::Account && !self.leave_account(w, cx) {
+            return;
+        }
         self.nav.visit(p);
         self.drawer = false;
         self.notice = None;
@@ -244,7 +254,16 @@ impl Desk {
         } else {
             m.control
         };
-        let editing = self.history.input.read(cx).focus_handle(cx).is_focused(w);
+        if self.nav.page() == Page::Account
+            && !self.drawer
+            && k == "escape"
+            && self.account_back(w, cx)
+        {
+            cx.stop_propagation();
+            return;
+        }
+        let editing = self.history.input.read(cx).focus_handle(cx).is_focused(w)
+            || (self.nav.page() == Page::Account && self.account.editing(w, cx));
         if k == "escape" {
             if self.drawer {
                 self.drawer = false
@@ -263,6 +282,9 @@ impl Desk {
             || (!cfg!(target_os = "macos") && m.alt && k == "left")
         {
             self.drawer = false;
+            if self.nav.page() == Page::Account && !self.leave_account(w, cx) {
+                return;
+            }
             if self.nav.back() {
                 w.focus(&self.focus, cx);
                 self.notice = None
@@ -415,6 +437,7 @@ impl Render for Desk {
             Page::Inspect => self.inspect(available, cx),
             Page::Guide => self.guide(available, cx),
             Page::History => self.records(available, cx),
+            Page::Account => self.account_page(available, cx),
         };
         let body = stack()
             .flex_1()

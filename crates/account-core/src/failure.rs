@@ -20,6 +20,8 @@ pub enum Failure {
     Dns,
     Network,
     AccountsFull,
+    SessionLimit,
+    IssuanceLimit,
     DiskFull,
     KeychainDenied,
     StorageUnavailable,
@@ -65,6 +67,8 @@ impl Failure {
             }
             Credentials | EmailTaken => Remedy::RecoverOrSignIn,
             RateLimited => Remedy::RetryAfterSeconds(60),
+            SessionLimit => Remedy::ContactSupport,
+            IssuanceLimit => Remedy::Retry,
             Offline => Remedy::AwaitConnection,
             DiskFull => Remedy::FreeSpace,
             AccountsFull => Remedy::RemoveSavedAccount,
@@ -93,6 +97,10 @@ impl Failure {
             Credentials => "账号或密码不正确，请检查后重试",
             Restricted => "该账号已受限，请联系客服",
             RateLimited => "请求过于频繁，请 1 分钟后重试",
+            SessionLimit => {
+                "已达到同时登录设备上限。请在已登录设备的账号安全中下线闲置设备，或联系客服。"
+            }
+            IssuanceLimit => "过去 24 小时的登录次数已达上限，请数小时后再试。",
             Offline => "网络未连接，请联网后重试",
             Timeout => "无法连接账号服务。如开启了加速器或代理软件，请先关闭，或切换网络后重试",
             Dns => "无法解析账号服务地址，请检查网络后重试",
