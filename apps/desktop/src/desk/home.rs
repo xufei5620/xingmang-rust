@@ -3,7 +3,7 @@ use xingmang_tool_planner::{Platform, Runtime};
 
 pub(super) const INK: u32 = 0x1c293e;
 
-fn symbol(t: Tool) -> (I, u32, &'static str) {
+pub(super) fn symbol(t: Tool) -> (I, u32, &'static str) {
     use Tool::*;
     match t {
         Claude => (I::Asterisk, 0xf2a481, "命令行"),
@@ -28,7 +28,7 @@ fn state(sign: Option<Evidence>) -> Div {
         .child(dot(color, 5.))
         .child(small(sign.map_or("未检测", |s| s.label())).text_color(rgb(color)))
 }
-fn frame() -> Div {
+pub(super) fn frame() -> Div {
     stack()
         .p(px(19.))
         .gap(px(14.))
@@ -157,7 +157,7 @@ impl Desk {
             .filter(|&&t| self.evidence(t) == Some(Evidence::Found))
             .count();
         let report = if self.scan.is_none() {
-            "点击工具查看准备步骤".to_string()
+            "点击工具查看可用操作".to_string()
         } else {
             format!("发现 {found} 个入口，未验证版本或可用性")
         };
@@ -165,7 +165,18 @@ impl Desk {
             row().gap(px(14.)).children(part.iter().map(|&t| {
                 let (icon, color, kind) = symbol(t);
                 let wide = tile_width > 275.;
-                go(("summary-tool", t as usize), Target::Tool(t), cx)
+                let managed = super::tools::managed(t);
+                let target = if managed {
+                    Target::Manage(t)
+                } else {
+                    Target::Tool(t)
+                };
+                let hint = if managed {
+                    "安装与配置"
+                } else {
+                    "查看准备步骤"
+                };
+                go(("summary-tool", t as usize), target, cx)
                     .w(px(tile_width))
                     .p(px(if compact { 13. } else { 17. }))
                     .gap(px(12.))
@@ -174,7 +185,7 @@ impl Desk {
                     .border_1()
                     .border_color(rgb(BORDER))
                     .hover(move |s| s.border_color(rgb(color)))
-                    .aria_label(format!("{}，查看准备步骤", t.title()))
+                    .aria_label(format!("{}，{hint}", t.title()))
                     .when(!wide, |d| {
                         d.flex_col()
                             .items_start()
@@ -377,7 +388,13 @@ impl Desk {
         }
         right = right
             .child(rule())
-            .child(small("这里只列出准备顺序，不会下载或安装。"));
+            .child(small("以上为常规安装步骤。预览区可单独安装原生程序。"))
+            .child(control(
+                go("manage-from-check", Target::Page(Page::Manage), cx),
+                I::Wrench,
+                "安装与配置",
+                false,
+            ));
         let left = frame()
             .w(px((width * 0.48).min(488.)))
             .gap(px(9.))

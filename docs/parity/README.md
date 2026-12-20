@@ -39,7 +39,10 @@
 | ART-001、CNV-001、004 | [工作台入口](../../apps/desktop/src/desk/home.rs)、[原生窗口注册](../../apps/desktop/src/windows.rs)、[未保存确认](../../apps/desktop/src/studio/files.rs) | 跨进程单实例、账号项目、素材库及视频入口 |
 | WRK-001 至 003、005、006、008 至 015、017、018、020、021、023 | [备份和检索](../../crates/records/src)、[工具记录页](../../apps/desktop/src/desk/history.rs) | 自动发现、归档、日期分组、对话编号、摘要重试和实际工具续接 |
 | WRK-024 至 027 | [导出格式与来源核对](../../crates/records/src/export.rs)、[原生保存流程](../../apps/desktop/src/desk/history/export.rs)、[防覆盖测试](../../crates/storage/tests/markdown.rs) | 系统保存框、实际长对话样本、文件定位、跨平台兼容 |
-| TLS-003、021、022、037 至 040、043、054 至 057、062 | [依赖与顺序](../../apps/desktop/src/desk/home.rs)、[调度与事务测试](../../crates/install-core/tests) | 真实授权与下载、可信命令和签名、系统写入、实机中断与回滚 |
+| TLS-003、021、022、037 至 040、043、054 至 057、062 | [依赖与顺序](../../apps/desktop/src/desk/home.rs)、[调度与事务测试](../../crates/install-core/tests) | 真实账号资格、系统级写入与跨平台中断验收 |
+| TLS-041、042、049、050、052、053、058、059、210 | [独立安装](../../crates/distribution/src)、[手动试装](../../crates/distribution/examples/local_trial.rs)、[窗口实测入口](../../apps/desktop/src/desk/tools/proof.rs) | 仅 Windows x64 固定版本，其他架构、托管 npm、桶源、系统 PATH、跨版本切换待验证 |
+| TLS-094、097、099、100、102、103、105、109、112、114、116、122、123、127、133、140 至 142、148 | [CLI 预览配置](../../crates/cli-config/src)、[配置文件事务](../../crates/storage/src/profile_tx.rs)、[工作台](../../apps/desktop/src/desk/tools.rs) | 手动及示例来源，单次备份与失败回退。真实账号与模型校验、旧版来源归属、多文件掉电恢复与实际启动待验证 |
+| TLS-202、205 至 208、215 至 217 | [客户端配置](../../crates/cli-config/src)、[版本关联](../../apps/desktop/src/desk/tools/view.rs) | WorkBuddy 分版、Antigravity 共享预览配置。自动关联、官方登录切换及真实客户端读取待验收 |
 | ACC-001 至 005、007 至 014、016 至 033 | [身份与表单回归](../../crates/account-core/tests)、[网络边界和回复](../../crates/account-service/src)、[协议显示](../../apps/desktop/src/desk/account/document.rs)、[原生交互](../../apps/desktop/src/desk/account/probe.rs) | 真实服务端与输入法、找回密码界面、记住密码、加密存储、多账号切换和平台差异 |
 | ACC-073、074、077 至 080、122 至 133 | [分段与金额](../../crates/billing-core/src)、[会话归属与查询](../../crates/account-service/src/reports/tests.rs)、[窗口操作](../../apps/desktop/src/desk/account/billing/probe.rs) | 真实站点口径、跨设备与跨日状态、首页主动刷新、系统剪贴板、按工具汇总与收费服务验收 |
 | ACC-054、056、057、074、077 | [会话复核与登出](../../crates/account-service/src/tests.rs)、[资料和注销流程](../../apps/desktop/src/desk/account/jobs.rs) | 资料页真实数据、完整个人中心、首页联动、余额刷新、持久会话和退出后的环境清理 |

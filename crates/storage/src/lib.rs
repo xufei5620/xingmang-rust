@@ -8,7 +8,9 @@
 mod backup;
 pub mod drafts;
 mod local;
+pub mod profile_tx;
 mod projects;
+pub mod tools;
 
 pub use projects::{
     MAX_DIRECTORY_ENTRIES, ProjectEntry, ProjectKind, ProjectListing, list_projects,

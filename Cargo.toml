@@ -8,6 +8,8 @@ members = [
     "crates/route-policy",
     "crates/records",
     "crates/install-core",
+    "crates/cli-config",
+    "crates/distribution",
     "crates/canvas-core",
     "crates/canvas-ui",
     "crates/flow",
@@ -24,6 +26,9 @@ version = "0.1.0-dev.1"
 edition = "2024"
 
 [workspace.dependencies]
+xingmang-install-core = { path = "crates/install-core" }
+xingmang-cli-config = { path = "crates/cli-config" }
+xingmang-distribution = { path = "crates/distribution" }
 zeroize = "1.9"
 xingmang-account-service = { path = "crates/account-service" }
 xingmang-billing-core = { path = "crates/billing-core" }

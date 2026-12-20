@@ -48,7 +48,7 @@ impl Transaction {
     }
 
     fn after_write(mode: Mode, reason: Failure) -> Advance {
-        if mode == Mode::Managed {
+        if matches!(mode, Mode::Managed | Mode::Isolated) {
             Advance::Run(Phase::Rollback(reason))
         } else {
             Advance::Finish(Outcome::InspectRequired(reason))
@@ -126,7 +126,9 @@ impl Transaction {
                     Some(Failure::PackageInvalid)
                 } else if version != self.target {
                     Some(Failure::WrongVersion)
-                } else if (active || *mode == Mode::Managed) && !entry_usable {
+                } else if (active || matches!(*mode, Mode::Managed | Mode::Isolated))
+                    && !entry_usable
+                {
                     Some(Failure::MissingEntry)
                 } else {
                     None

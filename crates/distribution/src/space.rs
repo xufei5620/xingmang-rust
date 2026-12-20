@@ -1,0 +1,81 @@
+//! Reserve the pinned archive, its full uncompressed data and scratch
+//! space. Previous versions remain in place until verification completes.
+use crate::{Result, Spec};
+use std::path::Path;
+use xingmang_tool_planner::Tool;
+
+const PAD: u64 = 32 * 1024 * 1024;
+const UNKNOWN: &str = "无法核对安装盘的可用空间，请检查预览目录。";
+const LOW: &str = "安装盘空间不足，请腾出空间后再试。现用版本不会改变。";
+
+pub(super) fn required(spec: &Spec) -> u64 {
+    // The expanded sizes include manifests and every companion file,
+    // even when the extractor only uses a subset of the archive.
+    let expanded = match spec.tool {
+        Tool::Claude => 326_469_337,
+        Tool::Codex => 508_839_543,
+        _ => spec.bytes,
+    };
+    spec.bytes.saturating_add(expanded).saturating_add(PAD)
+}
+
+pub(super) fn preflight(root: &Path, spec: &Spec) -> Result<()> {
+    enough(available(root)?, spec)
+}
+
+fn enough(bytes: u64, spec: &Spec) -> Result<()> {
+    if bytes < required(spec) {
+        Err(LOW)
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn available(root: &Path) -> Result<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    xingmang_storage::tools::check_directory(root)?;
+    let path: Vec<u16> = root.as_os_str().encode_wide().chain([0]).collect();
+    let mut free = 0;
+    // SAFETY: the input is a live, NUL-terminated wide path. Only the
+    // caller-specific writable byte count is requested. Other outputs are optional.
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            path.as_ptr(),
+            &mut free,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 { Err(UNKNOWN) } else { Ok(free) }
+}
+
+#[cfg(not(windows))]
+fn available(_: &Path) -> Result<u64> {
+    Err(UNKNOWN)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn reserve_full_size_before_download_without_credit_for_existing_copy() {
+        for t in [Tool::Claude, Tool::Codex, Tool::Grok, Tool::AntigravityCli] {
+            let spec = Spec::for_platform(t, "windows", "x86_64").unwrap();
+            let n = required(&spec);
+            assert!(n >= spec.bytes * 2 + PAD);
+            assert_eq!(enough(n - 1, &spec), Err(LOW));
+            assert_eq!(enough(n, &spec), Ok(()));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reads_caller_quota_for_the_preview_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        assert!(available(temp.path()).is_ok());
+        assert!(available(&temp.path().join("missing")).is_err());
+    }
+}

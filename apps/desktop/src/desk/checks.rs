@@ -191,6 +191,7 @@ pub(crate) async fn run(root: &Path, dims: (f32, f32), cx: &mut AsyncApp) -> gpu
         account::probe::exercise(&desk, &mut report, w, c)
     })??;
     account::probe::registration(main, &desk, &mut report, cx)?;
+    tools::proof::exercise(main, &desk, &mut report, root, cx).await?;
     main.update(cx, |_, w, c| -> gpui::Result<()> {
         desk.update(c, |s, c| s.visit(Page::Home, w, c));
         draw(w, c);

@@ -38,6 +38,7 @@ fn target_icon(item: Target) -> I {
     match item {
         Target::Page(page) => page_icon(page),
         Target::Tool(_) => I::Box,
+        Target::Manage(_) => I::Wrench,
         Target::Canvas => I::Layers,
         Target::Import => I::Import,
         Target::Open => I::FolderOpen,

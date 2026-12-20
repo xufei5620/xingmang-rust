@@ -86,7 +86,15 @@ impl Queue {
                 if matches!(method, Some(StepKind::Manual(_))) {
                     return Err(Block::ManualOnly);
                 }
-                if (requested.is_some() && !npm_cli(tool))
+                if *mode == Mode::Isolated {
+                    if (!npm_cli(tool) && tool != Tool::AntigravityCli)
+                        || requested.is_none()
+                        || self.platform != Platform::Windows
+                        || self.arch != "x86_64"
+                    {
+                        return Err(Block::Unsupported);
+                    }
+                } else if (requested.is_some() && !npm_cli(tool))
                     || (npm && *mode == Mode::Native)
                     || (!npm && *mode != Mode::Native)
                     || (*mode == Mode::WindowsInPlace && self.platform != Platform::Windows)
@@ -120,6 +128,13 @@ impl Queue {
         let id = JobId(self.last_id);
         let native_launch = matches!(operation, Operation::Launch { native: true })
             && matches!(tool, Tool::Claude | Tool::Codex);
+        let isolated = matches!(
+            operation,
+            Operation::Install {
+                mode: Mode::Isolated,
+                ..
+            }
+        );
         self.jobs.push(Job {
             token: Token {
                 job: id,
@@ -127,7 +142,7 @@ impl Queue {
             },
             tool,
             operation,
-            needs_node: npm && !native_launch,
+            needs_node: npm && !native_launch && !isolated,
             phase: Phase::Queued,
             transaction: Transaction::default(),
         });

@@ -1,0 +1,702 @@
+use super::*;
+
+fn line_picker(
+    label: &'static str,
+    value: Line,
+    current: Line,
+    cx: &Context<Desk>,
+) -> Stateful<Div> {
+    let active = value == current;
+    interactive(
+        ("profile-line", value as usize),
+        move |desk, _, c| {
+            if !desk.manager.busy() && !desk.manager.composing(c) {
+                desk.manager.line = value;
+                desk.manager.status = None;
+                c.notify();
+            }
+        },
+        cx,
+    )
+    .px(px(12.))
+    .h(px(30.))
+    .flex_1()
+    .justify_center()
+    .text_color(rgb(if active { GOLD } else { GREY }))
+    .bg(rgb(if active { ACTIVE } else { NIGHT }))
+    .child(label)
+}
+
+fn profile_file(t: Tool, international: bool) -> &'static str {
+    match t {
+        Tool::Claude => "claude / settings.json",
+        Tool::Codex | Tool::CodexDesktop => "codex / config.toml + auth.json",
+        Tool::Grok => "grok / config.toml",
+        Tool::AntigravityCli | Tool::AntigravityDesktop => "antigravity / config.json",
+        Tool::WorkBuddy if international => "workbuddy-ai / models.json",
+        Tool::WorkBuddy => "workbuddy / models.json",
+        _ => "独立预览配置",
+    }
+}
+
+fn input(label: &'static str, f: &Entity<InputState>) -> Div {
+    let component = Styled::h(Input::new(f).aria_label(label), px(35.))
+        .w_full()
+        .bg(rgb(NIGHT))
+        .font_family(FONT)
+        .text_size(px(13.))
+        .rounded(px(8.));
+    stack().gap(px(6.)).child(small(label)).child(component)
+}
+
+fn card_header(icon: I, title: &'static str, label: &'static str) -> Div {
+    row()
+        .gap(px(10.))
+        .child(glyph(icon, 18.).text_color(rgb(GOLD)))
+        .child(heading(title))
+        .child(gap())
+        .child(badge(label, BLUE))
+}
+fn stage_label(stage: Stage, local: bool) -> &'static str {
+    match stage {
+        Stage::Preparing => "准备安装",
+        Stage::Copying(_) if local => "正在读取本地安装包",
+        Stage::Copying(_) => "正在从官方源下载",
+        Stage::Extracting => "正在展开安装文件",
+        Stage::Checking => "正在核对文件和签名",
+        Stage::Activating => "正在切换预览版本",
+        Stage::Testing => "正在复检程序版本",
+        Stage::Reverting => "正在回到之前的状态",
+    }
+}
+impl Desk {
+    pub(in crate::desk) fn manage_page(&self, width: f32, cx: &Context<Self>) -> Div {
+        let m = &self.manager;
+        let t = m.tool;
+        let locked = m.busy() || m.confirming();
+        let tiles = TOOLS_MANAGED
+            .iter()
+            .copied()
+            .filter(|t| self.tools.contains(t))
+            .map(|tool| {
+                let on = tool == t;
+                let (icon, tint, _) = home::symbol(tool);
+                let tested = m.finished.iter().any(|(item, _)| *item == tool);
+                let label = if tested {
+                    "本次复检通过"
+                } else if distribution::package(tool).is_ok() {
+                    "可独立试装"
+                } else {
+                    "可试用配置"
+                };
+                let core = row()
+                    .gap(px(11.))
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        row()
+                            .size(px(if width < 765. { 23. } else { 33. }))
+                            .rounded(px(9.))
+                            .justify_center()
+                            .bg(rgba(tint << 8 | 0x1f))
+                            .child(
+                                glyph(icon, if width < 765. { 16. } else { 21. })
+                                    .text_color(rgb(tint)),
+                            ),
+                    )
+                    .child(
+                        stack()
+                            .gap(px(3.))
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_size(px(if width < 785. { 13. } else { 15. }))
+                                    .child(if tool == Tool::AntigravityCli {
+                                        "Antigravity"
+                                    } else {
+                                        tool.title()
+                                    }),
+                            )
+                            .child(small(label).text_color(rgb(if tested { MINT } else { GREY }))),
+                    )
+                    .when(width >= 800., |d| {
+                        d.child(gap()).child(
+                            glyph(if on { I::CircleCheck } else { I::Circle }, 15.)
+                                .text_color(rgb(if on { GOLD } else { SUBTLE })),
+                        )
+                    });
+                let container = row()
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(74.))
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(rgb(if on { GOLD } else { BORDER }))
+                    .bg(rgb(if on { ACTIVE } else { RAIL }));
+                if locked {
+                    container.child(div().px(px(14.)).child(core))
+                } else {
+                    container.child(
+                        interactive(
+                            ("managed-tool", tool as usize),
+                            move |s, w, c| s.choose_manager_tool(tool, w, c),
+                            cx,
+                        )
+                        .aria_label(tool.title())
+                        .size_full()
+                        .px(px(if width < 765. { 8. } else { 14. }))
+                        .child(core),
+                    )
+                }
+            });
+        let mut page = stack()
+            .gap(px(17.))
+            .child(
+                row()
+                    .gap(px(9.))
+                    .child(heading("命令行工具"))
+                    .child(badge("独立预览区", MINT))
+                    .child(gap())
+                    .child(
+                        interactive(
+                            "tool-path",
+                            |s, _, c| {
+                                if let Some(p) = &s.manager.root {
+                                    c.write_to_clipboard(ClipboardItem::new_string(
+                                        p.to_string_lossy().into_owned(),
+                                    ));
+                                    s.notice = Some("已复制独立预览目录路径");
+                                } else {
+                                    s.notice = Some(ROOT_ERROR);
+                                }
+                                c.notify();
+                            },
+                            cx,
+                        )
+                        .px(px(8.))
+                        .h(px(28.))
+                        .text_color(rgb(GREY))
+                        .child(glyph(I::Copy, 14.))
+                        .child("复制目录路径"),
+                    ),
+            )
+            .child(row().gap(px(12.)).children(tiles));
+        if let Some(job) = &m.active {
+            return page.child(self.tool_progress(job, cx));
+        }
+        if let Some(choice) = &m.pending {
+            return page.child(self.tool_confirmation(choice, cx));
+        }
+        if self.tools.contains(&Tool::WorkBuddy) {
+            page = page.child(self.other_profiles(cx));
+        }
+        if let Some((message, warning)) = m.status {
+            let color = if warning { GOLD } else { MINT };
+            page = page.child(
+                row()
+                    .gap(px(9.))
+                    .px(px(15.))
+                    .py(px(11.))
+                    .rounded(px(9.))
+                    .bg(rgba(color << 8 | 0x15))
+                    .text_color(rgb(color))
+                    .child(glyph(
+                        if warning {
+                            I::CircleAlert
+                        } else {
+                            I::CircleCheck
+                        },
+                        16.,
+                    ))
+                    .child(div().flex_1().min_w_0().child(message))
+                    .child(
+                        interactive(
+                            "tool-result-close",
+                            |s, _, c| {
+                                s.manager.status = None;
+                                c.notify()
+                            },
+                            cx,
+                        )
+                        .aria_label("收起工具结果")
+                        .child(glyph(I::Close, 16.)),
+                    ),
+            );
+        }
+        let download = self.package_card(cx);
+        let preferences = self.profile_card(cx);
+        let cards = if width >= 837. {
+            row()
+                .items_start()
+                .gap(px(15.))
+                .child(download.w(px((width * 0.455).max(389.))).flex_shrink_0())
+                .child(preferences.flex_1().min_w_0())
+        } else {
+            stack().gap(px(13.)).child(download).child(preferences)
+        };
+        page.child(cards).child(
+            row()
+                .gap(px(8.))
+                .items_start()
+                .child(glyph(I::ShieldCheck, 16.).text_color(rgb(SUBTLE)))
+                .child(
+                    small(
+                        "预览区与原工具分开保存。不会修改系统 PATH、全局 Node.js 或原有账号配置。",
+                    )
+                    .flex_1()
+                    .min_w_0(),
+                ),
+        )
+    }
+
+    fn other_profiles(&self, cx: &Context<Self>) -> Div {
+        let mut profiles = row().gap(px(10.)).flex_wrap().child(small("桌面工具"));
+        for tool in [
+            Tool::CodexDesktop,
+            Tool::AntigravityDesktop,
+            Tool::WorkBuddy,
+        ] {
+            if self.tools.contains(&tool) {
+                let active = self.manager.tool == tool;
+                let label = if tool == Tool::AntigravityDesktop {
+                    "Antigravity 桌面端"
+                } else {
+                    tool.title()
+                };
+                profiles = profiles.child(
+                    interactive(
+                        ("desktop-profile", tool as usize),
+                        move |s, w, c| s.choose_manager_tool(tool, w, c),
+                        cx,
+                    )
+                    .text_size(px(13.))
+                    .h(px(30.))
+                    .px(px(10.))
+                    .bg(rgb(if active { ACTIVE } else { RAIL }))
+                    .text_color(rgb(if active { GOLD } else { TEXT }))
+                    .child(label),
+                );
+            }
+        }
+        profiles
+    }
+
+    fn linked_desktop(&self, cx: &Context<Self>) -> Option<Div> {
+        let (note, shared) = match self.manager.tool {
+            Tool::WorkBuddy => (
+                "原版已停用 WorkBuddy 代装。这里可以分别练习配置国内版和海外版。两版都使用 Chat Completions。",
+                None,
+            ),
+            Tool::CodexDesktop => (
+                "与 Codex CLI 共用配置和备份。在这里保存不会安装桌面程序。",
+                Some(Tool::Codex),
+            ),
+            Tool::AntigravityDesktop => (
+                "桌面端与命令行使用同一份网关配置。此处只改预览区，不会安装桌面端。",
+                Some(Tool::AntigravityCli),
+            ),
+            _ => return None,
+        };
+        let mut card = home::frame()
+            .child(card_header(I::Monitor, "桌面配置", "仅配置"))
+            .child(heading(self.manager.tool.title()))
+            .child(small(note));
+        if let Some(t) = shared {
+            card = card.child(row().child(control(
+                go("related-cli", Target::Manage(t), cx),
+                I::ArrowRight,
+                "查看命令行工具",
+                false,
+            )));
+        } else {
+            let edition = [("国内版", false), ("海外版", true)];
+            card = card.child(row().gap(px(10.)).children(edition.map(|(title, intl)| {
+                let active = self.manager.international == intl;
+                interactive(
+                    ("wb-edition", intl as usize),
+                    move |s, w, c| {
+                        if s.manager.composing(c) {
+                            return;
+                        }
+                        s.manager.leave(w, c);
+                        s.manager.international = intl;
+                        s.manager.summary = None;
+                        s.manager.status = None;
+                        c.notify();
+                    },
+                    cx,
+                )
+                .px(px(12.))
+                .h(px(32.))
+                .bg(rgb(if active { ACTIVE } else { ROLL }))
+                .text_color(rgb(if active { GOLD } else { TEXT }))
+                .child(title)
+            })));
+        }
+        Some(card)
+    }
+
+    fn package_card(&self, cx: &Context<Self>) -> Div {
+        if let Some(card) = self.linked_desktop(cx) {
+            return card;
+        }
+        let t = self.manager.tool;
+        let mut card = home::frame().child(card_header(I::Download, "试装程序", "官方源"));
+        match distribution::package(t) {
+            Ok(pkg) => {
+                let hints = [
+                    (I::CloudDownload, "下载来源", pkg.origin.to_owned()),
+                    (
+                        I::Box,
+                        "安装包",
+                        format!("{:.1} MiB", pkg.bytes as f64 / 1048576.),
+                    ),
+                    (I::BadgeCheck, "安装校验", "摘要、发布者和版本".into()),
+                ];
+                card = card
+                    .child(
+                        row()
+                            .gap(px(10.))
+                            .child(heading(t.title()))
+                            .child(badge(format!("v{}", pkg.version), MINT)),
+                    )
+                    .children(hints.into_iter().map(|(i, k, v)| {
+                        row()
+                            .gap(px(8.))
+                            .child(glyph(i, 15.).text_color(rgb(GREY)))
+                            .child(small(k))
+                            .child(gap())
+                            .child(div().text_size(px(13.)).child(v))
+                    }))
+                    .child(rule())
+                    .child(
+                        stack()
+                            .gap(px(6.))
+                            .child(small("也可以选用同版本本地文件"))
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .text_color(rgb(BLUE))
+                                    .child(pkg.archive),
+                            ),
+                    )
+                    .child(
+                        row()
+                            .gap(px(9.))
+                            .child(control(
+                                interactive("cli-download", Self::request_official, cx),
+                                I::ArrowDownToLine,
+                                "下载安装",
+                                true,
+                            ))
+                            .child(control(
+                                interactive("cli-pick", Self::pick_tool_archive, cx),
+                                I::FolderOpen,
+                                "选择安装包",
+                                false,
+                            )),
+                    )
+                    .child(
+                        interactive(
+                            "cli-recheck",
+                            |s, w, c| s.work_on_tool(Work::Check, w, c),
+                            cx,
+                        )
+                        .h(px(31.))
+                        .px(px(7.))
+                        .text_color(rgb(BLUE))
+                        .child(glyph(I::RefreshCw, 15.))
+                        .child("复检已装版本"),
+                    )
+                    .child(small("只在预览目录运行版本检查。不会打开对话或调用模型。"));
+            }
+            Err(e) => {
+                card = card.child(small(e));
+            }
+        }
+        card
+    }
+
+    fn profile_card(&self, cx: &Context<Self>) -> Div {
+        let m = &self.manager;
+        let t = m.tool;
+        let standard = profiles::default_model(t).unwrap_or("按工具默认");
+        let site = profiles::endpoint(t, realm(), m.line).unwrap_or("尚未支持");
+        let zone = if realm() == Realm::Legacy {
+            "历史账号"
+        } else {
+            "星芒账号"
+        };
+        let hint = match m.summary {
+            Some(s) if s.has_main && s.has_backup => "已有配置和备份",
+            Some(s) if s.has_main => "已有配置",
+            Some(s) if s.has_backup => "空配置，有备份",
+            Some(_) => "尚未写入",
+            None => "待检查",
+        };
+        let mut card = home::frame()
+            .gap(px(12.))
+            .child(card_header(I::SlidersHorizontal, "试用配置", hint))
+            .child(
+                row()
+                    .gap(px(10.))
+                    .child(small(zone))
+                    .child(gap())
+                    .child(line_picker("线路 1", Line::Primary, m.line, cx))
+                    .child(line_picker("线路 2", Line::Direct, m.line, cx)),
+            )
+            .child(small(site).text_color(rgb(BLUE)))
+            .child(rule())
+            .child(
+                row()
+                    .gap(px(9.))
+                    .child(glyph(I::KeyRound, 16.).text_color(rgb(GREY)))
+                    .child(if m.manual {
+                        "手动填写密钥"
+                    } else {
+                        "练习用示例密钥"
+                    })
+                    .child(gap())
+                    .child(
+                        interactive(
+                            "toggle-manual",
+                            |s, w, c| {
+                                if !s.manager.composing(c) {
+                                    s.manager.fields = Fields::new(w, c);
+                                    s.manager.manual = !s.manager.manual;
+                                    s.manager.status = None;
+                                    c.notify();
+                                }
+                            },
+                            cx,
+                        )
+                        .text_color(rgb(BLUE))
+                        .h(px(26.))
+                        .px(px(6.))
+                        .child(if m.manual {
+                            "用示例"
+                        } else {
+                            "手动填写"
+                        }),
+                    ),
+            );
+        if m.manual {
+            card = card.child(input("手动密钥", &m.fields.key)).child(
+                small("工具会将密钥以明文写入配置及备份。请仅使用专门的测试密钥。")
+                    .text_color(rgb(GOLD)),
+            );
+        } else {
+            card = card.child(small("可直接练习保存和恢复，示例密钥不能用于真实请求。"));
+        }
+        card.child(input(
+            if matches!(t, Tool::AntigravityCli | Tool::AntigravityDesktop) && m.manual {
+                "可用模型"
+            } else {
+                "模型（可选）"
+            },
+            &m.fields.model,
+        ))
+        .child(small(
+            if matches!(t, Tool::AntigravityCli | Tool::AntigravityDesktop) && m.manual {
+                "手动配置时请填写 Gemini 分组已开通的型号。".to_owned()
+            } else {
+                format!("新配置默认使用 {standard}，未核对账号权限。")
+            },
+        ))
+        .child(
+            row()
+                .gap(px(9.))
+                .child(control(
+                    interactive("profile-review", Self::preview_profile, cx),
+                    I::Settings2,
+                    "预览变更",
+                    true,
+                ))
+                .child(control(
+                    interactive(
+                        "profile-restore",
+                        |s, w, c| s.work_on_tool(Work::Undo, w, c),
+                        cx,
+                    ),
+                    I::RotateCcw,
+                    "恢复配置",
+                    false,
+                )),
+        )
+        .child(rule())
+        .child(
+            row()
+                .gap(px(6.))
+                .child(small(profile_file(t, m.international)).min_w_0())
+                .child(gap())
+                .child(
+                    interactive(
+                        "profile-refresh",
+                        |s, w, c| s.work_on_tool(Work::Inspect, w, c),
+                        cx,
+                    )
+                    .h(px(23.))
+                    .text_color(rgb(BLUE))
+                    .px(px(6.))
+                    .child("检查"),
+                ),
+        )
+    }
+
+    fn tool_confirmation(&self, choice: &Pending, cx: &Context<Self>) -> Div {
+        let m = &self.manager;
+        let t = m.tool;
+        let (label, detail, note, button) = match choice {
+            Pending::Install(source) => {
+                let Ok(pkg) = distribution::package(t) else {
+                    return home::frame().child("未找到对应的安装包。");
+                };
+                let text = if let Some(path) = source {
+                    format!(
+                        "读取本地文件 {}",
+                        path.file_name().unwrap_or_default().to_string_lossy()
+                    )
+                } else {
+                    format!(
+                        "从 {} 下载约 {:.1} MiB",
+                        pkg.origin,
+                        pkg.bytes as f64 / 1048576.
+                    )
+                };
+                (
+                    "确认试装",
+                    format!(
+                        "{} {}   ·   {text}   ·   预留 {} MiB",
+                        t.title(),
+                        pkg.version,
+                        pkg.required_bytes.div_ceil(1048576)
+                    ),
+                    "核对程序文件、发布者和版本后，在独立目录启用。已有版本通过复检时会直接复用。",
+                    "确认安装",
+                )
+            }
+            Pending::Write(item) => {
+                let label = if item.before().has_main {
+                    "更新预览配置"
+                } else {
+                    "新建预览配置"
+                };
+                let kind = if m.manual {
+                    "手动密钥"
+                } else {
+                    "无效的示例密钥"
+                };
+                let site = profiles::endpoint(t, realm(), m.line).unwrap_or_default();
+                (
+                    label,
+                    format!(
+                        "{}   ·   {kind}   ·   {site}   ·   {}",
+                        t.title(),
+                        item.model_label()
+                    ),
+                    "当前状态会保存为一份备份。配置和备份使用工具要求的明文格式，已有的上一份备份会被替换。",
+                    "确认写入",
+                )
+            }
+            Pending::Restore(_) => (
+                "确认恢复配置",
+                format!("{}   ·   恢复前会先保存当前状态", t.title()),
+                "将用上一次的内容替换预览区的当前文件。如果当时没有配置，恢复后文件也将不存在。",
+                "确认恢复",
+            ),
+        };
+        home::frame()
+            .gap(px(15.))
+            .child(heading(label))
+            .child(div().child(detail))
+            .when(!matches!(choice, Pending::Install(_)), |d| {
+                d.child(small(profile_file(t, m.international)).text_color(rgb(BLUE)))
+            })
+            .child(small(note))
+            .child(rule())
+            .child(
+                row()
+                    .gap(px(9.))
+                    .child(control(
+                        interactive("tool-confirm", Self::approve_tool, cx),
+                        I::Check,
+                        button,
+                        true,
+                    ))
+                    .child(control(
+                        interactive("tool-dismiss", Self::dismiss_tool, cx),
+                        I::X,
+                        "取消",
+                        false,
+                    )),
+            )
+    }
+
+    fn tool_progress(&self, job: &Active, cx: &Context<Self>) -> Div {
+        let stage = job.progress.lock().map(|s| *s).unwrap_or(Stage::Preparing);
+        let caption = match job.status {
+            Activity::Pick => "等待选择本地文件",
+            Activity::Install => stage_label(stage, job.local),
+            Activity::Check => "复检程序文件、签名和版本",
+            Activity::Preview => "读取预览配置",
+            Activity::Commit => "正在更新配置和备份",
+            Activity::Inspect => "核对预览目录",
+        };
+        let t = self.manager.tool;
+        let cancelling = job.cancel.load(Ordering::Relaxed);
+        let mut card = home::frame().child(
+            row()
+                .gap(px(12.))
+                .child(heading(t.title()))
+                .child(badge(if cancelling { "正在取消" } else { caption }, BLUE)),
+        );
+        if let Stage::Copying(n) = stage
+            && let Ok(pkg) = distribution::package(t)
+        {
+            let fraction = (n as f32 / pkg.bytes as f32).clamp(0., 1.);
+            card = card
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(6.))
+                        .rounded(px(3.))
+                        .bg(rgb(ROLL))
+                        .child(
+                            div()
+                                .h_full()
+                                .rounded(px(3.))
+                                .bg(rgb(MINT))
+                                .w(relative(fraction)),
+                        ),
+                )
+                .child(small(format!(
+                    "{:.1} / {:.1} MiB",
+                    n as f64 / 1048576.,
+                    pkg.bytes as f64 / 1048576.
+                )));
+        }
+        if matches!(job.status, Activity::Install | Activity::Check)
+            && !cancelling
+            && !matches!(stage, Stage::Activating | Stage::Testing | Stage::Reverting)
+        {
+            card = card.child(row().child(control(
+                interactive(
+                    "cli-cancel",
+                    |s, _, c| {
+                        if let Some(j) = &s.manager.active {
+                            j.cancel.store(true, Ordering::Relaxed);
+                        }
+                        c.notify();
+                    },
+                    cx,
+                ),
+                I::X,
+                "取消操作",
+                false,
+            )));
+        }
+        card
+    }
+}

@@ -8,9 +8,13 @@ publish = false
 default = []
 online-account = ["xingmang-account-service/https"]
 legacy-account = []
-ui-tests = ["dep:png", "dep:image", "gpui/test-support", "gpui-kit/test-support"]
+ui-tests = ["dep:tempfile", "dep:png", "dep:image", "gpui/test-support", "gpui-kit/test-support"]
 
 [dependencies]
+tempfile = { workspace = true, optional = true }
+xingmang-cli-config.workspace = true
+xingmang-distribution.workspace = true
+xingmang-install-core.workspace = true
 xingmang-account-core.workspace = true
 xingmang-billing-core.workspace = true
 xingmang-account-service = { workspace = true, features = ["sample"] }

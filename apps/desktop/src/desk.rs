@@ -7,6 +7,7 @@ mod history;
 mod home;
 mod nav;
 mod palette;
+mod tools;
 
 use crate::{
     chrome::*,
@@ -41,6 +42,7 @@ pub(crate) struct Desk {
     scrolls: [ScrollHandle; Page::ALL.len()],
     account: account::Panel,
     command: palette::CommandBox,
+    manager: tools::Manager,
     tools: Vec<Tool>,
     selected: Vec<Tool>,
     scanning: bool,
@@ -58,6 +60,7 @@ fn page_icon(page: Page) -> I {
         Page::History => I::MessagesSquare,
         Page::Inspect => I::Activity,
         Page::Account => I::CircleUserRound,
+        Page::Manage => I::Wrench,
     }
 }
 
@@ -128,6 +131,11 @@ impl Desk {
         let weak = cx.weak_entity();
         w.on_window_should_close(cx, move |window, c| {
             weak.update(c, |s, c| {
+                if s.manager.busy() {
+                    s.notice = Some("请等工具操作结束，或在安装与配置页取消下载");
+                    c.notify();
+                    return false;
+                }
                 if s.history.writing {
                     s.notice = Some("导出完成后再关闭工作台");
                     c.notify();
@@ -157,6 +165,7 @@ impl Desk {
             drawer: false,
             scrolls: std::array::from_fn(|_| ScrollHandle::new()),
             command,
+            manager: tools::Manager::new(w, cx),
             tools,
             scan: None,
             selected: Vec::new(),
@@ -171,10 +180,14 @@ impl Desk {
         self.command.input.read(cx).is_composing()
             || self.history.input.read(cx).is_composing()
             || (self.nav.page() == Page::Account && self.account.composing(cx))
+            || (self.nav.page() == Page::Manage && self.manager.composing(cx))
     }
     fn visit(&mut self, p: Page, w: &mut Window, cx: &mut Context<Self>) {
         if self.nav.page() == Page::Account && p != Page::Account && !self.leave_account(w, cx) {
             return;
+        }
+        if self.nav.page() == Page::Manage && p != Page::Manage {
+            self.manager.leave(w, cx);
         }
         self.nav.visit(p);
         self.drawer = false;
@@ -194,6 +207,12 @@ impl Desk {
         match t {
             Page(p) => self.visit(p, w, cx),
             Detect => self.detect(w, cx),
+            Manage(tool) => {
+                self.visit(nav::Page::Manage, w, cx);
+                if self.nav.page() == nav::Page::Manage {
+                    self.choose_manager_tool(tool, w, cx);
+                }
+            }
             Tool(tool) => {
                 if self.tools.contains(&tool) {
                     if !self.selected.contains(&tool) {
@@ -263,12 +282,15 @@ impl Desk {
             return;
         }
         let editing = self.history.input.read(cx).focus_handle(cx).is_focused(w)
-            || (self.nav.page() == Page::Account && self.account.editing(w, cx));
+            || (self.nav.page() == Page::Account && self.account.editing(w, cx))
+            || (self.nav.page() == Page::Manage && self.manager.editing(w, cx));
         if k == "escape" {
             if self.drawer {
                 self.drawer = false
             } else if editing {
                 w.focus(&self.focus, cx)
+            } else if self.nav.page() == Page::Manage && self.manager.confirming() {
+                self.dismiss_tool(w, cx);
             } else if self.nav.page() == Page::History && self.history.open.is_some() {
                 self.history.open = None
             } else if self.notice.take().is_none() {
@@ -284,6 +306,9 @@ impl Desk {
             self.drawer = false;
             if self.nav.page() == Page::Account && !self.leave_account(w, cx) {
                 return;
+            }
+            if self.nav.page() == Page::Manage {
+                self.manager.leave(w, cx);
             }
             if self.nav.back() {
                 w.focus(&self.focus, cx);
@@ -438,6 +463,7 @@ impl Render for Desk {
             Page::Guide => self.guide(available, cx),
             Page::History => self.records(available, cx),
             Page::Account => self.account_page(available, cx),
+            Page::Manage => self.manage_page(available, cx),
         };
         let body = stack()
             .flex_1()

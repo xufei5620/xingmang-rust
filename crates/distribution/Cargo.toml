@@ -1,0 +1,23 @@
+[package]
+name = "xingmang-distribution"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+xingmang-storage.workspace = true
+xingmang-install-core.workspace = true
+xingmang-tool-planner.workspace = true
+sha2 = "0.11"
+base64 = "=0.22.1"
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+reqwest = { version = "=0.12.28", default-features = false, features = ["rustls-tls-webpki-roots"] }
+tokio = { version = "1", features = ["rt","time","net"] }
+flate2 = "1"
+brotli = "8"
+tar = { version = "0.4", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation","Win32_Storage_FileSystem", "Win32_Security_Cryptography", "Win32_Security_WinTrust", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_System_Threading"] }

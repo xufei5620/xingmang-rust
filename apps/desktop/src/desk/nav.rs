@@ -10,16 +10,18 @@ pub(super) enum Page {
     Guide,
     Inspect,
     Account,
+    Manage,
 }
 
 impl Page {
-    pub(super) const ALL: [Self; 6] = [
+    pub(super) const ALL: [Self; 7] = [
         Self::Home,
         Self::Create,
         Self::History,
         Self::Guide,
         Self::Inspect,
         Self::Account,
+        Self::Manage,
     ];
 
     pub(super) fn title(self) -> &'static str {
@@ -30,6 +32,7 @@ impl Page {
             Self::Guide => "教程",
             Self::Inspect => "检查",
             Self::Account => "账号",
+            Self::Manage => "安装与配置",
         }
     }
 
@@ -45,6 +48,7 @@ impl Page {
             Self::Account => {
                 "账户 个人中心 登录 注册 隐私政策 用户协议 验证器 余额 account sign in register"
             }
+            Self::Manage => "管理工具 密钥 线路 备份 恢复 安装包 install config cli",
             Self::Inspect => "环境检测 健康检查 诊断 自检 inspect health diagnostics check",
         }
     }
@@ -60,6 +64,7 @@ pub(super) enum Target {
     Projects,
     Detect,
     Tool(Tool),
+    Manage(Tool),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -105,6 +110,7 @@ impl Target {
                 "重新检测 检查工具 检测工具 扫描 detect check scan tools",
             ),
             Self::Tool(tool) => (tool.title(), "查看准备步骤", tool_keywords(tool)),
+            Self::Manage(tool) => (tool.title(), "安装与配置", tool_keywords(tool)),
         };
         (
             Hit {
