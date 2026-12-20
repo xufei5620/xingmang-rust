@@ -45,7 +45,8 @@
 | ACC-054、056、057、074、077 | [会话复核与登出](../../crates/account-service/src/tests.rs)、[资料和注销流程](../../apps/desktop/src/desk/account/jobs.rs) | 资料页真实数据、完整个人中心、首页联动、余额刷新、持久会话和退出后的环境清理 |
 | ACC-172 至 189 | [线路决策与请求回归](../../crates/route-policy/tests)、[两站预览](../../apps/desktop/src/ui/tools.rs) | 网络层、持久化、重启生效、独立工具线路及真实切换 |
 | TLS-001、002、007、008、017、019 至 022 | [工具目录与检测测试](../../crates/tool-planner/src)、[整窗工具视图](../../apps/desktop/src/probe.rs) | 安装与启动、签名、版本、真实环境判定及各平台实测 |
-| CNV-020、033、037 至 039、041 至 043、045、046 | [工程事务](../../apps/desktop/src/project.rs)、[版本恢复](../../apps/desktop/src/project/tests.rs)、[文档边界与图片测试](../../crates/canvas-core/tests)、[文件保护](../../crates/storage/tests) | 账号切换、旧工程完整往返、自动保存和真实跨进程竞争 |
+| CNV-020、033、037 至 039、041 至 043、045、046 | [工程事务](../../apps/desktop/src/project.rs)、[版本恢复](../../apps/desktop/src/project/tests.rs)、[文档边界与图片测试](../../crates/canvas-core/tests)、[文件保护](../../crates/storage/tests) | 账号切换、旧工程完整往返、项目目录与跨应用文件竞争 |
+| CNV-040 至 043、045、046、050 | [调度与未确认输入](../../apps/desktop/src/studio/recovery.rs)、[双进程文件测试](../../crates/storage/tests/recovery.rs)、[窗口关停复验](../../apps/desktop/src/desk/checks/drafts.rs) | 当前保护本机工作画布的恢复副本。账号隔离项目自动提交、自动重开、任务收尾、断电与设备上的输入法仍待验证 |
 | CNV-028 至 030、052、053、056、060、063、064、067、068 | [旧版导入测试](../../crates/legacy-import/src/tests.rs)、[打开与保存流程](../../apps/desktop/src/studio/files.rs) | 完整工作流、真实工程及系统选择器，尤其是导入取消和恢复 |
 | CNV-069 至 071、073、076、081 至 088、096、097、120、121、273 | [编辑控制器](../../apps/desktop/src/studio.rs)、[整窗回归](../../apps/desktop/src/probe.rs) | 输入法和跨平台键盘、模型检索、连续插入、完整端口规则及历史一致性 |
 | CNV-093、099 至 101 | [资源树](../../apps/desktop/src/ui/outline.rs)、[结构模型](../../crates/canvas-core/src/groups.rs)、[分组测试](../../crates/canvas-core/tests/groups.rs)、[嵌套示例](../../examples/groups.json) | 真实旧工程、输入法和不同平台的焦点行为。原分组框样式尚未保留 |

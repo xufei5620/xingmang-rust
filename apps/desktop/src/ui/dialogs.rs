@@ -62,6 +62,7 @@ impl Studio {
                 .border_color(rgb(BORDER))
                 .child(glyph(I::Clock, 17.).text_color(rgb(GOLD)))
                 .child(*label),
+            Dialog::Recovery(ask) => self.recovery_dialog(*ask, height, cx),
             Dialog::Tools => self.planner(width, height, cx),
             Dialog::Library => self.library(cx),
             Dialog::Find => self.find_dialog(height, cx),
@@ -148,12 +149,14 @@ impl Studio {
                     format!(
                         "有 {count} 张画布还未保存。保存当前画布后会依次检查其余画布。选择全部放弃将关闭窗口。"
                     )
+                } else if closing && self.can_keep_draft() {
+                    "「保留草稿」会在此系统账号下保留工作画布，关闭后可从恢复草稿打开副本。选择放弃将清除本次未保存的更改。".into()
                 } else if closing {
                     "关闭前可以保存本次编辑。选择放弃将丢失未保存的内容。".into()
                 } else {
                     "继续会替换工作画布。可以先保存当前内容，或取消操作返回编辑。".into()
                 };
-                frame(I::FilePen, "保存对画布的更改？", 490., cx)
+                frame(I::FilePen, "保存对画布的更改？", 534., cx)
                     .child(
                         div()
                             .truncate()
@@ -179,6 +182,12 @@ impl Studio {
                                 .text_color(rgb(0xf29984)),
                             )
                             .child(gap())
+                            .when(closing && self.can_keep_draft(), |d| {
+                                d.child(
+                                    secondary("keep-on-close", "保留草稿", KeepDraft, cx)
+                                        .bg(rgb(CARD)),
+                                )
+                            })
                             .child(secondary("cancel", "继续编辑", Back, cx))
                             .child(action(
                                 "first",
@@ -284,20 +293,28 @@ impl Studio {
                 "旧版 .xingcanvas、工作流 JSON 和 .xmcanvas.bak 备份会打开为副本。",
             ))
             .child(
-                row().gap(px(8.)).child(
-                    flat("projects", Cmd::File(FileCmd::Projects), cx)
-                        .w_full()
-                        .h(px(36.))
-                        .bg(rgb(ACTIVE))
-                        .text_color(rgb(GOLD))
-                        .text_size(px(13.))
-                        .child(glyph(I::FolderOpen, 15.))
-                        .child(if self.files.folder.is_some() {
-                            "浏览项目文件夹"
-                        } else {
-                            "选择项目文件夹"
-                        }),
-                ),
+                row()
+                    .gap(px(8.))
+                    .child(
+                        flat("projects", Cmd::File(FileCmd::Projects), cx)
+                            .flex_1()
+                            .h(px(36.))
+                            .bg(rgb(ACTIVE))
+                            .text_color(rgb(GOLD))
+                            .text_size(px(13.))
+                            .child(glyph(I::FolderOpen, 15.))
+                            .child(if self.files.folder.is_some() {
+                                "浏览项目文件夹"
+                            } else {
+                                "选择项目文件夹"
+                            }),
+                    )
+                    .child(file(
+                        "recovery",
+                        I::FileClock,
+                        "恢复草稿",
+                        FileCmd::Recovery,
+                    )),
             )
             .child(rule())
             .child(

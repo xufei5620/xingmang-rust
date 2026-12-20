@@ -7,6 +7,7 @@ pub(crate) mod crop;
 mod files;
 mod photo;
 mod projects;
+pub(crate) mod recovery;
 mod selection;
 #[cfg(feature = "ui-tests")]
 pub(crate) use files::read_picture;
@@ -28,6 +29,7 @@ pub struct Studio {
     pub editor: Entity<InputState>,
     pub body: Entity<TextareaState>,
     pub files: Files,
+    pub(crate) recovery: recovery::Recovery,
     pub finder: crate::ui::find::Finder,
     pub outline: crate::ui::outline::Outline,
     pub multi: Selection,
@@ -155,6 +157,7 @@ impl Studio {
             editor,
             body,
             files: Files::new(),
+            recovery: recovery::Recovery::new(),
             finder: crate::ui::find::Finder::new(window, cx),
             outline: crate::ui::outline::Outline::new(window, cx),
             multi: Selection::default(),

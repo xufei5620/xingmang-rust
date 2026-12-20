@@ -152,6 +152,24 @@ fn destination(mut path: PathBuf) -> Result<PathBuf, String> {
 }
 
 impl Loaded {
+    pub(crate) fn recovered(bytes: &[u8]) -> Result<Self, String> {
+        let board = Board::decode(bytes).map_err(|e| e.to_string())?;
+        let mut notes = Vec::new();
+        if let Some(node) = board.current().or_else(|| board.nodes.first()) {
+            let title: String = node.name.chars().take(48).collect();
+            notes.push(format!("节点示例「{title}」"));
+        }
+        notes.push("将打开独立副本。请另存为新文件，原草稿仍保留在恢复列表中。".into());
+        Ok(Self {
+            board,
+            project: Project {
+                label: "已恢复的画布".into(),
+                document: None,
+                clean_id: None,
+            },
+            notes,
+        })
+    }
     pub fn blank() -> Self {
         let board = Board::blank();
         let project = Project {

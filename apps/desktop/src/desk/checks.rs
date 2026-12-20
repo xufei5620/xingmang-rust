@@ -1,5 +1,6 @@
 //! Hidden, application-owned GPUI windows only. No global input or real data.
 use super::*;
+mod drafts;
 use crate::probe::{draw, pixels, write_png};
 use crate::studio::{Cmd, Dialog};
 use std::{
@@ -286,5 +287,5 @@ pub(crate) async fn run(root: &Path, dims: (f32, f32), cx: &mut AsyncApp) -> gpu
         }),
         "reopened desk kept the original unsaved canvas",
     )?;
-    Ok(())
+    drafts::exercise(&mut report, canvas, &editor, target, cx).await
 }

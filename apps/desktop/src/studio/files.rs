@@ -1,6 +1,6 @@
 //! File dialogs live on the foreground thread. Reads, encoding and writes run
 //! on the background executor, with one owner until the completion is handled.
-use super::Studio;
+use super::{Studio, recovery::After};
 use crate::project::{Loaded, Project};
 use gpui::*;
 use std::path::PathBuf;
@@ -16,6 +16,7 @@ pub enum Intent {
     Open,
     Import,
     Project(usize),
+    Draft(usize),
     Initial,
     Close,
 }
@@ -35,6 +36,11 @@ pub enum FileCmd {
     ApplyPhoto,
     AcceptCopy,
     SaveFirst,
+    KeepDraft,
+    Recovery,
+    AskRemove(usize),
+    Remove(usize),
+    RetryDraft,
     Discard,
     Library,
     Tools,
@@ -62,6 +68,7 @@ pub enum Dialog {
     Find,
     Outline,
     Photo(Box<crate::ui::crop::PhotoEditor>),
+    Recovery(Option<usize>),
     Projects {
         page: usize,
     },
@@ -88,8 +95,8 @@ pub struct Files {
     pub initial: Option<crate::project::Initial>,
     pub detected: Option<xingmang_tool_planner::Detection>,
     pub detecting: bool,
-    projects: [Project; 5],
-    chosen: Option<PathBuf>,
+    pub(super) projects: [Project; 5],
+    pub(super) chosen: Option<PathBuf>,
 }
 
 impl Files {
@@ -144,6 +151,12 @@ impl Studio {
     }
 
     pub fn should_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if matches!(
+            self.files.dialog,
+            Dialog::Confirm(_) | Dialog::Recovery(Some(_))
+        ) {
+            return false;
+        }
         if matches!(self.files.dialog, Dialog::Busy(_)) {
             self.status = "文件操作完成后再关闭窗口".into();
             cx.notify();
@@ -159,6 +172,10 @@ impl Studio {
         self.help = false;
         self.results = None;
         let Some(mut index) = (0..self.files.projects.len()).find(|&i| self.slot_dirty(i)) else {
+            if self.recovery.occupied() {
+                self.settle(After::Close, window, cx);
+                return false;
+            }
             return true;
         };
         if self.slot_dirty(self.board.scale) {
@@ -200,10 +217,34 @@ impl Studio {
                 Dialog::Photo(ref editor) => {
                     matches!(cmd, Back | ApplyPhoto) && !editor.composing(cx)
                 }
-                Dialog::Confirm(_) => matches!(cmd, Back | Discard | SaveFirst),
+                Dialog::Confirm(which) => {
+                    matches!(cmd, Back | Discard | SaveFirst)
+                        || (cmd == KeepDraft && which == Intent::Close && self.can_keep_draft())
+                }
+                Dialog::Recovery(Some(i)) => {
+                    matches!(cmd, Back | Recovery) || (cmd == Remove(i) && self.check_draft(i))
+                }
+                Dialog::Recovery(None) => match cmd {
+                    Back | Recovery | RetryDraft => true,
+                    AskRemove(i) | Replace(Intent::Draft(i)) => self.check_draft(i),
+                    _ => false,
+                },
                 Dialog::Report { save_copy, .. } => cmd == Back || (cmd == SaveAs && save_copy),
                 Dialog::Tools => matches!(cmd, Toggle(_) | Back | Detect | PreviewRealm(_)),
-                Dialog::Library => matches!(cmd, Replace(_) | Save | SaveAs | Back | Projects),
+                Dialog::Library => matches!(
+                    cmd,
+                    Replace(
+                        Intent::Open
+                            | Intent::Import
+                            | Intent::New
+                            | Intent::Initial
+                            | Intent::Example
+                    ) | Save
+                        | SaveAs
+                        | Back
+                        | Projects
+                        | Recovery
+                ),
                 Dialog::Projects { .. } => matches!(
                     cmd,
                     Replace(Intent::Project(_))
@@ -222,6 +263,11 @@ impl Studio {
             cmd,
             Back | Discard
                 | SaveFirst
+                | KeepDraft
+                | RetryDraft
+                | AskRemove(_)
+                | Remove(_)
+                | Replace(Intent::Draft(_))
                 | Toggle(_)
                 | PreviewRealm(_)
                 | ApplyPhoto
@@ -372,6 +418,17 @@ impl Studio {
                 self.files.dialog = Dialog::Tools;
             }
             Save | SaveAs => self.begin_save(cmd == SaveAs, None, w, cx),
+            Recovery => {
+                self.files.dialog = Dialog::Recovery(None);
+                self.list_drafts(w, cx);
+            }
+            RetryDraft => {
+                self.files.dialog = Dialog::Recovery(None);
+                self.retry_draft(w, cx);
+            }
+            AskRemove(i) => self.files.dialog = Dialog::Recovery(Some(i)),
+            Remove(i) => self.remove_draft(i, w, cx),
+            KeepDraft => self.settle(After::Keep, w, cx),
             SaveFirst => {
                 if let Dialog::Confirm(action) = prior {
                     self.begin_save(self.protect_backup(action), Some(action), w, cx)
@@ -434,7 +491,8 @@ impl Studio {
     }
     fn proceed(&mut self, action: Intent, w: &mut Window, cx: &mut Context<Self>) {
         match action {
-            Intent::Close => w.remove_window(),
+            Intent::Close => self.settle(After::Close, w, cx),
+            Intent::Draft(i) => self.load_draft(i, w, cx),
             Intent::New => self.accept_loaded(Ok(Loaded::blank()), w, cx),
             Intent::Example => self.accept_loaded(Ok(Loaded::sample()), w, cx),
             Intent::Initial => {
@@ -575,29 +633,44 @@ impl Studio {
             Ok(loaded) if !loaded.notes.is_empty() => {
                 self.files.dialog = Dialog::Review(Box::new(loaded), Instant::now());
             }
-            Ok(Loaded {
-                mut board, project, ..
-            }) => {
-                self.switch(0, w, cx);
-                board.resize(self.board.view.width as f32, self.board.view.height as f32);
-                self.multi.clear();
-                self.board = board;
-                self.files.initial = project.initial();
-                self.files.projects[0] = project;
-                self.hand = false;
-                self.inline = false;
-                self.brush.clear_map(w);
-                self.sync_name(w, cx);
-                self.status = if self.board.nodes.is_empty() {
-                    "按 T 添加文本，按 I 添加图像"
-                } else {
-                    "已打开画布"
-                }
-                .into();
-            }
+            Ok(loaded) => self.settle(After::Load(Box::new(loaded)), w, cx),
         }
         w.focus(&self.focus, cx);
         cx.notify()
+    }
+
+    pub(super) fn replace_document(
+        &mut self,
+        loaded: Loaded,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Loaded {
+            mut board, project, ..
+        } = loaded;
+        self.switch(0, w, cx);
+        board.resize(self.board.view.width as f32, self.board.view.height as f32);
+        self.multi.clear();
+        self.board = board;
+        self.files.initial = project.initial();
+        self.files.projects[0] = project;
+        self.hand = false;
+        self.inline = false;
+        self.brush.clear_map(w);
+        self.sync_name(w, cx);
+        self.status = if self.board.nodes.is_empty() {
+            "按 T 添加文本，按 I 添加图像"
+        } else {
+            "已打开画布"
+        }
+        .into();
+
+        w.focus(&self.focus, cx);
+        cx.notify()
+    }
+
+    pub(crate) fn can_keep_draft(&self) -> bool {
+        self.board.scale == 0 && self.recovery.available() && self.dirty_count() == 1
     }
 
     fn begin_save(
@@ -646,6 +719,19 @@ impl Studio {
         .detach();
     }
 
+    pub(super) fn resume_saved(
+        &mut self,
+        after: Option<Intent>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(action) = after
+            && (action != Intent::Close || self.should_close(w, cx))
+        {
+            self.proceed(action, w, cx)
+        }
+    }
+
     pub(crate) fn accept_saved(
         &mut self,
         result: Result<Project, String>,
@@ -669,10 +755,10 @@ impl Studio {
                 }
                 self.files.projects[self.board.scale] = project;
                 self.status = "已保存到本地".into();
-                if let Some(action) = after
-                    && (action != Intent::Close || self.should_close(w, cx))
-                {
-                    self.proceed(action, w, cx);
+                if self.board.scale == 0 {
+                    self.settle(After::Saved(after), w, cx)
+                } else {
+                    self.resume_saved(after, w, cx)
                 }
             }
         }

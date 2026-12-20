@@ -20,6 +20,7 @@ mod group;
 mod inspect;
 pub(crate) mod outline;
 mod projects;
+mod recovery;
 mod tools;
 
 use crate::chrome::*;
@@ -1044,7 +1045,7 @@ impl Studio {
         }
         wrap
     }
-    fn foot(&self, width: f32) -> Div {
+    fn foot(&self, width: f32, cx: &Context<Self>) -> Div {
         let (n, m) = self.board.counts();
         let idle = if self.board.view.overview() {
             "双击节点近看    ·    滚轮缩放"
@@ -1088,6 +1089,28 @@ impl Studio {
                     "精细模式"
                 }))
             })
+            .when(
+                self.board.scale == 0 && self.live.is_none() && self.recovery.available(),
+                |d| {
+                    let (label, warning) = self.recovery.caption();
+                    d.child(split()).child(
+                        flat("drafts-status", Cmd::File(FileCmd::Recovery), cx)
+                            .text_size(px(12.5))
+                            .px(px(4.))
+                            .h(px(25.))
+                            .text_color(rgb(if warning { GOLD } else { GREY }))
+                            .child(glyph(
+                                if warning { I::ClockAlert } else { I::FileClock },
+                                14.,
+                            ))
+                            .child(label)
+                            .tooltip(|w, c| {
+                                Tooltip::new("本机恢复草稿仅保护工作画布。按 Ctrl+S 保存工程。")
+                                    .build(w, c)
+                            }),
+                    )
+                },
+            )
             .child(gap())
             .child(
                 small(hint.to_string())
@@ -1234,6 +1257,7 @@ impl Studio {
 }
 impl Render for Studio {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.watch_draft(window, cx);
         if self.live.is_none() {
             self.brush.sync_pictures(&self.board, window);
         }
@@ -1263,7 +1287,7 @@ impl Render for Studio {
                     .child(self.workspace(cx))
                     .when(self.panel, |d| d.child(self.inspector(width, height, cx))),
             )
-            .child(self.foot(width));
+            .child(self.foot(width, cx));
         if self.help || self.results.is_some() {
             root = root.child(self.overlay(height, cx));
         }

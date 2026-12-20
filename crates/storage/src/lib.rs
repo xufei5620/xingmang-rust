@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod backup;
+pub mod drafts;
 mod local;
 mod projects;
 
@@ -36,6 +37,7 @@ pub enum StorageError {
     AlreadyExists,
     Conflict,
     BackupOccupied,
+    DraftCapacity,
     Io(io::Error),
 }
 
@@ -46,6 +48,7 @@ impl fmt::Display for StorageError {
             Self::WrongExtension => write!(f, "请另存为 .xmcanvas 文件，原工程只能导入。"),
             Self::TranscriptExtension => write!(f, "请选择新的 .md 文件名。"),
             Self::ImageExtension => write!(f, "扩展名与实际图片格式不符。"),
+            Self::DraftCapacity => write!(f, "本地恢复草稿已满，请先清理不再需要的草稿。"),
             Self::Empty => write!(f, "文件内容为空。"),
             Self::TooLarge(limit) => write!(f, "文件超过允许的大小（{limit} 字节）。"),
             Self::AlreadyExists => write!(f, "同名文件已存在，请选择其他文件名。"),

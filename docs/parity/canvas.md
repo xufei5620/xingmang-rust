@@ -52,17 +52,17 @@
 | CNV-037 | 文本结果 | canvas-v2/src/persistence/editor-roundtrip.test.ts:61 | 文本生成后保存，重开同时保留输入提示词及生成正文，不得相互覆盖。 | 部分实现 |
 | CNV-038 | 命名原文 | canvas-v2/src/persistence/workflow-label-settings.test.ts:35 | 输入带有路径样式的普通节点名和组名，保存、重开和导入后原文不变，超长或含空字符时拒绝。 | 部分实现 |
 | CNV-039 | 便签边界 | canvas-v2/src/persistence/workflow-note.test.ts:64 | 保存空白与含链接的便签原文，非法或超长便签阻止整次保存并保留编辑内容，改正后恢复可保存状态。 | 部分实现 |
-| CNV-040 | 自动保存判定 | canvas-v2/src/persistence/canvas-autosave.v2.test.ts:34 | 仅平移、缩放或补齐媒体分组不触发保存，编辑节点或边才触发。 | 待迁移 |
-| CNV-041 | 拖动和撤销 | canvas-v2/src/persistence/canvas-autosave-app.test.ts:56 | 拖动中间帧不写盘，松手显示待保存，写盘前撤销到已确认版本不额外写入。 | 待实机 |
+| CNV-040 | 自动保存判定 | canvas-v2/src/persistence/canvas-autosave.v2.test.ts:34 | 仅平移、缩放或补齐媒体分组不触发保存，编辑节点或边才触发。 | 部分实现 |
+| CNV-041 | 拖动和撤销 | canvas-v2/src/persistence/canvas-autosave-app.test.ts:56 | 拖动中间帧不写盘，松手显示待保存，写盘前撤销到已确认版本不额外写入。 | 部分实现 |
 | CNV-042 | 保存先后 | canvas-v2/src/persistence/canvas-autosave-app.test.ts:108 | 连续编辑后撤销，等在途保存确认再判定已保存，旧回复不能清除后续错误。 | 部分实现 |
 | CNV-043 | 写入失败 | canvas-v2/src/persistence/canvas-autosave.v2.test.ts:16 | 模拟文件被占用时明确提示留在画布处理，保留未保存状态，错误不展示底层调用前缀。 | 部分实现 |
 | CNV-044 | 返回项目中心 | canvas-v2/src/persistence/host-project-close.test.ts:66 | 最后一次保存成功后释放当前项目并返回，保存失败保留原编辑器，释放通知失败不阻断已保存的返回。 | 待迁移 |
 | CNV-045 | 未完成表单 | canvas-v2/src/persistence/canvas-close.v2.test.ts:26 | 带未提交的新建或修改表单关闭画布，明确选择放弃才清空，选择返回保留内容。 | 部分实现 |
-| CNV-046 | 关闭防重复 | canvas-v2/src/persistence/canvas-close.v2.test.ts:37 | 连点关闭只出现一次决策，保存真正完成才允许关闭，失败后恢复窗口交互。 | 待实机 |
+| CNV-046 | 关闭防重复 | canvas-v2/src/persistence/canvas-close.v2.test.ts:37 | 连点关闭只出现一次决策，保存真正完成才允许关闭，失败后恢复窗口交互。 | 部分实现 |
 | CNV-047 | 等待或停止 | canvas-v2/src/persistence/canvas-close.v2.test.ts:69 | 运行中关闭可返回、等待或取消任务，等到任务结束再取最终快照，仅收到取消请求回执时仍不退出。 | 待迁移 |
 | CNV-048 | 关闭超时 | electron/canvas-window.test.ts:3188 | 模拟确认超时，应保留窗口，迟到的确认不得影响下次关闭，也不得由其他窗口取消任务。 | 待迁移 |
 | CNV-049 | 无响应恢复 | electron/canvas-window.test.ts:2995 | 持续无响应只弹一次处理框，自行恢复则撤框，选择重新加载回到画布首页且不误杀共享进程。 | 待迁移 |
-| CNV-050 | 异常退出恢复 | electron/canvas-window.test.ts:3383 | 模拟意外退出后按当前外观重开，连续失败停止循环重试，用户主动打开可再次尝试，退出程序时不重开。 | 待迁移 |
+| CNV-050 | 异常退出恢复 | electron/canvas-window.test.ts:3383 | 模拟意外退出后按当前外观重开，连续失败停止循环重试，用户主动打开可再次尝试，退出程序时不重开。 | 部分实现 |
 | CNV-051 | 文件入口 | canvas-v2/src/App.tsx:9228 | 分别查看打开工作流与导入项目包，前者明确最大 20 MB 且替换画布，后者最大 96 MB 且先预览。 | 待迁移 |
 | CNV-052 | 打开工作流 | canvas-v2/src/App.tsx:8492 | 选择有效文件后替换当前图并恢复视口，取消、解析失败、已切项目或当前修改未安全保存时原图不变。 | 部分实现 |
 | CNV-053 | 离线编辑 | canvas-v2/src/App.tsx:8167 | 缺少可用模型来源时导入，提示生成前需要配置来源，仍能编辑和保存。 | 部分实现 |
