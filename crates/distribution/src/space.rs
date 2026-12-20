@@ -27,6 +27,14 @@ pub(super) fn preflight_npm(root: &Path, spec: &Spec) -> Result<()> {
     enough(remaining, spec)
 }
 
+pub(super) fn preflight_archive(root: &Path, bytes: u64) -> Result<()> {
+    if available(root)? < bytes.saturating_add(PAD) {
+        Err(LOW)
+    } else {
+        Ok(())
+    }
+}
+
 fn enough(bytes: u64, spec: &Spec) -> Result<()> {
     if bytes < required(spec) {
         Err(LOW)

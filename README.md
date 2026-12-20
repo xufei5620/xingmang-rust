@@ -117,6 +117,8 @@ cargo run --locked --release --features ui-tests -- --measure frame-check
 
 [原生程序验收](.github/workflows/native-trial.yml)只支持手动运行。用 `cargo run --locked --release -p xingmang-cli-trial -- --native-downloads` 可复现同一台机器上的下载、复检、重复安装、两套模拟账号问答和移除。也可改用 `--native-directory <本地官方包目录绝对路径>`，不从网络取包。测试使用临时目录，保留和移除只涉及这次临时操作的文件。各系统的实际通过情况见[原生程序验证记录](docs/parity/native.md)与关联的任务日志。
 
+[桌面安装包校验](.github/workflows/desktop-trial.yml)也只支持手动运行。在 Windows 或 macOS 上运行 `cargo run --locked --release -p xingmang-desktop-install --example check_desktop -- --inspect-official antigravity codex claude`，可一次核对三款应用，也可只保留其中一个名称。该操作会从厂商下载较大的安装包，检查适用的发布者、签名、清单或版本信息后清理临时文件。它不会启动安装器、替换应用或写入用户配置。
+
 在 Windows x64 上运行 `cargo run --locked --release -p xingmang-cli-trial -- <推荐版官方包目录绝对路径> all both` 会在临时目录实际执行四个签名程序。也可把 `all` 换成 `claude`、`codex`、`grok` 或 `agy`，把 `both` 换成 `xm` 或 `legacy`。程序从练习账号生成配置，再把服务地址替换为本机回环地址，核对模拟密钥、模型、协议和固定回答。请使用隔离的测试机。该用例不验证真实站点登录、模型推理或计费。
 
 ## 代码与迁移

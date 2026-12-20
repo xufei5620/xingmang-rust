@@ -1,9 +1,11 @@
 //! No automatic redirects, registry overrides, cookies or package scripts.
 //! Only exact, independently constructed redirects can be followed.
 //! The same byte limit and pinned SHA-512 apply to local and network input.
+mod desktop;
 use crate::{Result, Spec, running};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+pub use desktop::{DesktopArchive, download_desktop};
 use reqwest::Client;
 use sha2::{Digest, Sha256, Sha512};
 use std::fs::File;
@@ -160,24 +162,7 @@ pub fn desktop_release(
     let max = usize::try_from(req.max_bytes).map_err(|_| OFFLINE)?;
     run(cancel, async {
         let reply = tokio::time::timeout(budget, async {
-            loop {
-                let response = get(req.url(), budget, "*/*").await?;
-                let mut locations = response.headers().get_all(reqwest::header::LOCATION).iter();
-                let location = locations
-                    .next()
-                    .map(|v| v.to_str().map_err(|_| NO_TRUST))
-                    .transpose()?;
-                if locations.next().is_some() {
-                    return Err(NO_TRUST);
-                }
-                if !req.response(
-                    response.status().as_u16(),
-                    Some(response.url().as_str()),
-                    location,
-                )? {
-                    return body(response, max).await;
-                }
-            }
+            body(desktop::response(&mut req).await?, max).await
         })
         .await
         .map_err(|_| OFFLINE)??;

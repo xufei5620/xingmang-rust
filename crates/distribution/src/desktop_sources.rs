@@ -80,6 +80,10 @@ impl Target {
         Some(Self { product, os, chip })
     }
 
+    pub fn architecture(self) -> &'static str {
+        self.chip
+    }
+
     fn family(self) -> &'static str {
         match self.os {
             Windows => "windows",
@@ -1438,6 +1442,35 @@ pub enum Identity {
         /// Only for the Claude bucket PKG. Expand without executing scripts.
         bucket_installer_signer: Option<&'static str>,
     },
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Msix {
+    pub name: String,
+    pub arch: String,
+    pub version: String,
+    pub publisher: String,
+    pub appx: bool,
+    pub auth: bool,
+    pub signer: String,
+    pub subject: String,
+    pub canonical: String,
+}
+
+impl Msix {
+    pub fn evidence(&self) -> MsixEvidence<'_> {
+        MsixEvidence {
+            name: &self.name,
+            architecture: &self.arch,
+            version: &self.version,
+            publisher: &self.publisher,
+            has_appx_signature: self.appx,
+            authenticode_valid: self.auth,
+            signer_name: &self.signer,
+            signer_subject: &self.subject,
+            canonical_publisher: &self.canonical,
+        }
+    }
 }
 
 #[derive(Debug)]

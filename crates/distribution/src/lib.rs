@@ -3,9 +3,13 @@
 mod agy_mac;
 #[cfg(any(test, target_os = "linux"))]
 mod linux_artifact;
+#[cfg(any(windows, test))]
+mod msix_info;
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod publisher;
+#[cfg(windows)]
+pub use publisher::{WindowsPayload, inspect_windows_package};
 mod spec;
 mod unpack;
 use spec::Spec;
@@ -49,7 +53,7 @@ pub mod tickets;
 mod transfer;
 pub use regions::Order;
 pub use sources::{BucketAccess, Origin};
-pub use transfer::desktop_release;
+pub use transfer::{DesktopArchive, desktop_release, download_desktop};
 mod trial;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};

@@ -205,9 +205,9 @@
 | TLS-155 | Windows 版本检测 | electron/codex-desktop-service.test.ts:459 | 独立查询官方和国内包，展示可比较的较新版本与各自错误。仅官方领先时不把国内版本标成可安装，版本未变化时按实提示并视情况引导去商店。 | 部分实现 |
 | TLS-156 | Windows 安装来源 | electron/codex-desktop-service.ts:3389 | 先尝试可用的新鲜存储桶包，其次微软商店，再试 OpenAI 离线包。明确没有商店就跳过，仅因索引过期被跳过的存储桶可在最后重试，不以旧包降级。 | 部分实现 |
 | TLS-157 | 包身份与续传 | electron/codex-desktop-service.test.ts:702 | 中断下载后从同一资源续传并显示累计进度。官网重定向离开原资源、返回网页、存储桶内容与索引不符时拒绝安装并清理本次临时文件。 | 部分实现 |
-| TLS-158 | Windows 包验证 | electron/codex-desktop.test.ts:329 | 核对 MSIX 包族、发布者、签名、处理器架构和版本下限。任一不符拒绝交给系统，安装器结束后以当前用户实际的安装版本为准。 | 待迁移 |
+| TLS-158 | Windows 包验证 | electron/codex-desktop.test.ts:329 | 核对 MSIX 包族、发布者、签名、处理器架构和版本下限。任一不符拒绝交给系统，安装器结束后以当前用户实际的安装版本为准。 | 部分实现 |
 | TLS-159 | Windows 安装授权 | electron/codex-desktop-appx.test.ts:98 | 普通安装成功不申请额外权限，仅命中特定授权错误时使用一次系统授权。拒绝、换用户或安装文件变化时停止，不重复提权。 | 待迁移 |
-| TLS-160 | 安装进度与取消 | electron/codex-desktop-install-cancel.test.ts:59 | 排队及下载阶段取消后停止且不换源，区分用户取消和网络超时。关闭程序并交给系统安装后不假报已取消，显示阶段、等待时间或实际百分比。 | 待迁移 |
+| TLS-160 | 安装进度与取消 | electron/codex-desktop-install-cancel.test.ts:59 | 排队及下载阶段取消后停止且不换源，区分用户取消和网络超时。关闭程序并交给系统安装后不假报已取消，显示阶段、等待时间或实际百分比。 | 部分实现 |
 | TLS-161 | 进程关闭范围 | electron/codex-desktop.test.ts:462 | 更新、重开、重置、卸载仅处理当前用户和会话中的目标包，先请求正常退出，超时只处理仍符合身份的原进程。跳过后来出现或身份变化的进程。 | 待迁移 |
 | TLS-162 | 打开或重开 | src/renderer-v2/features/tools/codex-desktop-open.test.ts:5 | Windows 已运行时询问切到现有窗口还是重启，未运行直接启动。macOS 已打开时仅前置窗口，不提供不受支持的自动重启。 | 待迁移 |
 | TLS-163 | 启动结果 | electron/codex-desktop-service.test.ts:288 | Windows 显示等待窗口的耗时，超时、网络验证失败、系统拒绝、已知故障版本采用不同指引。窗口出现后切换中文的等待单独显示，不再误报程序没打开。 | 待迁移 |
@@ -240,11 +240,11 @@
 | TLS-180 | 外部客户端盘点 | src/renderer-v2/features/tools/external-model.test.ts:18 | Windows、macOS 分别展示两个在用外部客户端的安装、版本、运行、连接和来源，区分程序检测失败与配置读取失败。第三方已配好可以打开，不标成当前账号，Linux 不列卡。 | 待迁移 |
 | TLS-181 | 缓存与刷新 | electron/external-client-runtime.test.ts:394 | 普通扫描短期复用成功结果，主动重扫必须获得点击后的新结果。安装或打开后作废相关缓存，不能以未完成的旧扫描覆盖新状态，检测不确定不缓存成未安装。 | 待迁移 |
 | TLS-182 | Windows 身份验证 | electron/external-client-runtime.test.ts:240 | 只读核对注册信息、当前用户应用包和可信发布者，不启动程序来探测。单个卸载记录不可读不影响其他已核验客户端，签名或路径异常时不给可用状态。 | 待迁移 |
-| TLS-183 | macOS 身份验证 | electron/external-client-runtime.test.ts:1812 | 核对系统及个人应用程序目录中的受支持应用，按应用标识、发布者及系统验证判断。打开前重新验证目标，拒绝异常签名和 root 启动。 | 待迁移 |
+| TLS-183 | macOS 身份验证 | electron/external-client-runtime.test.ts:1812 | 核对系统及个人应用程序目录中的受支持应用，按应用标识、发布者及系统验证判断。打开前重新验证目标，拒绝异常签名和 root 启动。 | 部分实现 |
 | TLS-184 | 外部客户端打开 | electron/external-client-runtime.test.ts:1015 | 同一客户端重复打开只交接一次，与自身安装互相等待先到的操作，不被其他工具安装阻塞。Windows 通过系统外壳打开，macOS 交给已验证的应用。 | 待迁移 |
 | TLS-185 | 外部连接选项 | electron/ipc/handlers/config.ts:102 | 允许选择当前账号密钥、借用已配置工具的有效同站密钥或手动填写。保存前复核来源、模型及账号未改变，拒绝掩码密钥和退役工具。 | 待迁移 |
-| TLS-186 | 初次自动关联 | src/renderer-v2/features/tools/useToolInstall.tsx:337 | 首次安装或登录同步结束后，对满足条件且从未连接的客户端尝试自动配置。跳过无可用密钥、无适用模型或账号已变的请求，失败保留确认连接入口。 | 待迁移 |
-| TLS-187 | 连接复检 | electron/external-client-service.test.ts:185 | 保存后从实际客户端文件重新读取并核对本次选择的模型，未安装、未配置、官方模式或凭据归属不明时不携带保存的密钥请求。写入与自检失败分别说明。 | 待迁移 |
+| TLS-186 | 初次自动关联 | src/renderer-v2/features/tools/useToolInstall.tsx:337 | 首次安装或登录同步结束后，对满足条件且从未连接的客户端尝试自动配置。跳过无可用密钥、无适用模型或账号已变的请求，失败保留确认连接入口。 | 部分实现 |
+| TLS-187 | 连接复检 | electron/external-client-service.test.ts:185 | 保存后从实际客户端文件重新读取并核对本次选择的模型，未安装、未配置、官方模式或凭据归属不明时不携带保存的密钥请求。写入与自检失败分别说明。 | 部分实现 |
 | TLS-188 | 外部客户端线路跟随 | electron/external-client-service.route-follow.test.ts:105 | 只改可确认由当前账号管理的连接地址。运行中延后并显示待切换，退出后复核再同步。期间客户端另存或用户修改时不覆盖，保留其他协议和模型。 | 待迁移 |
 | TLS-189 | 借用密钥更换 | electron/external-client-service.key-follow.test.ts:161 | 来源工具完成换钥后才同步借用方，手填或来自别的工具的密钥保持不变。新密钥不支持对应模型时不替换该项，出现运行中的客户端按其写入规则处理。 | 待迁移 |
 | TLS-190 | Windows Claude Desktop 安装 | electron/external-client-runtime.test.ts:1457 | 按支持架构优先核验存储桶包，条件不满足时尝试系统安装组件，缺少组件或失败后可回退 Claude 官网。复检已装或无法确认时不盲目再装，成功以实际检测为准。 | 部分实现 |
@@ -274,9 +274,9 @@
 | TLS-209 | 安装与打开条件 | electron/ipc/handlers/antigravity.ts#registerAntigravityHandlers | 分别核对命令行和桌面端的安装、启动开关。安装检查资格，改用当前账号先确认登录，切回 Google 官方不要求星芒登录，未知目标或来源拒绝处理。 | 待迁移 |
 | TLS-210 | Windows 命令行 | electron/antigravity-cli-installer.test.ts:259 | 核对 Google 清单、架构、摘要和签名后把 agy.exe 安装在用户目录并尝试加入用户 PATH。存储桶不符改用官方，PATH 写入失败保留已装程序，提权会话不写入用户目录。 | 部分实现 |
 | TLS-211 | macOS 命令行 | electron/antigravity-cli-installer.test.ts:464 | 按芯片解开官方归档，核对布局、程序架构和 Google 签名。存储桶不合格时可尝试官方，异常归档或错误架构不能替换原有命令，保持用户链接和目录不动。 | 待迁移 |
-| TLS-212 | Windows 桌面端 | electron/antigravity-desktop-windows.test.ts:203 | 使用当前用户安装器并核对 Google 签名和内容未变。支持 ARM，提权会话在下载前停止。安装器退出后复查预期位置的程序，缺失则报未安装完成。 | 待迁移 |
+| TLS-212 | Windows 桌面端 | electron/antigravity-desktop-windows.test.ts:203 | 使用当前用户安装器并核对 Google 签名和内容未变。支持 ARM，提权会话在下载前停止。安装器退出后复查预期位置的程序，缺失则报未安装完成。 | 部分实现 |
 | TLS-213 | 桌面端来源 | electron/antigravity-desktop-windows.test.ts:391 | 优先新鲜且匹配的存储桶包，不符合时向 Google 获取。过期索引先试官方，不可达方可回退旧索引。下载取消后不换源，不打断已经执行的系统安装器。 | 部分实现 |
-| TLS-214 | macOS 桌面端 | electron/macos-desktop-app-installer.test.ts:1416 | Intel 和 Apple 芯片按真实架构选 Google 发布，拒绝错误芯片、版本、大小或开发者身份。系统和用户应用程序目录中的已安装副本均可识别。 | 待迁移 |
+| TLS-214 | macOS 桌面端 | electron/macos-desktop-app-installer.test.ts:1416 | Intel 和 Apple 芯片按真实架构选 Google 发布，拒绝错误芯片、版本、大小或开发者身份。系统和用户应用程序目录中的已安装副本均可识别。 | 部分实现 |
 | TLS-215 | 安装和配置分开 | electron/antigravity-service.test.ts:499 | 程序落地后再获取当前账号设置，取密钥或写入失败仍显示已安装并说明关联失败。程序未装成、关闭应用或期间换账号时不替旧账号写设置。 | 部分实现 |
 | TLS-216 | 配置范围 | electron/antigravity-config-file.test.ts:144 | 命令行和桌面端同读用户目录下的 .gemini/config/config.json。只合并 gateway 和 models，保留其他字段及顺序，重复保存无变化时不写，损坏或重定向的文件不覆盖。 | 部分实现 |
 | TLS-217 | 原有网关恢复 | electron/antigravity-service.test.ts:1324 | 接管前备份用户自己的网关和模型区块，保存备份失败即停止。切回官方时恢复原区块，用户已另配则不覆盖，恢复失败保留备份和先前选择供重试。 | 部分实现 |

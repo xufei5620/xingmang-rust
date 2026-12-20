@@ -1,4 +1,4 @@
-//! 仅校验上层已限定路径、类型和链接数的 Windows 原生 CLI。
+//! 调用系统信任策略验证已限定路径、类型和链接数的 Windows 官方程序。
 
 use std::path::Path;
 use xingmang_tool_planner::Tool;
@@ -15,6 +15,7 @@ struct Signer {
     country: String,
     issuer_cn: String,
     issuer_organization: String,
+    subject: Option<String>,
 }
 
 impl Signer {
@@ -78,6 +79,9 @@ pub(super) fn verify(path: &Path, tool: Tool) -> Result<(), &'static str> {
     }
 }
 
+mod desktop;
+pub use desktop::{WindowsPayload, inspect_windows_package};
+
 #[allow(unsafe_code)]
 mod authenticode {
     use super::Signer;
@@ -87,8 +91,9 @@ mod authenticode {
     use std::ptr;
     use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
     use windows_sys::Win32::Security::Cryptography::{
-        CERT_NAME_ATTR_TYPE, CERT_NAME_ISSUER_FLAG, CertGetNameStringW, szOID_COMMON_NAME,
-        szOID_COUNTRY_NAME, szOID_LOCALITY_NAME, szOID_ORGANIZATION_NAME,
+        CERT_NAME_ATTR_TYPE, CERT_NAME_ISSUER_FLAG, CERT_NAME_STR_REVERSE_FLAG, CERT_X500_NAME_STR,
+        CRYPT_INTEGER_BLOB, CertGetNameStringW, CertNameToStrW, CertStrToNameW, X509_ASN_ENCODING,
+        szOID_COMMON_NAME, szOID_COUNTRY_NAME, szOID_LOCALITY_NAME, szOID_ORGANIZATION_NAME,
         szOID_STATE_OR_PROVINCE_NAME,
     };
     use windows_sys::Win32::Security::WinTrust::{
@@ -99,6 +104,56 @@ mod authenticode {
         WTHelperGetProvSignerFromChain, WTHelperProvDataFromStateData, WinVerifyTrust,
     };
     use windows_sys::core::{GUID, PCSTR};
+
+    const FORMAT: u32 = CERT_X500_NAME_STR | CERT_NAME_STR_REVERSE_FLAG;
+
+    fn rendered(name: &CRYPT_INTEGER_BLOB) -> Option<String> {
+        let mut buf = [0u16; 4097];
+        // SAFETY: name is backed by the active provider or our local DER array.
+        // The API returns a UTF-16 count including the terminator.
+        let n = unsafe {
+            CertNameToStrW(
+                X509_ASN_ENCODING,
+                name,
+                FORMAT,
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+            )
+        } as usize;
+        if n < 2 || n >= buf.len() || buf[n - 1] != 0 || buf[..n - 1].contains(&0) {
+            return None;
+        }
+        String::from_utf16(&buf[..n - 1]).ok()
+    }
+
+    pub(super) fn canonical(name: &str) -> Option<String> {
+        if name.is_empty() || name.len() > 4096 || name.chars().any(char::is_control) {
+            return None;
+        }
+        let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        let mut der = [0u8; 16384];
+        let mut size = der.len() as u32;
+        // SAFETY: wide is NUL terminated, reserved and error outputs are unused.
+        // DER storage lives through the formatting call.
+        let ok = unsafe {
+            CertStrToNameW(
+                X509_ASN_ENCODING,
+                wide.as_ptr(),
+                FORMAT,
+                ptr::null(),
+                der.as_mut_ptr(),
+                &mut size,
+                ptr::null_mut(),
+            )
+        };
+        if ok == 0 || size == 0 || size as usize > der.len() {
+            return None;
+        }
+        rendered(&CRYPT_INTEGER_BLOB {
+            cbData: size,
+            pbData: der.as_mut_ptr(),
+        })
+    }
 
     pub(super) fn verified_signer(path: &Path) -> Option<Signer> {
         if !path.is_absolute() {
@@ -221,6 +276,8 @@ mod authenticode {
             country: attribute(szOID_COUNTRY_NAME, 0)?,
             issuer_cn: attribute(szOID_COMMON_NAME, CERT_NAME_ISSUER_FLAG)?,
             issuer_organization: attribute(szOID_ORGANIZATION_NAME, CERT_NAME_ISSUER_FLAG)?,
+            // SAFETY: the provider's verified signer certificate is still held by state.
+            subject: rendered(unsafe { &(*cert.pCertInfo).Subject }),
         })
     }
 }
@@ -265,6 +322,7 @@ mod tests {
             country: "US".into(),
             issuer_cn: "GlobalSign GCC R45 CodeSigning CA 2020".into(),
             issuer_organization: "GlobalSign nv-sa".into(),
+            subject: None,
         };
         assert!(old.matches(Tool::Grok));
         assert!(current.matches(Tool::Grok));

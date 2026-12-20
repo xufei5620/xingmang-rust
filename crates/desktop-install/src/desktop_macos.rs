@@ -176,6 +176,43 @@ pub fn mac_target(tool: Tool, os: &str, hardware_arch: &str) -> Option<Target> {
     matches!(target.identity(), Identity::MacBundle { .. }).then_some(target)
 }
 
+pub(crate) fn verify_evidence(
+    target: Target,
+    hardware_arch: &str,
+    proof: &BundleEvidence,
+    version: &str,
+) -> Result<()> {
+    let Identity::MacBundle {
+        bundle,
+        identifier,
+        team,
+        ..
+    } = target.identity()
+    else {
+        return Err(Failure::InvalidSignature);
+    };
+
+    let chip = match hardware_arch {
+        "x64" | "x86_64" => "x64",
+        "arm64" | "aarch64" => "arm64",
+        _ => return Err(Failure::InvalidSignature),
+    };
+    if proof.bundle != bundle
+        || proof.identifier != identifier
+        || proof.team != team
+        || version.is_empty()
+        || proof.version != version
+        || (proof.arch != chip && proof.arch != "universal")
+        || !proof.codesign_ok
+        || !proof.gatekeeper_ok
+        || !proof.plain_bundle
+        || !proof.minimum_os_met
+    {
+        return Err(Failure::InvalidSignature);
+    }
+    Ok(())
+}
+
 struct Job {
     tool: Tool,
     target: Target,
@@ -422,32 +459,12 @@ struct Staged {
 
 impl Job {
     fn verify(&self, host: &impl Host, app: &Path, version: &str) -> Result<()> {
-        let Identity::MacBundle {
-            identifier, team, ..
-        } = self.target.identity()
-        else {
-            return Err(Failure::InvalidSignature);
-        };
-        let proof = host.inspect_bundle(app)?;
-        let chip = match self.env.hardware_arch {
-            "x64" | "x86_64" => "x64",
-            "arm64" | "aarch64" => "arm64",
-            _ => return Err(Failure::InvalidSignature),
-        };
-        if proof.bundle != self.name
-            || proof.identifier != identifier
-            || proof.team != team
-            || version.is_empty()
-            || proof.version != version
-            || (proof.arch != chip && proof.arch != "universal")
-            || !proof.codesign_ok
-            || !proof.gatekeeper_ok
-            || !proof.plain_bundle
-            || !proof.minimum_os_met
-        {
-            return Err(Failure::InvalidSignature);
-        }
-        Ok(())
+        verify_evidence(
+            self.target,
+            self.env.hardware_arch,
+            &host.inspect_bundle(app)?,
+            version,
+        )
     }
 
     fn stage(&self, host: &mut impl Host, mut file: Download, bucket: bool) -> Result<Staged> {

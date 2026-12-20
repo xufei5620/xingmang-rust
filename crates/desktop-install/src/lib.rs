@@ -3,5 +3,9 @@
 #![deny(unsafe_code)]
 
 pub mod desktop_macos;
+pub mod desktop_windows;
 pub mod mac_bundle;
+pub mod mac_swap;
+pub mod mac_zip;
+pub mod official;
 pub mod preview;

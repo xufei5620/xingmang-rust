@@ -8949,6 +8949,7 @@ dependencies = [
 name = "xingmang-desktop-install"
 version = "0.1.0-dev.1"
 dependencies = [
+ "rustix",
  "serde_json",
  "sha2",
  "tempfile",
@@ -8959,6 +8960,7 @@ dependencies = [
  "xingmang-install-core",
  "xingmang-storage",
  "xingmang-tool-planner",
+ "zip",
 ]
 
 [[package]]
@@ -8970,6 +8972,7 @@ dependencies = [
  "flate2",
  "jiff 0.2.46",
  "reqwest",
+ "roxmltree",
  "rustix",
  "serde",
  "serde_json",

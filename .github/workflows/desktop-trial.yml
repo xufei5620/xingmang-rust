@@ -1,0 +1,48 @@
+name: Desktop package verification
+
+# A maintainer explicitly requests a test of the public vendor archives.
+# Do not deploy them, upload them, or expose any account or repository token.
+"on":
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Desktop application
+        type: choice
+        required: true
+        default: all
+        options: [all, codex, claude, antigravity]
+      platform:
+        description: Hosted operating system
+        type: choice
+        required: true
+        default: all
+        options: [all, macos, windows]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.platform == 'windows' && '["windows-2025"]' || inputs.platform == 'macos' && '["macos-15","macos-15-intel"]' || '["windows-2025","macos-15","macos-15-intel"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Verify official packages in temporary directories
+        if: inputs.package == 'all'
+        run: cargo run --release --locked -p xingmang-desktop-install --example check_desktop -- --inspect-official antigravity codex claude
+      - name: Check one official package
+        if: inputs.package != 'all'
+        env:
+          DESKTOP_APP: ${{ inputs.package }}
+        shell: bash
+        run: cargo run --release --locked -p xingmang-desktop-install --example check_desktop -- --inspect-official "$DESKTOP_APP"

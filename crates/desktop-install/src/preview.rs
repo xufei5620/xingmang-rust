@@ -58,16 +58,14 @@ pub fn current(tool: Tool) -> Option<Overview> {
     overview(tool, std::env::consts::OS, std::env::consts::ARCH)
 }
 
-/// Called only on the background worker after an explicit user action.
-/// Claude's Mac feed takes a per-request nonce, never a persistent device id.
-pub fn query(tool: Tool, cancel: &AtomicBool) -> Result<Info, &'static str> {
-    if cancel.load(Ordering::Acquire) {
-        return Err(CANCELLED);
-    }
-    let meta = current(tool).ok_or(NOT_SUPPORTED)?;
-    if !meta.can_query {
-        return Err(NO_FEED);
-    }
+pub(crate) struct Context {
+    pub target: Target,
+    pub version: Option<String>,
+    pub request_id: Option<String>,
+}
+
+pub(crate) fn context(tool: Tool) -> Result<Context, &'static str> {
+    current(tool).ok_or(NOT_SUPPORTED)?;
     #[cfg(target_os = "macos")]
     let (arch, version, request_id) = {
         let (arch, version) =
@@ -78,6 +76,29 @@ pub fn query(tool: Tool, cancel: &AtomicBool) -> Result<Info, &'static str> {
     #[cfg(not(target_os = "macos"))]
     let (arch, version, request_id) = (std::env::consts::ARCH, None::<String>, None::<String>);
     let target = Target::new(tool, std::env::consts::OS, arch).ok_or(NOT_SUPPORTED)?;
+    Ok(Context {
+        target,
+        version,
+        request_id,
+    })
+}
+
+/// Called only on the background worker after an explicit user action.
+/// Claude's Mac feed takes a per-request nonce, never a persistent device id.
+pub fn query(tool: Tool, cancel: &AtomicBool) -> Result<Info, &'static str> {
+    if cancel.load(Ordering::Acquire) {
+        return Err(CANCELLED);
+    }
+    let meta = current(tool).ok_or(NOT_SUPPORTED)?;
+    if !meta.can_query {
+        return Err(NO_FEED);
+    }
+    let Context {
+        target,
+        version,
+        request_id,
+        ..
+    } = context(tool)?;
     let result = desktop_release(target, version.as_deref(), request_id.as_deref(), cancel);
     if cancel.load(Ordering::Acquire) {
         return Err(CANCELLED);
