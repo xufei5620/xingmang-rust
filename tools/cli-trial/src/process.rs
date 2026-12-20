@@ -43,7 +43,16 @@ const DIRS: &[(&str, &str)] = &[
     ("GEMINI_HOME", ".gemini"),
 ];
 
-pub(super) fn run(exe: &Path, home: &Path, work: &Path, tool: Tool) -> Result<(), &'static str> {
+pub(super) fn run(
+    exe: &Path,
+    home: &Path,
+    work: &Path,
+    tool: Tool,
+    current: &impl Fn() -> bool,
+) -> Result<(), &'static str> {
+    if !current() {
+        return Err("演练已取消。");
+    }
     let mut command = isolated_command(exe, home, work, tool)?;
     for &(_, subdir) in DIRS {
         fs::create_dir_all(home.join(subdir)).map_err(|_| "无法准备命令行验收临时目录")?;
@@ -57,9 +66,12 @@ pub(super) fn run(exe: &Path, home: &Path, work: &Path, tool: Tool) -> Result<()
         .stdout(stdout.try_clone().map_err(|_| OUTPUT_ERROR)?)
         .stderr(stderr.try_clone().map_err(|_| OUTPUT_ERROR)?);
     let start = Instant::now();
+    if !current() {
+        return Err("演练已取消。");
+    }
     let mut child = command.spawn().map_err(|_| "无法启动命令行配置验收")?;
     drop(command);
-    let code = supervise(&mut child, start, &stdout, &stderr)?;
+    let code = supervise(&mut child, start, &stdout, &stderr, current)?;
 
     stdout.rewind().map_err(|_| OUTPUT_ERROR)?;
     let mut bytes = Vec::new();
@@ -157,12 +169,19 @@ fn supervise(
     start: Instant,
     stdout: &File,
     stderr: &File,
+    current: &impl Fn() -> bool,
 ) -> Result<Option<i32>, &'static str> {
     loop {
         let Ok(status) = child.try_wait() else {
             stop(child)?;
             return Err("无法获取命令行验收退出状态");
         };
+        if !current() {
+            if status.is_none() {
+                stop(child)?;
+            }
+            return Err("登录状态变化或演练已取消。");
+        }
         let limits = stdout
             .metadata()
             .and_then(|out| stderr.metadata().map(|err| (out.len(), err.len())))

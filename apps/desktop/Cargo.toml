@@ -11,6 +11,7 @@ legacy-account = []
 ui-tests = ["dep:tempfile", "dep:png", "dep:image", "gpui/test-support", "gpui-kit/test-support"]
 
 [dependencies]
+xingmang-cli-trial = {path = "../../tools/cli-trial"}
 tempfile = { workspace = true, optional = true }
 xingmang-cli-config.workspace = true
 xingmang-distribution.workspace = true

@@ -136,6 +136,11 @@ impl Desk {
                     c.notify();
                     return false;
                 }
+                if s.manager.has_terminal() {
+                    s.notice = Some("请先退出星芒打开的终端，再关闭工作台");
+                    c.notify();
+                    return false;
+                }
                 if s.history.writing {
                     s.notice = Some("导出完成后再关闭工作台");
                     c.notify();

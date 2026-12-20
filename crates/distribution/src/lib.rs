@@ -29,6 +29,8 @@ use xingmang_tool_planner::Tool;
 type Result<T> = std::result::Result<T, &'static str>;
 
 mod install;
+pub mod launch;
+pub mod launch_args;
 mod slots;
 pub use install::{
     Completion, Setup, Stage, active_channel, check, check_for, install, install_with,
@@ -45,7 +47,7 @@ pub use sources::{BucketAccess, Origin};
 mod trial;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-pub use trial::Trial;
+pub use trial::{Trial, with_active};
 const CANCELLED: &str = "已取消，原安装保持不变。";
 fn running(cancel: &AtomicBool) -> Result<()> {
     if cancel.load(Ordering::Relaxed) {

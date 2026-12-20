@@ -1,6 +1,7 @@
 //! Bridge between the post-install decision and the isolated CLI profile transaction.
 //! Bind each verified write to the exact files and current account session.
 //! Unknown or changed profiles and unowned recovery sets are never claimed.
+pub mod launch;
 mod ownership;
 mod selection;
 pub use ownership::Ownership;

@@ -9,6 +9,7 @@
 pub mod preferences;
 mod recovery;
 pub mod standing_io;
+pub mod terminal;
 
 use super::{StorageError, install, local, stage};
 use sha2::{Digest, Sha256};
@@ -106,6 +107,7 @@ impl Profile {
 
 #[derive(Clone, Eq, PartialEq)]
 pub struct ConfigStore {
+    terminal: bool,
     base: PathBuf,
     kind: Profile,
 }
@@ -207,7 +209,10 @@ impl Snapshot {
     /// Both generations are checked before a Snapshot leaves the store.
     /// Some((None, None)) records that neither original file existed.
     pub fn saved_source(&self) -> Option<(Option<&str>, Option<&str>)> {
-        if self.owner.kind.tracks_source() && self.files[SOURCE_MARKER].is_some() {
+        if !self.owner.terminal
+            && self.owner.kind.tracks_source()
+            && self.files[SOURCE_MARKER].is_some()
+        {
             Some((self.text(SOURCE_MAIN), self.text(SOURCE_AUTH)))
         } else {
             None
@@ -288,7 +293,8 @@ fn read(path: &Path) -> Result<Option<Version>> {
 // v1 hashes exactly two slots for every legacy CLI, including the unused
 // auth slot. Only a generation containing source data switches to v2.
 fn manifest(kind: Profile, files: Contents<'_>) -> String {
-    let extended = kind.tracks_source() && files[OLD_METADATA..].iter().any(Option::is_some);
+    let extended =
+        kind != Profile::ClaudeDesktop && files[OLD_METADATA..].iter().any(Option::is_some);
     let count = if extended || kind == Profile::ClaudeDesktop {
         SLOTS
     } else {
@@ -393,10 +399,25 @@ impl Guard {
 
 impl ConfigStore {
     pub fn new(base: PathBuf, kind: Profile) -> Self {
-        Self { base, kind }
+        Self {
+            base,
+            kind,
+            terminal: false,
+        }
+    }
+
+    fn parent_dir(&self) -> PathBuf {
+        if self.terminal {
+            terminal::parent_dir(&self.base, self.kind)
+        } else {
+            self.base.join("profiles")
+        }
     }
 
     fn folder(&self) -> PathBuf {
+        if self.terminal {
+            return terminal::config_dir(&self.base, self.kind);
+        }
         self.base.join("profiles").join(self.kind.name())
     }
 
@@ -432,12 +453,15 @@ impl ConfigStore {
                 }
             }
         }
+        if self.terminal {
+            terminal::extend_paths(self, &mut paths);
+        }
         paths
     }
 
     fn paths(&self) -> [Option<PathBuf>; COUNT] {
         let mut paths = self.legacy_paths();
-        if self.kind.tracks_source() {
+        if !self.terminal && self.kind.tracks_source() {
             let folder = self.folder();
             for (first, root) in [(OLD_MAIN, folder.join(HISTORY)), (MAIN, folder)] {
                 paths[first + OLD_METADATA] = Some(root.join(SOURCE_MAIN_FILE));
@@ -478,7 +502,7 @@ impl ConfigStore {
     fn prepare_folders(&self, create: bool) -> Result<bool> {
         // The base must already exist. Never create a caller-supplied path.
         local::check_directory(&self.base).map_err(storage)?;
-        Ok(directory(&self.base.join("profiles"), create)? && directory(&self.folder(), create)?)
+        Ok(directory(&self.parent_dir(), create)? && directory(&self.folder(), create)?)
     }
 
     pub fn snapshot(&self) -> Result<Snapshot> {
@@ -518,8 +542,10 @@ impl ConfigStore {
             return Err(BAD_BACKUP);
         }
         let backup = snapshot.group(OLD_MAIN);
-        validate_source(self.kind, snapshot.group(MAIN))?;
-        validate_source(self.kind, backup)?;
+        if !self.terminal {
+            validate_source(self.kind, snapshot.group(MAIN))?;
+            validate_source(self.kind, backup)?;
+        }
         match snapshot.content(MANIFEST) {
             Some(bytes) if bytes == manifest(self.kind, backup).as_bytes() => {}
             None if backup.iter().all(Option::is_none) => {}
@@ -568,7 +594,10 @@ impl ConfigStore {
         if !current() || self != &expected.owner {
             return Err(CONFLICT);
         }
-        if !self.kind.tracks_source() || (auth.is_some() && self.kind != Profile::Codex) {
+        if self.terminal
+            || !self.kind.tracks_source()
+            || (auth.is_some() && self.kind != Profile::Codex)
+        {
             return Err("所选工具不支持此来源配置。");
         }
         let mut next = [

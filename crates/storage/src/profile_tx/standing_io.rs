@@ -52,7 +52,7 @@ pub struct Document {
     lock_id: Option<Identity>,
 }
 
-pub(super) fn directory_id(path: &Path) -> Result<Identity> {
+pub fn directory_id(path: &Path) -> Result<Identity> {
     local::check_directory(path).map_err(storage)?;
     #[cfg(unix)]
     {

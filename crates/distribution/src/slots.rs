@@ -91,6 +91,16 @@ impl<'a> Slots<'a> {
         Ok(decode(self.previous.as_deref())?.map(|id| self.tool.join(id)))
     }
 
+    pub(super) fn check_identity(&self, expected: &Path) -> Result<()> {
+        self.lock.check(self.root)?;
+        if tools::marker(&self.tool)? != self.previous
+            || self.previous()?.as_deref() != Some(expected)
+        {
+            return Err(BUSY);
+        }
+        tools::check_directory(expected)
+    }
+
     pub fn prepare(&mut self) -> Result<&Path> {
         self.lock.check(self.root)?;
         tools::check_directory(&self.tool)?;

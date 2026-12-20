@@ -74,6 +74,32 @@ impl Trial {
     }
 }
 
+/// The selected package has to remain the active installation from preview
+/// through the last signature check. It is always a pinned native entrypoint.
+/// The closure runs under the deployment lock but outside the profile lock.
+pub fn with_active<T>(
+    root: &Path,
+    tool: crate::Tool,
+    channel: crate::Channel,
+    stop: &std::sync::atomic::AtomicBool,
+    consume: impl FnOnce(&Path) -> crate::Result<T>,
+) -> crate::Result<T> {
+    let spec = crate::Spec::selected(tool, channel)?;
+    let slots = crate::slots::Slots::open(root, &spec)?;
+    let dir = slots.previous()?.ok_or("请先安装要打开的工具。")?;
+    let exe = crate::fingerprint::verify(&dir, &spec, stop)?;
+    let handle = tools::open_source(&exe)?;
+    slots.check_identity(&dir)?;
+    tools::same_file(&exe, &handle)?;
+    super::running(stop)?;
+    let result = consume(&exe)?;
+    // Do not turn a successful handoff into an apparent launch failure:
+    // a started process owns its lifetime from this point.
+    drop(handle);
+    drop(slots);
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

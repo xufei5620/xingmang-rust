@@ -8929,6 +8929,7 @@ dependencies = [
  "xingmang-canvas-core",
  "xingmang-canvas-ui",
  "xingmang-cli-config",
+ "xingmang-cli-trial",
  "xingmang-distribution",
  "xingmang-flow",
  "xingmang-install-core",

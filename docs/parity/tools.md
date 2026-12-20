@@ -105,7 +105,7 @@
 | --- | --- | --- | --- | --- |
 | TLS-076 | 启动前核对 | src/renderer-v2/features/tools/useToolLaunch.ts:118 | 从首页、托盘和快捷键打开前检查探测结果、安装和配置。尚未安装或检测失败给出相应原因，未连接引导配置，损坏文件优先给修复入口。 | 待迁移 |
 | TLS-077 | 等待账号同步 | src/renderer-v2/features/tools/useToolLaunch.ts:91 | 点击正在更换密钥的工具后仅该工具等待，关联成功重读配置并自动打开，失败或超过三分钟提示重试。期间切换账号则旧请求失效。 | 待迁移 |
-| TLS-078 | 工作目录选择 | electron/ipc/handlers/launch.ts:219 | 用户可选择目录或新建项目。首次自动创建失败则解释并弹出选择器，先前已创建但没打开成功时重用该目录。关闭选择器不启动。 | 待迁移 |
+| TLS-078 | 工作目录选择 | electron/ipc/handlers/launch.ts:219 | 用户可选择目录或新建项目。首次自动创建失败则解释并弹出选择器，先前已创建但没打开成功时重用该目录。关闭选择器不启动。 | 部分实现 |
 | TLS-079 | 新建目录回退 | electron/documents-fallback.test.ts:211 | 优先在文档目录新建项目。创建或试写因权限受阻时改在用户目录创建并告知位置，清掉本次生成的空目录。磁盘满时保留原错误，不悄悄换盘。 | 待迁移 |
 | TLS-080 | 记住目录 | src/renderer-v2/features/tools/useToolLaunch.ts:321 | 首页、托盘和数字快捷键使用相同的已选项目，可另选或新建。旧目录已删除时提示后回到选择器，macOS 访问受限时提示授权，不误报目录消失。 | 待迁移 |
 | TLS-081 | 敏感目录 | electron/workspace-guard.test.ts:204 | 选主目录、盘根、桌面、系统目录或工具配置目录时先说明影响，可新建、更换或继续。系统及工具配置目录每次确认且不记住，普通项目不重复询问。 | 部分实现 |
@@ -114,12 +114,12 @@
 | TLS-084 | 目录可写性 | electron/ipc/handlers/launch.ts:361 | Windows 在受保护目录试写遭拒时提供另选、新建或继续，取消后不报已打开。只读磁盘仍可打开并提示只读，探测超时不冒充权限错误。 | 待迁移 |
 | TLS-085 | 非 Windows 只读项目 | electron/provider-launch-service.ts:702 | macOS、Linux 的普通项目不可写时仍打开工具并在首页提示，试写后不遗留文件。敏感目录已提示过时不额外探写。 | 待迁移 |
 | TLS-086 | 工作区配置覆盖 | electron/workspace-config-overrides.test.ts:227 | 分别载入 Claude 项目或管理员设置、Codex 项目设置，提示可能覆盖当前账号的项及对应处理方式。仅记录字段名，不暴露字段值，不改项目设置。 | 部分实现 |
-| TLS-087 | 启动去重 | electron/system-service.test.ts:4278 | 相同工具、目录和模式连点只开一次，目录或模式变化不并为同一次。等待选择目录或排队时换账号，旧请求不得打开工具。 | 待迁移 |
-| TLS-088 | Windows 终端 | electron/provider-launch-service.ts:579 | 在含空格和特殊字符的目录打开已识别命令，目录按原值传递。提权时只使用可信命令与净化环境，终端保留彩色输出，未自定 Python 编码时使用 UTF-8。 | 待迁移 |
+| TLS-087 | 启动去重 | electron/system-service.test.ts:4278 | 相同工具、目录和模式连点只开一次，目录或模式变化不并为同一次。等待选择目录或排队时换账号，旧请求不得打开工具。 | 部分实现 |
+| TLS-088 | Windows 终端 | electron/provider-launch-service.ts:579 | 在含空格和特殊字符的目录打开已识别命令，目录按原值传递。提权时只使用可信命令与净化环境，终端保留彩色输出，未自定 Python 编码时使用 UTF-8。 | 部分实现 |
 | TLS-089 | macOS 终端 | electron/system-service.test.ts:4316 | 在 Terminal 中打开已核验的绝对命令和所选目录，JavaScript 工具可借助托管 Node，保留用户终端自己的 PATH。终端打开但命令未启动时报告实际失败。 | 待迁移 |
 | TLS-090 | Linux 终端 | electron/linux-terminal.test.ts:450 | 尝试桌面对应终端及系统备用终端，以一次性启动文件确实执行为成功条件。无法启动可换下一个，已派发但迟迟未执行时避免重复开窗并回收文件。 | 待迁移 |
-| TLS-091 | Claude 启动环境 | electron/system-service.test.ts:6909 | 使用星芒配置时排除继承的 Claude 密钥、目录和模型覆盖，切回官方账号时保留用户自己的设置。内部日志隐藏主目录和密钥。 | 待迁移 |
-| TLS-092 | Codex CLI 启动参数 | electron/tool-installation.test.ts:1420 | 对支持关闭后台服务的版本使用相应参数，旧版保持兼容，不向不支持的命令添加新参数。 | 待迁移 |
+| TLS-091 | Claude 启动环境 | electron/system-service.test.ts:6909 | 使用星芒配置时排除继承的 Claude 密钥、目录和模型覆盖，切回官方账号时保留用户自己的设置。内部日志隐藏主目录和密钥。 | 部分实现 |
+| TLS-092 | Codex CLI 启动参数 | electron/tool-installation.test.ts:1420 | 对支持关闭后台服务的版本使用相应参数，旧版保持兼容，不向不支持的命令添加新参数。 | 部分实现 |
 | TLS-093 | 使用时防休眠 | electron/cli-keep-awake.test.ts:32 | Claude Code 和 Grok 正在执行或等待权限时阻止自动休眠，允许屏幕熄灭。最后一项结束、超时或退出时释放，Codex 按自身机制运行。 | 待迁移 |
 
 ## 配置入口与账号切换
@@ -145,7 +145,7 @@
 | TLS-110 | 运行中实例 | electron/account-source-switch.test.ts:191 | 切换后按实际运行状态提示重开，Codex CLI 和桌面端分别列出。均关闭则不提示，运行状态无法读取时使用条件式提醒。 | 待迁移 |
 | TLS-111 | 官方额度 | electron/official-account-usage.test.ts:63 | Codex 使用 ChatGPT 登录时，两张卡可查看套餐和额度，并手动刷新。按实际窗口长度显示剩余百分比、重置时间及额外窗口，缺值不猜测、不展示原始凭据。 | 待迁移 |
 | TLS-112 | 模型切换 | src/renderer-v2/features/tools/model-filter.test.ts:48 | 从任一 Codex 卡切换模型服务，默认项排在当前密钥实测可用的其他厂商模型之前，排除不兼容项。仅有 GPT 或空列表时给出权限说明，不虚构候选。 | 部分实现 |
-| TLS-113 | 启动前模型检查 | electron/tool-model-check.test.ts:31 | 仅对当前账号配置检查模型，同一配置每天最多查一次，换账号、密钥或模型后立即重查。列表超时或为空仍可打开，旧账号的迟到结果不得改配置。 | 待迁移 |
+| TLS-113 | 启动前模型检查 | electron/tool-model-check.test.ts:31 | 仅对当前账号配置检查模型，同一配置每天最多查一次，换账号、密钥或模型后立即重查。列表超时或为空仍可打开，旧账号的迟到结果不得改配置。 | 部分实现 |
 | TLS-114 | 模型失效及更新 | electron/tool-model-check.test.ts:266 | 启动时仅对明确退役且账号已不提供的模型先备份再替换，Claude 优先同系列。普通缺失模型在打开前询问，用户自选模型不因默认版更新自动更换。 | 部分实现 |
 | TLS-115 | 菜单同步 | electron/config-files-picker-refresh.test.ts:56 | 可用模型改变后只更新星芒管理的 Claude 菜单及 Codex 模型目录。保留自定义菜单、路径、注释与手选默认值，文件并发变化时回滚本次目录写入。 | 待迁移 |
 

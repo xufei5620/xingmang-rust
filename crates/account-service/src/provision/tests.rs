@@ -679,3 +679,70 @@ fn manual_model_check_has_no_account_key_operations_and_cannot_be_reused_after_c
         .unwrap();
     assert!(!restored.has_main && !restored.has_auth);
 }
+
+#[test]
+fn launch_revalidates_every_linked_tool_and_revokes_old_logins() {
+    for site in [Xingmang, Legacy] {
+        for tool in [Tool::Claude, Tool::Codex, Tool::Grok, Tool::AntigravityCli] {
+            let dir = tempfile::tempdir().unwrap();
+            let base = dir.path();
+            let stop = AtomicBool::new(false);
+            let session = sample(site);
+            let permit = session.installation().unwrap();
+            let review = |generation| {
+                session
+                    .installation()
+                    .unwrap()
+                    .review_launch(base, tool, generation)
+            };
+            assert!(review(1).is_err());
+            assert!(
+                permit
+                    .link(base, request(&permit, tool), Line::Direct, &stop)
+                    .outcome
+                    .report
+                    .linked()
+            );
+            assert!(review(2).is_err());
+            let candidate = review(1).unwrap();
+            assert!(!candidate.online());
+            let granted = candidate.verify(&stop).unwrap();
+            assert_eq!(granted.tool(), tool);
+            assert!(!granted.online());
+            assert!(granted.matches(base));
+            assert!(granted.check().is_ok());
+            assert!(review(1).unwrap().verify(&AtomicBool::new(true)).is_err());
+            let pending = review(1).unwrap();
+            drop(session);
+            assert!(granted.check().is_err());
+            assert!(pending.verify(&stop).is_err());
+        }
+    }
+}
+#[test]
+fn handpicked_model_is_not_replaced_and_changes_after_review_are_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    let stop = AtomicBool::new(false);
+    let session = sample(Xingmang);
+    let permit = || session.installation().unwrap();
+    let choose = |id: &str| {
+        permit()
+            .key_menu(base, Tool::Codex, 7, Line::Primary, &stop)
+            .unwrap()
+            .choose(101, &stop)
+            .unwrap()
+            .confirm(id, &stop)
+            .unwrap()
+    };
+    choose("gpt-6-astra");
+    let review = || permit().review_launch(base, Tool::Codex, 7).unwrap();
+    let verified = review().verify(&stop).unwrap();
+    assert_eq!(verified.model(), "gpt-6-astra");
+    assert_eq!(verified.line(), Line::Primary);
+    let pending = review();
+    choose("gpt-6.3-astra");
+    assert!(verified.check().is_err());
+    assert!(pending.verify(&stop).is_err());
+    assert_eq!(review().model(), "gpt-6.3-astra");
+}

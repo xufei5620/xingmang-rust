@@ -34,7 +34,12 @@ struct Entry {
 }
 
 impl Ownership {
-    fn lookup(&self, scope: Scope, tool: Tool, files: &Snapshot) -> Option<(u64, Line, Origin)> {
+    pub(super) fn lookup(
+        &self,
+        scope: Scope,
+        tool: Tool,
+        files: &Snapshot,
+    ) -> Option<(u64, Line, Origin)> {
         let pin = files.pin();
         self.0
             .lock()

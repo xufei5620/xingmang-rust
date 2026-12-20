@@ -1,11 +1,13 @@
 //! Explicit key and model selection. Listing reads public metadata only.
 //! Resolve exactly one account record on selection and again on confirmation.
 //! Only a manually supplied key can live in an unfinished model menu.
+mod launch;
 use super::{
     Attempt, Call, Client, Installation, Inventory, ManagedSession, Material, Op, Row, Tool,
     model_choices::{self, ModelChoices},
     now, protocol,
 };
+pub use launch::{LaunchReview, VerifiedLaunch};
 use std::{
     path::Path,
     sync::atomic::{AtomicBool, Ordering},

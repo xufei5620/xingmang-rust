@@ -575,7 +575,31 @@ impl Desk {
                                 .child("移除预览程序"),
                             ),
                     )
-                    .child(small("仅检查预览程序的版本，不会调用模型。"));
+                    .child(
+                        row()
+                            .gap(px(9.))
+                            .child(control(
+                                interactive("cli-launch", Self::request_cli, cx),
+                                I::ArrowRight,
+                                if m.running_cli() {
+                                    "终端运行中"
+                                } else if self.account.connected() {
+                                    "打开终端"
+                                } else {
+                                    "本机试运行"
+                                },
+                                false,
+                            ))
+                            .child(
+                                small(if self.account.connected() {
+                                    "选择项目后确认打开"
+                                } else {
+                                    "用本机模拟回答检查配置"
+                                })
+                                .flex_1()
+                                .min_w_0(),
+                            ),
+                    );
                 if let Some(origin) = m.last_source {
                     card = card.child(
                         small(format!("本次安装来源 · {}", origin.label())).text_color(rgb(MINT)),
@@ -937,6 +961,8 @@ impl Desk {
         let m = &self.manager;
         let t = m.tool;
         let (label, detail, note, button) = match choice {
+            Pending::Launch(review) => return review.render(t, cx),
+            Pending::Answer(result) => return launch::answer(t, result, cx),
             Pending::Notes(form) => return form.render(cx),
             Pending::NoteReview(plan) => return instructions::preview(plan, cx),
             Pending::NoteResults(results) => return instructions::results(results, cx),
@@ -1146,7 +1172,14 @@ impl Desk {
         let stage = job.progress.lock().map(|s| *s).unwrap_or(Stage::Preparing);
         let caption = match job.status {
             Activity::Query => "核对密钥和可用型号",
-            Activity::Pick => "等待选择本地文件",
+            Activity::Pick => "等待选择文件或项目",
+            Activity::Launch => {
+                if self.account.connected() {
+                    "核对账号与配置，准备终端"
+                } else {
+                    "正在用本机模拟服务试运行"
+                }
+            }
             Activity::Associate => "复检程序、核对分组与可用型号",
             Activity::Install => stage_label(stage, job.local),
             Activity::Check => "复检程序文件、签名和版本",
@@ -1192,6 +1225,7 @@ impl Desk {
         if matches!(
             job.status,
             Activity::Query
+                | Activity::Launch
                 | Activity::Install
                 | Activity::Check
                 | Activity::RemovePreview

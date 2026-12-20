@@ -6,7 +6,7 @@ use crate::probe::draw;
 use std::io::Error;
 
 async fn settled(desk: &Entity<Desk>, cx: &mut AsyncApp) -> gpui::Result<()> {
-    for _ in 0..3000 {
+    for _ in 0..5000 {
         if !cx.update(|c| desk.read(c).manager.busy()) {
             return Ok(());
         }
@@ -540,6 +540,56 @@ pub(in crate::desk) async fn exercise(
                     "local archive selected, no network fallback",
                 )?;
                 report.capture(&format!("tools-installed-{tool:?}"), w, c)?;
+                if wide {
+                    click(285., 730., w, c);
+                } else {
+                    desk.update(c, |s, c| s.request_cli(w, c));
+                }
+                Ok(())
+            })??;
+            settled(desk, cx).await?;
+            main.update(cx, |_, w, c| -> gpui::Result<()> {
+                let m = &desk.read(c).manager;
+                if let Some((msg, true)) = m.status {
+                    return Err(Error::other(msg).into());
+                }
+                report.test(
+                    matches!(m.pending, Some(Pending::Launch(_))) && !m.has_terminal(),
+                    &format!("{tool:?} prompts before reading models or running the installed CLI"),
+                )?;
+                report.capture(&format!("tools-run-{tool:?}"), w, c)?;
+                if wide {
+                    click(285., 418., w, c);
+                } else {
+                    desk.update(c, |s, c| s.approve_tool(w, c));
+                }
+                Ok(())
+            })??;
+            settled(desk, cx).await?;
+            main.update(cx, |_, w, c| -> gpui::Result<()> {
+                let m = &desk.read(c).manager;
+                if let Some((msg, true)) = m.status {
+                    return Err(Error::other(msg).into());
+                }
+                let Some(Pending::Answer(result)) = &m.pending else {
+                    return Err(Error::other("no trial answer").into());
+                };
+                report.test(
+                    result.version == package.version
+                        && !result.model.is_empty()
+                        && result.http + result.websocket > 0
+                        && !m.has_terminal(),
+                    &format!(
+                        "{tool:?} installed profile matched {} · {} HTTP / {} WebSocket",
+                        result.model, result.http, result.websocket
+                    ),
+                )?;
+                report.capture(&format!("tools-answer-{tool:?}"), w, c)?;
+                if wide {
+                    click(268., 422., w, c);
+                } else {
+                    desk.update(c, |s, c| s.dismiss_tool(w, c));
+                }
                 desk.update(c, |s, c| s.request_association(w, c));
                 report.test(
                     matches!(desk.read(c).manager.pending, Some(Pending::Associate(_))),
@@ -572,7 +622,7 @@ pub(in crate::desk) async fn exercise(
                 Ok(())
             })??;
             settled(desk, cx).await?;
-            main.update(cx, |_, w, c| -> gpui::Result<()> {
+            main.update(cx, |_, _, c| -> gpui::Result<()> {
                 if realm() == Realm::Xingmang {
                     let state = &desk.read(c).manager;
                     report.test(
@@ -582,9 +632,12 @@ pub(in crate::desk) async fn exercise(
                         &format!("{tool:?} switches relay line on its owned settings only"),
                     )?;
                 }
-                desk.update(c, |s, c| s.work_on_tool(Work::ReviewRemoval, w, c));
                 Ok(())
             })??;
+            changed_model(main, desk, report, tool, cx).await?;
+            main.update(cx, |_, w, c| {
+                desk.update(c, |s, c| s.work_on_tool(Work::ReviewRemoval, w, c))
+            })?;
             settled(desk, cx).await?;
             main.update(cx,|_,w,c|->gpui::Result<()>{
                 let m=&desk.read(c).manager;
@@ -635,5 +688,78 @@ pub(in crate::desk) async fn exercise(
         !private.exists(),
         "temporary program files and profiles removed",
     )?;
+    Ok(())
+}
+
+async fn changed_model(
+    main: AnyWindowHandle,
+    desk: &Entity<Desk>,
+    report: &mut Report<'_>,
+    tool: Tool,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let target = match tool {
+        Tool::Codex => "gpt-6-astra",
+        Tool::Claude => "claude-sonnet-5",
+        _ => return Ok(()),
+    };
+    main.update(cx, |_, w, c| desk.update(c, |s, c| s.open_choices(w, c)))?;
+    settled(desk, cx).await?;
+    main.update(cx, |_, w, c| -> gpui::Result<()> {
+        let Some(Pending::Picker(picker::Dialog::Keys(keys, _))) = &desk.read(c).manager.pending
+        else {
+            return Err(Error::other("expected installed key menu").into());
+        };
+        let index = keys
+            .keys()
+            .iter()
+            .position(|k| Some(k.id()) == keys.current())
+            .ok_or_else(|| Error::other("missing active key"))?;
+        desk.update(c, |s, c| s.pick_from_menu(index, w, c));
+        Ok(())
+    })??;
+    settled(desk, cx).await?;
+    main.update(cx, |_, w, c| -> gpui::Result<()> {
+        let Some(Pending::Picker(picker::Dialog::Models(menu, _))) = &desk.read(c).manager.pending
+        else {
+            return Err(Error::other("expected installed model menu").into());
+        };
+        let index = menu
+            .ids()
+            .iter()
+            .position(|id| id == target)
+            .ok_or_else(|| Error::other("alternate model missing"))?;
+        desk.update(c, |s, c| s.pick_from_menu(index, w, c));
+        report.test(
+            matches!(&desk.read(c).manager.pending,Some(Pending::Choose(p)) if p.id==target),
+            &format!("{tool:?} asks to replace installed default with {target}"),
+        )?;
+        desk.update(c, |s, c| s.approve_tool(w, c));
+        Ok(())
+    })??;
+    settled(desk, cx).await?;
+    main.update(cx, |_, w, c| desk.update(c, |s, c| s.request_cli(w, c)))?;
+    settled(desk, cx).await?;
+    main.update(cx, |_, w, c| -> gpui::Result<()> {
+        let m = &desk.read(c).manager;
+        if let Some((msg, true)) = m.status {
+            return Err(Error::other(msg).into());
+        }
+        report.test(
+            matches!(m.pending, Some(Pending::Launch(_))),
+            "new launch requires a second approval after switching model",
+        )?;
+        desk.update(c, |s, c| s.approve_tool(w, c));
+        Ok(())
+    })??;
+    settled(desk, cx).await?;
+    main.update(cx,|_,w,c|->gpui::Result<()>{
+        let m=&desk.read(c).manager;
+        if let Some((msg,true))=m.status{return Err(Error::other(msg).into());}
+        report.test(matches!(&m.pending,Some(Pending::Answer(r)) if r.model==target && r.http+r.websocket>0), &format!("{tool:?} signed CLI requested selected model {target}"))?;
+        report.capture(&format!("tools-alternate-answer-{tool:?}"),w,c)?;
+        desk.update(c,|s,c|s.dismiss_tool(w,c));
+        Ok(())
+    })??;
     Ok(())
 }

@@ -1,6 +1,7 @@
 //! Isolated native CLI preview. All file and network work is explicit.
 mod install;
 mod instructions;
+mod launch;
 mod picker;
 #[cfg(feature = "ui-tests")]
 pub(super) mod proof;
@@ -103,6 +104,8 @@ fn default_path() -> Option<PathBuf> {
 }
 
 enum Pending {
+    Launch(Box<launch::Review>),
+    Answer(xingmang_cli_trial::Receipt),
     Notes(Box<instructions::Form>),
     NoteReview(Box<profiles::instructions::Review>),
     NoteResults(Box<profiles::instructions::Results>),
@@ -118,6 +121,7 @@ enum Pending {
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Activity {
+    Launch,
     Query,
     Pick,
     Remove,
@@ -202,6 +206,7 @@ pub(super) struct Manager {
     mode: ProfileMode,
     international: bool,
     finished: Vec<(Tool, Completion)>,
+    sessions: Vec<(Tool, distribution::launch::Session)>,
     summary: Option<Summary>,
     active: Option<Active>,
     pending: Option<Pending>,
@@ -223,6 +228,7 @@ impl Manager {
             mode: ProfileMode::Account,
             international: false,
             finished: Vec::new(),
+            sessions: Vec::new(),
             summary: None,
             active: None,
             pending: None,
@@ -287,6 +293,8 @@ impl Manager {
 }
 
 enum Work {
+    ReviewLaunch(Box<launch::Query>),
+    Launch(Box<launch::Review>),
     PlatformCheck(xingmang_account_service::Client, Zeroizing<String>, bool),
     PlatformSave(
         xingmang_account_service::Client,
@@ -318,6 +326,7 @@ enum Work {
 }
 
 enum Receipt {
+    Running(distribution::launch::Session),
     Verified(&'static str),
     EditNotes(Box<profiles::instructions::Editor>),
     Installed(Completion, Channel),
@@ -330,6 +339,8 @@ enum Receipt {
 impl Work {
     fn activity(&self) -> Activity {
         match self {
+            Work::ReviewLaunch(_) => Activity::Preview,
+            Work::Launch(_) => Activity::Launch,
             Work::OpenNotes | Work::ReviewNotes(..) | Work::PreviewOfficial => Activity::Preview,
             Work::SaveNotes(..) => Activity::Commit,
             Work::Return(..) => Activity::Commit,
@@ -426,6 +437,8 @@ impl Work {
                     "已恢复接入前的来源或默认设置。请重开工具，按需要完成官方登录。",
                 )
             }),
+            Work::ReviewLaunch(item) => item.review(root, tool, stop),
+            Work::Launch(item) => item.run(root, tool, stop),
             Work::Query(q) => q.run(root, tool, stop),
             Work::Choose(choice) => choice.apply(stop),
             Work::Install(job) => job.run(root, tool, stop, stats),
@@ -548,6 +561,12 @@ impl Desk {
                 }
                 m.mark(error, true);
             }
+            Ok(Receipt::Running(session)) => {
+                let tool = m.tool;
+                self.wait_terminal(tool, session, w, cx);
+                cx.notify();
+                return;
+            }
             Ok(Receipt::Verified(result)) => m.mark(result, false),
             Ok(Receipt::EditNotes(editor)) => {
                 if self.nav.page() == Page::Manage {
@@ -627,6 +646,11 @@ impl Desk {
             return;
         };
         let activity = job.activity();
+        if self.manager.blocks_running(activity) {
+            self.manager.mark(launch::RUNNING, true);
+            cx.notify();
+            return;
+        }
         let tag = self.manager.start(activity);
         let live = self.manager.active.as_mut().unwrap();
         live.local = matches!(&job, Work::Install(job) if job.path.is_some());
@@ -801,7 +825,8 @@ impl Desk {
                 }
             },
             Pending::NoteReview(plan) => Work::SaveNotes(plan),
-            Pending::NoteResults(_) => {
+            Pending::Launch(item) => Work::Launch(item),
+            Pending::Answer(_) | Pending::NoteResults(_) => {
                 self.dismiss_tool(w, cx);
                 return;
             }

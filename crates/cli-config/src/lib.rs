@@ -23,6 +23,7 @@ mod route_change;
 pub mod standing;
 pub mod standing_store;
 mod workbuddy;
+pub mod workspace_plan;
 
 use std::path::Path;
 use xingmang_account_core::Realm;

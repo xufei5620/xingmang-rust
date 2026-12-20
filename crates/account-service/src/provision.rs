@@ -30,7 +30,7 @@ use xingmang_install_core::Tool;
 mod decode;
 mod picker;
 mod protocol;
-pub use picker::{KeyMenu, ModelMenu};
+pub use picker::{KeyMenu, LaunchReview, ModelMenu, VerifiedLaunch};
 pub(crate) use protocol::Op;
 #[cfg(test)]
 mod tests;

@@ -119,6 +119,9 @@ pub(super) struct Response {
 }
 
 pub(super) trait Exchange: Send + Sync {
+    fn online(&self) -> bool {
+        false
+    }
     fn deepseek_models(&self, _key: &str) -> Result<Response, Failure> {
         Err(Failure::Offline)
     }
@@ -231,6 +234,9 @@ mod tls {
     }
 
     impl Exchange for Https {
+        fn online(&self) -> bool {
+            true
+        }
         fn deepseek_models(&self, key: &str) -> Result<Response, Failure> {
             crate::deepseek::request(key)
         }
