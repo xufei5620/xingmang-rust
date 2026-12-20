@@ -2,7 +2,7 @@
 //! Repeated, deleted and stale indices are ignored. Empty operations leave
 //! selection, content ID and both history stacks intact.
 use super::{Board, DocumentError, Edit, MAX_HISTORY_BYTES, MAX_LINKS, MAX_NODES, Node, document};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::{fmt, mem};
 use xingmang_media::Picture;
@@ -167,7 +167,7 @@ fn check_budget(bytes: usize) -> Result<(), DocumentError> {
 }
 
 impl Board {
-    fn batch_ids(&self, ids: &[usize]) -> Vec<usize> {
+    pub(super) fn batch_ids(&self, ids: &[usize]) -> Vec<usize> {
         let mut seen = vec![false; self.nodes.len()];
         let mut live = Vec::with_capacity(ids.len().min(self.nodes.len()));
         for &id in ids {
@@ -213,8 +213,9 @@ impl Board {
         dx: f64,
         dy: f64,
     ) -> Result<bool, DocumentError> {
-        let positions = self
-            .batch_ids(ids)
+        let ids = self.expanded_ids(ids)?;
+        self.check_unlocked(&ids)?;
+        let positions = ids
             .into_iter()
             .map(|i| {
                 let n = &self.nodes[i];
@@ -227,17 +228,18 @@ impl Board {
     pub fn try_arrange(&mut self, ids: &[usize], op: Arrangement) -> Result<bool, DocumentError> {
         use Arrangement::*;
         let mut ids = self.batch_ids(ids);
+        let geometry = layout::Geometry::new(self, &mut ids)?;
         if ids.len() < 2 {
             return Ok(false);
         }
         let mut positions = Vec::with_capacity(ids.len());
         let horizontal = matches!(op, Left | Right | CenterX | DistributeX);
         let axis = |i: usize| {
-            let n = &self.nodes[i];
+            let n = &geometry.bounds[i];
             if horizontal { (n.x, n.w) } else { (n.y, n.h) }
         };
         let place = |i: usize, value: f64| {
-            let n = &self.nodes[i];
+            let n = &geometry.bounds[i];
             if horizontal {
                 (i, value, n.y)
             } else {
@@ -249,13 +251,20 @@ impl Board {
                 return Ok(false);
             }
             ids.sort_by(|&a, &b| axis(a).0.total_cmp(&axis(b).0));
-            let (start, _) = axis(ids[0]);
-            let (end, last_size) = axis(ids[ids.len() - 1]);
-            let occupied: f64 = ids.iter().map(|&i| axis(i).1).sum();
-            let gap = (end + last_size - start - occupied) / (ids.len() - 1) as f64;
-            let mut cursor = start;
-            for (slot, &i) in ids.iter().enumerate() {
-                if slot > 0 && slot + 1 < ids.len() {
+            // Each locked item is another fixed endpoint. Space the movable
+            // spans on either side separately so they cannot drift past it.
+            let mut left = 0;
+            for right in 1..ids.len() {
+                if right + 1 != ids.len() && !geometry.fixed[ids[right]] {
+                    continue;
+                }
+                let span = &ids[left..=right];
+                let (start, first_size) = axis(ids[left]);
+                let (end, last_size) = axis(ids[right]);
+                let occupied: f64 = span.iter().map(|&i| axis(i).1).sum();
+                let gap = (end + last_size - start - occupied) / (right - left) as f64;
+                let mut cursor = start + (first_size + gap);
+                for &i in &ids[left + 1..right] {
                     // Match Math.round on the old canvas, including negative halves.
                     let lower = cursor.floor();
                     let rounded = if cursor - lower >= 0.5 {
@@ -264,8 +273,9 @@ impl Board {
                         lower
                     };
                     positions.push(place(i, rounded));
+                    cursor += axis(i).1 + gap;
                 }
-                cursor += axis(i).1 + gap;
+                left = right;
             }
         } else {
             let (mut start, mut end) = (f64::INFINITY, f64::NEG_INFINITY);
@@ -286,13 +296,31 @@ impl Board {
                 positions.push(place(i, value));
             }
         }
-        self.move_batch(positions)
+        self.move_batch(geometry.expand(self, positions))
     }
 
     pub fn try_remove_set(&mut self, ids: &[usize]) -> Result<bool, DocumentError> {
-        let ids = self.batch_ids(ids);
+        let ids = self.expanded_ids(ids)?;
         if ids.is_empty() {
             return Ok(false);
+        }
+        // Removing either endpoint also removes the wire. Protect incident
+        // links even when the locked endpoint is outside the selection.
+        let flags = self.inherited_flags();
+        let mut removed = vec![false; self.nodes.len()];
+        for &i in &ids {
+            if flags[i].0 {
+                return Err(DocumentError::Locked(i));
+            }
+            removed[i] = true;
+        }
+        for (a, b) in self.visible_links() {
+            if removed[a] && flags[b].0 {
+                return Err(DocumentError::Locked(b));
+            }
+            if removed[b] && flags[a].0 {
+                return Err(DocumentError::Locked(a));
+            }
         }
         let bytes = ids.len() * size_of::<(usize, Node)>()
             + ids
@@ -333,7 +361,7 @@ impl Board {
     }
 
     fn capture(&self, ids: &[usize], mode: Capture) -> Result<Option<Contents>, DocumentError> {
-        let ids = self.batch_ids(ids);
+        let ids = self.expanded_ids(ids)?;
         if ids.is_empty() {
             return Ok(None);
         }
@@ -341,6 +369,7 @@ impl Board {
             return Err(DocumentError::TooManyNodes);
         }
         let mut index = vec![None; self.nodes.len()];
+        let tree = self.groups()?;
         let mut history_bytes = ids.len() * size_of::<Node>();
         let mut pictures = BTreeMap::new();
         for (slot, &i) in ids.iter().enumerate() {
@@ -371,7 +400,12 @@ impl Board {
             };
             let source = match index.get(a) {
                 Some(Some(local)) => offset + local,
-                Some(None) if mode == Capture::DuplicateWithInputs && self.visible(a) => a,
+                Some(None) if mode == Capture::DuplicateWithInputs && self.visible(a) => {
+                    if tree.flags(&self.nodes[a]).0 {
+                        return Err(DocumentError::Locked(a));
+                    }
+                    a
+                }
                 _ => continue,
             };
             if links.len() == MAX_LINKS {
@@ -384,7 +418,24 @@ impl Board {
             self.check_insert_capacity(ids.len(), links.len(), history_bytes)?;
         }
         // No large strings are cloned before checking duplicate/undo capacity.
-        let nodes = ids.into_iter().map(|i| self.nodes[i].clone()).collect();
+        let mut nodes = Vec::with_capacity(ids.len());
+        for i in ids {
+            let original = &self.nodes[i];
+            let mut copy = original.clone();
+            if let Some((parent, _)) = tree.ancestors(original).next()
+                && index[parent].is_none()
+            {
+                if mode == Capture::Clipboard {
+                    // A clipboard must never acquire an unrelated parent
+                    // with the same numeric ID on another board.
+                    copy.parent_group = None;
+                    (copy.locked, copy.disabled) = tree.flags(original);
+                } else if tree.flags(&self.nodes[parent]).0 {
+                    return Err(DocumentError::Locked(parent));
+                }
+            }
+            nodes.push(copy);
+        }
         let primary = self
             .selection
             .and_then(|i| index.get(i).copied().flatten())
@@ -457,7 +508,30 @@ impl Board {
         dx: f64,
         dy: f64,
     ) -> Result<Vec<usize>, DocumentError> {
+        // Assign all IDs before rewriting any parents: a child can precede
+        // its header, and imported u32 IDs need not be small or contiguous.
+        let mut remap = HashMap::new();
+        if data.nodes.iter().any(|n| n.group_id.is_some()) {
+            let occupied: HashSet<_> = self
+                .visible_nodes()
+                .filter_map(|(_, n)| n.group_id)
+                .collect();
+            let mut next = 1;
+            for id in data.nodes.iter().filter_map(|n| n.group_id) {
+                while occupied.contains(&next) {
+                    next += 1;
+                }
+                remap.insert(id, next);
+                next += 1;
+            }
+        }
         for node in &mut data.nodes {
+            if let Some(id) = node.group_id {
+                node.group_id = Some(remap[&id]);
+            }
+            if let Some(parent) = node.parent_group.and_then(|id| remap.get(&id)) {
+                node.parent_group = Some(*parent);
+            }
             node.x += dx;
             node.y += dy;
         }

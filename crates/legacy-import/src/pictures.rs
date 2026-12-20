@@ -1,7 +1,7 @@
 //! A desktop v1 package carries images inline. Only a node's explicit
 //! image result binds to an original. Do not infer one from adjacent assets,
 //! candidate order, local URLs, settings, or another node's links.
-use crate::format::OldNode;
+use crate::format::{OldNode, valid_asset_id};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use std::collections::HashMap;
@@ -28,13 +28,6 @@ struct Payload<'a> {
     encoded: &'a str,
     mime: &'a str,
     digest: &'a str,
-}
-
-fn valid_asset_id(id: &str) -> bool {
-    id.len() == 43
-        && id
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
 }
 
 fn field(value: Option<&RawValue>) -> Option<&str> {

@@ -18,6 +18,7 @@ mod dialogs;
 pub(crate) mod find;
 mod group;
 mod inspect;
+pub(crate) mod outline;
 mod projects;
 mod tools;
 
@@ -300,6 +301,15 @@ impl Studio {
                     false,
                 ))
             })
+            .when(height >= 635., |d| {
+                d.child(button(
+                    "outline",
+                    I::ListTree,
+                    "资源树  Ctrl + E",
+                    Cmd::File(FileCmd::Outline),
+                    false,
+                ))
+            })
             .child(gap())
             .child(button(
                 "inspect",
@@ -366,7 +376,11 @@ impl Studio {
                                 .text_size(px(12.))
                                 .text_color(rgb(n.kind.color()))
                                 .child(dot(n.kind.color(), 6.))
-                                .child(n.kind.label()),
+                                .child(if n.group_id.is_some() {
+                                    "分组"
+                                } else {
+                                    n.kind.label()
+                                }),
                         )
                     }),
             );
@@ -382,6 +396,9 @@ impl Studio {
                     .child(small("点击卡片查看属性，或使用左侧工具添加节点。")),
             );
         };
+        if self.selected_locked() {
+            return panel.child(self.readonly_node(item, pad, iw, cx));
+        }
         let value = self.editor.read(cx).value();
         let len = value.trim().len();
         let ok = (1..=crate::board::MAX_NAME_BYTES).contains(&len)
@@ -443,7 +460,7 @@ impl Studio {
                 )
             })
             .child(rule());
-        if item.kind == Kind::Prompt || !item.text.is_empty() {
+        if (item.kind == Kind::Prompt && item.group_id.is_none()) || !item.text.is_empty() {
             let text_field = Styled::h(
                 Textarea::new(&self.body)
                     .aria_label("节点正文")
@@ -665,7 +682,8 @@ impl Studio {
                     .child(row().gap(px(7.)).children(thumbs)),
             );
         }
-        if height >= 780. {
+        body = body.child(self.organize(cx));
+        if height >= 780. && item.group_id.is_none() {
             let id = self.board.selection.unwrap_or(0);
             let n_in = self
                 .board
@@ -1174,6 +1192,9 @@ impl Studio {
                 ("选择  /  平移工具", "V  /  H"),
                 ("添加文本  /  图像", "T  /  I"),
                 ("查找节点  /  快速添加", "Ctrl + F  /  Ctrl + K"),
+                ("打开资源树", "Ctrl + E"),
+                ("成组  /  解组", "Ctrl + G  /  Ctrl + Shift + G"),
+                ("锁定  /  解锁", "Ctrl + Shift + L"),
                 ("框选  /  增减选择", "左键拖动  /  Shift + 单击"),
                 ("平移画布", "右键拖动  /  按住空格拖动"),
                 ("全选  /  复制  /  粘贴", "Ctrl + A  /  C  /  V"),

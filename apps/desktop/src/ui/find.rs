@@ -195,6 +195,7 @@ impl Studio {
                 let node = self.board.nodes.get(hit.index).filter(|n| !n.hidden)?;
                 let detail = match hit.body_at {
                     Some(at) => excerpt(&node.text, at, &list.query),
+                    None if node.group_id.is_some() => format!("分组  ·  #{}", hit.index + 1),
                     None => format!("{}节点  ·  #{}", node.kind.label(), hit.index + 1),
                 };
                 (node.kind, node.name.clone(), detail)

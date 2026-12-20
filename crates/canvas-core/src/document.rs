@@ -1,7 +1,8 @@
 //! The file boundary deliberately excludes window size, revision, demo settings,
 //! undo history and deleted nodes. Links and selection use zero-based file indices.
+use super::groups::Groups;
 use super::pictures::{picture_node, valid_media_id};
-use super::{Board, MAX_PICTURE_BYTES, MAX_PICTURES, Node, PALETTES};
+use super::{Board, Kind, MAX_PICTURE_BYTES, MAX_PICTURES, Node, PALETTES};
 use serde::de::{SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -13,6 +14,7 @@ use xingmang_media::Picture;
 const SCHEMA: &str = "xingmang.canvas";
 const VERSION: u32 = 1;
 const PICTURE_VERSION: u32 = 2;
+const GROUP_VERSION: u32 = 3;
 pub const MAX_DOCUMENT_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_NODES: usize = 20_000;
 pub const MAX_LINKS: usize = 100_000;
@@ -45,6 +47,12 @@ pub enum DocumentError {
     TooManyPictures,
     PictureBytes,
     HistoryBytes,
+    GroupVersion,
+    Group(usize),
+    GroupDepth,
+    GroupSelection,
+    GroupLayout,
+    Locked(usize),
 }
 
 impl fmt::Display for DocumentError {
@@ -74,6 +82,20 @@ impl fmt::Display for DocumentError {
             Self::TooManyPictures => write!(f, "画布最多支持 {MAX_PICTURES} 张不同的图片"),
             Self::PictureBytes => write!(f, "画布内的原图总大小不能超过 20 MiB"),
             Self::HistoryBytes => write!(f, "本次操作需要的撤销空间超过 8 MiB，请分批处理"),
+            Self::GroupVersion => write!(f, "画布版本与分组、锁定或禁用标记不匹配"),
+            Self::Group(i) => write!(
+                f,
+                "第 {} 个节点的分组无效，组标题不能连接或作为普通节点编辑",
+                i + 1
+            ),
+            Self::GroupDepth => write!(
+                f,
+                "分组不能嵌套超过 {} 层或形成循环",
+                super::MAX_GROUP_DEPTH
+            ),
+            Self::GroupSelection => write!(f, "请选择同一层级中的节点成组，或选择一个组标题解组"),
+            Self::GroupLayout => write!(f, "请先选中组内节点进行布局，或解组后再试"),
+            Self::Locked(i) => write!(f, "请先解锁第 {} 个节点或其父组", i + 1),
         }
     }
 }
@@ -116,6 +138,58 @@ struct Camera {
     x: f64,
     y: f64,
     z: f64,
+}
+
+// Preserve field presence until we know the document version. A legacy file
+// cannot smuggle even explicit false/null v3 fields past the version check.
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct FileNode {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    name: String,
+    text: String,
+    kind: Kind,
+    art: usize,
+    #[serde(default)]
+    missing_media: bool,
+    media_id: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    group_id: Option<Option<u32>>,
+    #[serde(default, deserialize_with = "present")]
+    parent_group: Option<Option<u32>>,
+    #[serde(default, deserialize_with = "present")]
+    locked: Option<bool>,
+    #[serde(default, deserialize_with = "present")]
+    disabled: Option<bool>,
+}
+
+impl From<FileNode> for Node {
+    fn from(n: FileNode) -> Self {
+        Self {
+            x: n.x,
+            y: n.y,
+            w: n.w,
+            h: n.h,
+            name: n.name,
+            text: n.text,
+            kind: n.kind,
+            art: n.art,
+            missing_media: n.missing_media,
+            media_id: n.media_id,
+            group_id: n.group_id.flatten(),
+            parent_group: n.parent_group.flatten(),
+            locked: n.locked.unwrap_or(false),
+            disabled: n.disabled.unwrap_or(false),
+            hidden: false,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -189,7 +263,7 @@ impl<N> Document<N> {
         if self.schema != SCHEMA {
             return Err(DocumentError::Schema);
         }
-        if !matches!(self.version, VERSION | PICTURE_VERSION) {
+        if !matches!(self.version, VERSION | PICTURE_VERSION | GROUP_VERSION) {
             return Err(DocumentError::Version(self.version));
         }
         if !valid_position(self.view.x, self.view.y) || !(0.01..=2.5).contains(&self.view.z) {
@@ -316,6 +390,15 @@ impl Board {
         writer: impl Write,
     ) -> Result<(), DocumentError> {
         doc.check_graph()?;
+        if doc
+            .nodes
+            .0
+            .iter()
+            .any(|n| n.group_id.is_some() || n.parent_group.is_some() || n.locked || n.disabled)
+        {
+            doc.version = GROUP_VERSION;
+            check_groups(&doc.nodes.0, &doc.links.0)?;
+        }
         let ids = picture_ids(doc.nodes.0.iter().copied())?;
         let mut raw_bytes = 0;
         let mut remaining = MAX_DOCUMENT_BYTES;
@@ -362,7 +445,7 @@ impl Board {
             });
         }
         if !pictures.is_empty() {
-            doc.version = PICTURE_VERSION;
+            doc.version = doc.version.max(PICTURE_VERSION);
             doc.pictures = Some(Items(pictures));
         }
         serde_json::to_writer(Output { writer, remaining }, &doc)
@@ -378,7 +461,7 @@ impl Board {
         let mut upper = 512 + (self.links.len() + 1) * 16;
         for n in self.nodes.iter().chain(added) {
             if !n.hidden {
-                upper += 384 + 6 * (n.name.len() + n.text.len());
+                upper += 512 + 6 * (n.name.len() + n.text.len());
             }
         }
         for p in self.pictures().chain(picture) {
@@ -440,6 +523,10 @@ impl Board {
         self.write_document(self.document(|n| n), WriteMode::Measure(None), io::sink())
     }
 
+    pub(super) fn check_group_change(&self) -> Result<(), DocumentError> {
+        self.write_document(self.document(|n| n), WriteMode::Measure(None), io::sink())
+    }
+
     pub(super) fn check_fragment(
         &self,
         nodes: &[Node],
@@ -474,6 +561,9 @@ impl Board {
 
     fn restore_pictures(&mut self, doc: &Document<Node>) -> Result<(), DocumentError> {
         let ids = picture_ids(doc.nodes.0.iter())?;
+        if doc.version == GROUP_VERSION && ids.is_empty() && doc.pictures.is_none() {
+            return Ok(());
+        }
         if doc.version == VERSION {
             if !ids.is_empty() || doc.pictures.is_some() {
                 return Err(DocumentError::PictureVersion);
@@ -525,7 +615,7 @@ impl Board {
         if bytes.len() > MAX_DOCUMENT_BYTES {
             return Err(DocumentError::TooLarge);
         }
-        let doc: Document<Node> = serde_json::from_slice(bytes).map_err(|err| {
+        let doc: Document<FileNode> = serde_json::from_slice(bytes).map_err(|err| {
             // Do not echo user input (including arbitrary field names) in UI errors.
             DocumentError::Malformed {
                 line: err.line(),
@@ -533,6 +623,29 @@ impl Board {
             }
         })?;
         doc.check_graph()?;
+        if doc.version != GROUP_VERSION
+            && doc.nodes.0.iter().any(|n| {
+                n.group_id.is_some()
+                    || n.parent_group.is_some()
+                    || n.locked.is_some()
+                    || n.disabled.is_some()
+            })
+        {
+            return Err(DocumentError::GroupVersion);
+        }
+        let doc = Document::<Node> {
+            schema: doc.schema,
+            version: doc.version,
+            view: doc.view,
+            selection: doc.selection,
+            nodes: Items(doc.nodes.0.into_iter().map(Node::from).collect()),
+            links: doc.links,
+            pictures: doc.pictures,
+        };
+        if doc.version == GROUP_VERSION {
+            let nodes: Vec<_> = doc.nodes.0.iter().collect();
+            check_groups(&nodes, &doc.links.0)?;
+        }
         let mut board = Self::blank();
         board.restore_pictures(&doc)?;
         board.nodes = doc.nodes.0;
@@ -544,4 +657,15 @@ impl Board {
         board.snap_fit = false;
         Ok(board)
     }
+}
+
+// Call after graph validation: both endpoints refer to live document slots.
+fn check_groups(nodes: &[&Node], links: &[(usize, usize)]) -> Result<(), DocumentError> {
+    Groups::build(nodes.iter().copied().enumerate())?;
+    for (i, &(a, b)) in links.iter().enumerate() {
+        if nodes[a].group_id.is_some() || nodes[b].group_id.is_some() {
+            return Err(DocumentError::Link(i));
+        }
+    }
+    Ok(())
 }

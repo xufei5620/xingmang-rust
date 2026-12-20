@@ -68,6 +68,8 @@ impl Board {
             .current()
             .filter(|n| picture_node(n))
             .ok_or(DocumentError::PictureTarget)?;
+        let index = self.selection.ok_or(DocumentError::PictureTarget)?;
+        self.check_unlocked(&[index])?;
         let id = picture.id().to_owned();
         if node.media_id.as_deref() == Some(id.as_str())
             && !node.missing_media
@@ -84,7 +86,6 @@ impl Board {
         let mut replacement = node.clone();
         replacement.media_id = Some(id.clone());
         replacement.missing_media = false;
-        let index = self.selection.ok_or(DocumentError::PictureTarget)?;
         self.check_node_change(index, &replacement, Some(&picture))?;
         self.pictures.entry(id).or_insert(picture);
         self.commit_node(index, replacement);

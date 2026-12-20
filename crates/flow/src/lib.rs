@@ -19,10 +19,25 @@ pub struct Report {
     /// Includes nodes on or blocked by cycles.
     pub node_count: usize,
     pub edge_count: usize,
+    /// Disabled sources and their downstream branches, in document order.
+    /// Not included in node_count, edge_count or ordered.
+    pub skipped: Vec<Skipped>,
     /// Structural order only. A missing input does not change dependencies.
     pub ordered: Vec<usize>,
     /// Stable by node ID. A node can have both a cycle and a missing input.
     pub issues: Vec<Issue>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Skipped {
+    pub node: usize,
+    pub cause: SkipCause,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkipCause {
+    Disabled,
+    Upstream,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,13 +65,17 @@ impl Issue {
     }
 }
 
-/// Inspect visible nodes without mutating the board. A deleted or unknown
+/// Inspect enabled content without mutating the board. Group headings select
+/// all their enabled descendants. Locks protect edits only. A deleted or unknown
 /// target yields an empty scope, never an accidental inspection of everything.
 /// Graph work is O(E + V log V) in time and O(V + E) in space.
 pub fn inspect(board: &Board, scope: Scope) -> Report {
-    let graph = Graph::new(board);
-    let included = graph.select(board, scope);
-    let mut report = Report::default();
+    let mut graph = Graph::new(board);
+    let mut included = graph.select(board, scope);
+    let mut report = Report {
+        skipped: graph.skip_disabled(board, &mut included),
+        ..Report::default()
+    };
     let mut degree = vec![0; board.nodes.len()];
     // Always choose the smallest ready ID, regardless of link insertion order.
     let mut ready = BinaryHeap::new();
@@ -108,6 +127,7 @@ pub fn inspect(board: &Board, scope: Scope) -> Report {
 }
 
 struct Graph {
+    active: Vec<bool>,
     incoming: Vec<Vec<usize>>,
     outgoing: Vec<Vec<usize>>,
 }
@@ -116,25 +136,36 @@ impl Graph {
     fn new(board: &Board) -> Self {
         let mut incoming = vec![Vec::new(); board.nodes.len()];
         let mut outgoing = vec![Vec::new(); board.nodes.len()];
+        let active: Vec<_> = board
+            .nodes
+            .iter()
+            .map(|node| !node.hidden && node.group_id.is_none())
+            .collect();
         for (source, target) in board.visible_links() {
+            if !active[source] || !active[target] {
+                continue;
+            }
             incoming[target].push(source);
             outgoing[source].push(target);
         }
-        Self { incoming, outgoing }
+        Self {
+            active,
+            incoming,
+            outgoing,
+        }
     }
 
     fn select(&self, board: &Board, scope: Scope) -> Vec<bool> {
         let mut included = vec![false; board.nodes.len()];
         match scope {
-            Scope::All => {
-                for (id, _) in board.visible_nodes() {
-                    included[id] = true;
-                }
-            }
+            Scope::All => included.clone_from(&self.active),
             Scope::Through(root) | Scope::From(root) => {
                 if board.nodes.get(root).is_some_and(|node| !node.hidden) {
-                    included[root] = true;
-                    let mut ids = vec![root];
+                    let mut ids = board.group_members(root);
+                    ids.retain(|&id| self.active[id]);
+                    for &id in &ids {
+                        included[id] = true;
+                    }
                     // Do not follow siblings of a dependency discovered in pass two.
                     if matches!(scope, Scope::From(_)) {
                         expand(&mut ids, &mut included, &self.outgoing);
@@ -144,6 +175,56 @@ impl Graph {
             }
         }
         included
+    }
+
+    /// First select the requested branch using the intact graph. Removing a
+    /// disabled link sooner can incorrectly turn its consumer into a new input.
+    fn skip_disabled(&mut self, board: &Board, included: &mut [bool]) -> Vec<Skipped> {
+        if !board.nodes.iter().any(|node| node.disabled && !node.hidden) {
+            return Vec::new();
+        }
+        let flags = board.inherited_flags();
+        let mut queue = Vec::new();
+        let mut skipped = vec![false; included.len()];
+        for (i, &inside) in included.iter().enumerate() {
+            if inside && flags[i].1 {
+                queue.push(i);
+                skipped[i] = true;
+            }
+        }
+        let mut at = 0;
+        while at < queue.len() {
+            let source = queue[at];
+            at += 1;
+            for &i in &self.outgoing[source] {
+                if included[i] && !skipped[i] {
+                    skipped[i] = true;
+                    queue.push(i);
+                }
+            }
+        }
+        let mut reasons = Vec::with_capacity(queue.len());
+        for (i, selected) in included.iter_mut().enumerate() {
+            if skipped[i] {
+                *selected = false;
+                reasons.push(Skipped {
+                    node: i,
+                    cause: if flags[i].1 {
+                        SkipCause::Disabled
+                    } else {
+                        SkipCause::Upstream
+                    },
+                });
+            }
+        }
+        // Ignore dormant links in both Kahn's pass and cycle attribution.
+        for (i, &inside) in included.iter().enumerate() {
+            if inside {
+                self.incoming[i].retain(|&from| included[from]);
+                self.outgoing[i].retain(|&to| included[to]);
+            }
+        }
+        reasons
     }
 
     // Kahn leaves both cycles and their downstream dependants. Iterative

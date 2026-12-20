@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 2,
+  "name": "港口夜航",
+  "nodes": [
+    {
+      "id": "harbor", "kind": "group", "definitionVersion": 1,
+      "position": { "x": 40, "y": 0 }, "width": 650, "height": 532,
+      "data": { "prompt": "", "model": "", "settings": { "title": "第一幕  ·  归航" } }
+    },
+    {
+      "id": "signals", "kind": "group", "definitionVersion": 1, "parentId": "harbor",
+      "position": { "x": 24, "y": 76 }, "width": 600, "height": 248, "locked": true,
+      "data": { "prompt": "", "model": "", "settings": { "title": "甲板上的声音" } }
+    },
+    {
+      "id": "fog", "kind": "prompt", "definitionVersion": 1, "parentId": "signals",
+      "position": { "x": 22, "y": 72 }, "width": 233, "height": 140,
+      "data": { "prompt": "船靠岸前一刻，写下你听到的三个声音。", "model": "", "settings": { "title": "夜雾" } }
+    },
+    {
+      "id": "horn", "kind": "text-generate", "definitionVersion": 1, "parentId": "signals",
+      "position": { "x": 330, "y": 72 }, "width": 250, "height": 140,
+      "data": { "prompt": "", "outputText": "两声汽笛。一枚硬币跌下甲板。\n绳索在雾里慢慢绷紧。", "model": "", "settings": { "title": "靠岸前" } }
+    },
+    {
+      "id": "alt", "kind": "prompt", "definitionVersion": 1, "parentId": "harbor", "disabled": true,
+      "position": { "x": 354, "y": 368 }, "width": 250, "height": 134,
+      "data": { "prompt": "换成码头看守的视角，让他先看到灯光。", "model": "", "settings": { "title": "备选视角" } }
+    },
+    {
+      "id": "home", "kind": "text-generate", "definitionVersion": 1,
+      "position": { "x": 764, "y": 148 }, "width": 232, "height": 176,
+      "data": { "prompt": "", "outputText": "灯塔亮起。隔着雾，岸上有人喊我的小名。", "model": "", "settings": { "title": "尾声" } }
+    }
+  ],
+  "edges": [
+    { "id": "e1", "source": "fog", "sourceHandle": "out:text", "target": "horn", "targetHandle": "in:text" },
+    { "id": "e2", "source": "horn", "sourceHandle": "out:text", "target": "home", "targetHandle": "in:text" }
+  ]
+}

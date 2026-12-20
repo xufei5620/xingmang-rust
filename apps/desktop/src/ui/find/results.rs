@@ -66,6 +66,7 @@ impl Results {
         } else if !needle.is_empty() {
             // Chinese searches don't need to lowercase every prompt in the document.
             let fold = needle.chars().any(char::is_lowercase);
+            let matches_group = "分组 group".contains(needle);
             let types = KINDS.map(|kind| matches_type(kind, needle));
             let mut ranked = Vec::new();
             for (index, n) in board.visible_nodes() {
@@ -87,7 +88,7 @@ impl Results {
                     1
                 } else if title.contains(needle) {
                     2
-                } else if types[n.kind as usize] {
+                } else if n.group_id.map_or(types[n.kind as usize], |_| matches_group) {
                     3
                 } else if let Some(at) = body_match(&n.text, needle, fold) {
                     hit.body_at = Some(at);

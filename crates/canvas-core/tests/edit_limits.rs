@@ -148,6 +148,15 @@ fn byte_limit_checks_all_content_edits_then_recovers_after_a_smaller_change() {
     let mut b = full_document();
     let count = b.nodes.len();
     let original = b.current().unwrap().clone();
+    assert_eq!(b.try_group(&[0, 1]), Err(DocumentError::TooLarge));
+    assert_eq!(
+        b.try_set_disabled(&[0, 1], true),
+        Err(DocumentError::TooLarge)
+    );
+    assert_eq!(b.try_set_locked(&[0], true), Err(DocumentError::TooLarge));
+    assert_eq!(b.nodes.len(), count);
+    assert!(b.nodes[1].parent_group.is_none() && !b.nodes[1].disabled);
+    assert_eq!(b.current(), Some(&original));
     assert_eq!(
         b.try_update_selected(|n| n.text.push('A')),
         Err(DocumentError::TooLarge)

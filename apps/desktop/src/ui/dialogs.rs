@@ -65,6 +65,7 @@ impl Studio {
             Dialog::Tools => self.planner(width, height, cx),
             Dialog::Library => self.library(cx),
             Dialog::Find => self.find_dialog(height, cx),
+            Dialog::Outline => self.outline_dialog(height, cx),
             Dialog::Photo(editor) => self.photo_dialog(editor, width, height, cx),
             Dialog::Projects { page } => self.projects_dialog(*page, height, cx),
             Dialog::Inspection {

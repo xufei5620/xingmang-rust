@@ -24,6 +24,7 @@ pub enum Intent {
 pub enum FileCmd {
     Replace(Intent),
     Find(bool),
+    Outline,
     Save,
     SaveAs,
     Attach,
@@ -59,6 +60,7 @@ pub enum Dialog {
     Library,
     Tools,
     Find,
+    Outline,
     Photo(Box<crate::ui::crop::PhotoEditor>),
     Projects {
         page: usize,
@@ -176,6 +178,15 @@ impl Studio {
         {
             return;
         }
+        if matches!(
+            cmd,
+            Attach | UseExample | Adjust(_) | EditPhoto | ApplyPhoto
+        ) && self.selected_locked()
+        {
+            self.status = "当前节点已锁定，解锁后才能编辑图片".into();
+            cx.notify();
+            return;
+        }
         if !matches!(self.files.dialog, Dialog::None) {
             // Prevent keyboard shortcuts from acting on the hidden canvas.
             let allowed = match self.files.dialog {
@@ -185,6 +196,7 @@ impl Studio {
                     Inspect | InspectThrough | InspectFrom | Locate(_) | Page(_) | Back
                 ),
                 Dialog::Find => cmd == Back,
+                Dialog::Outline => matches!(cmd, Back | Locate(_)),
                 Dialog::Photo(ref editor) => {
                     matches!(cmd, Back | ApplyPhoto) && !editor.composing(cx)
                 }
@@ -261,6 +273,10 @@ impl Studio {
                 self.files.preview_realm = realm;
             }
             Find(quick) => self.open_find(quick, w, cx),
+            Outline => {
+                self.files.dialog = Dialog::Outline;
+                self.open_outline(w, cx);
+            }
             Projects => {
                 if let Some((path, _)) = &self.files.folder {
                     self.load_folder(path.clone(), w, cx)
@@ -314,10 +330,16 @@ impl Studio {
                 }
             }
             Locate(i) => {
-                if let Dialog::Inspection { report, .. } = prior
-                    && (report.ordered.contains(&i) || report.issues.iter().any(|e| e.node == i))
-                    && self.board.nodes.get(i).is_some_and(|n| !n.hidden)
-                {
+                let allowed = match prior {
+                    Dialog::Inspection { report, .. } => {
+                        report.ordered.contains(&i)
+                            || report.issues.iter().any(|e| e.node == i)
+                            || report.skipped.iter().any(|s| s.node == i)
+                    }
+                    Dialog::Outline => true,
+                    _ => false,
+                };
+                if allowed && self.board.nodes.get(i).is_some_and(|n| !n.hidden) {
                     self.jump_to(i, w, cx);
                     self.status = "已定位到节点".into()
                 }

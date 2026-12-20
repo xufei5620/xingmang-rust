@@ -51,6 +51,52 @@ fn failure(value: &Value) -> DocumentError {
 }
 
 #[test]
+fn nested_picture_groups_preserve_shared_sources_locks_and_versions() {
+    let mut b = board();
+    let png = picture(0);
+    b.attach_picture(png.clone()).unwrap();
+    b.try_duplicate_set(&[0]).unwrap();
+    let legacy = doc(&b);
+    assert_eq!(legacy["version"], 2);
+    let mut wrong = legacy.clone();
+    wrong["nodes"][0]["locked"] = json!(false);
+    assert_eq!(failure(&wrong), DocumentError::GroupVersion);
+    let title = b.try_group(&[0, 1]).unwrap();
+    b.try_set_locked(&[title], true).unwrap();
+    b.selection = Some(0);
+    let bytes = b.encode().unwrap();
+    assert_eq!(doc(&b)["version"], 3);
+    assert_eq!(doc(&b)["pictures"], legacy["pictures"]);
+    let mut broken = doc(&b);
+    broken.as_object_mut().unwrap().remove("pictures");
+    assert_eq!(failure(&broken), DocumentError::PictureMissing);
+    assert_eq!(Board::decode(&bytes).unwrap().encode().unwrap(), bytes);
+    assert!(matches!(
+        b.attach_picture(picture(3)),
+        Err(DocumentError::Locked(0))
+    ));
+    assert_eq!(b.pictures().count(), 1);
+    assert_eq!(b.encode().unwrap(), bytes);
+    let fragment = b.copy_set(&[title]).unwrap();
+    let mut target = Board::blank();
+    let group = target.try_paste(&fragment, 50., 70.).unwrap()[0];
+    assert!(target.is_locked(1));
+    assert_eq!(target.pictures().count(), 1);
+    assert_eq!(target.snapshot().picture(png.id()).unwrap().original(), PNG);
+    assert!(target.history(false));
+    assert_eq!(target.pictures().count(), 0);
+    assert!(target.history(true));
+    target.try_set_locked(&[group], false).unwrap();
+    target.try_remove_set(&[group]).unwrap();
+    assert_eq!(target.pictures().count(), 0);
+    assert_eq!(doc(&target)["version"], 1);
+    assert!(target.history(false));
+    assert_eq!(target.picture(png.id()).unwrap().original(), PNG);
+    target.try_ungroup(group).unwrap();
+    assert_eq!(doc(&target)["version"], 2);
+}
+
+#[test]
 fn picture_free_v1_and_embedded_v2_round_trip_without_history_or_path_fields() {
     let mut b = board();
     let old = b.encode().unwrap();

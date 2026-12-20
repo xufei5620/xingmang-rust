@@ -2,6 +2,7 @@
 //! No UI, filesystem or platform dependencies.
 mod batch;
 mod document;
+mod groups;
 mod pictures;
 mod placement;
 
@@ -9,6 +10,7 @@ pub use batch::{Arrangement, Fragment, LayoutMode, SnapGuide, SnapResult};
 pub use document::{
     DocumentError, MAX_DOCUMENT_BYTES, MAX_LINKS, MAX_NAME_BYTES, MAX_NODES, MAX_TEXT_BYTES,
 };
+pub use groups::{GROUP_PADDING, MAX_GROUP_DEPTH};
 pub use pictures::{MAX_PICTURE_BYTES, MAX_PICTURES};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
@@ -48,7 +50,7 @@ impl Kind {
     }
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(from = "document::FileNode")]
 pub struct Node {
     pub x: f64,
     pub y: f64,
@@ -60,11 +62,20 @@ pub struct Node {
     pub art: usize,
     /// The source referenced a media asset that is unavailable in this document.
     /// A placeholder must be shown instead of unrelated sample artwork.
-    #[serde(default)]
     pub missing_media: bool,
     /// A content ID only. Original bytes are shared by all nodes using it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub media_id: Option<String>,
+    /// Only group title cards have an ID. It is independent of the node slot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<u32>,
+    /// Membership never changes the coordinate system. All positions are absolute.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_group: Option<u32>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub disabled: bool,
     // Tombstones exist only to give undo stable indices. Never load or save them.
     #[serde(skip)]
     pub hidden: bool,
@@ -90,6 +101,10 @@ impl Node {
             art: art % PALETTES.len(),
             missing_media: false,
             media_id: None,
+            group_id: None,
+            parent_group: None,
+            locked: false,
+            disabled: false,
             hidden: false,
         }
     }
@@ -103,6 +118,10 @@ impl Node {
             name: String::new(),
             text: String::new(),
             media_id: None,
+            group_id: None,
+            parent_group: None,
+            locked: false,
+            disabled: false,
             hidden: true,
             ..*self
         }
@@ -168,6 +187,7 @@ impl View {
 #[derive(Debug)]
 enum Edit {
     Batch(batch::BatchEdit),
+    Groups(groups::GroupEdit),
     Node {
         index: usize,
         other: Node,
@@ -470,7 +490,9 @@ impl Board {
             let [x, y, w, h] = self.view.rect(n);
             if !self.view.overview()
                 && port_radius > 0.
+                && n.group_id.is_none()
                 && (p[0] - x - w).hypot(p[1] - y - h * 0.5) <= port_radius
+                && !self.is_locked(i)
             {
                 return Some((i, true));
             }
@@ -484,7 +506,15 @@ impl Board {
     /// Only the foreground moves in a drag. Changing any other node or
     /// committing the gesture invalidates the persistent backdrop.
     pub fn preview_move(&mut self, id: usize, x: f64, y: f64) {
-        if !x.is_finite() || !y.is_finite() {
+        if !x.is_finite() || !y.is_finite() || self.is_locked(id) {
+            return;
+        }
+        if self.nodes.get(id).is_some_and(|n| n.group_id.is_some())
+            && self
+                .expanded_ids(&[id])
+                .and_then(|ids| self.check_unlocked(&ids))
+                .is_err()
+        {
             return;
         }
         let Some(n) = self.nodes.get_mut(id).filter(|n| !n.hidden) else {
@@ -508,6 +538,7 @@ impl Board {
     fn apply(&mut self, entry: &mut HistoryEntry, forward: bool) {
         match &mut entry.edit {
             Edit::Batch(batch) => batch.apply(self, &mut entry.pictures, forward),
+            Edit::Groups(group) => group.apply(self, forward),
             Edit::Node {
                 index,
                 other,
@@ -652,12 +683,29 @@ impl Board {
     }
     /// Validate the final position once, after the last preview frame. On
     /// rejection the original node is already back in place, with no undo step.
-    pub fn try_finish_drag(&mut self, index: usize, old: Node) -> Result<(), DocumentError> {
+    pub fn try_finish_drag(&mut self, index: usize, mut old: Node) -> Result<(), DocumentError> {
+        if self.is_locked(index) {
+            return Err(DocumentError::Locked(index));
+        }
         let Some(live) = self.nodes.get_mut(index).filter(|n| !n.hidden) else {
             return Ok(());
         };
         if *live != old {
+            // A stale pre-drag snapshot must never undo a concurrent title,
+            // membership, lock or picture change.
+            let (x, y) = (old.x, old.y);
+            old.x = live.x;
+            old.y = live.y;
+            if *live != old {
+                return Err(DocumentError::Selection);
+            }
+            old.x = x;
+            old.y = y;
             let new = mem::replace(live, old);
+            if new.group_id.is_some() {
+                let delta = (new.x - x, new.y - y);
+                return self.try_translate(&[index], delta.0, delta.1).map(|_| ());
+            }
             if let Err(error) = self.check_node_change(index, &new, None) {
                 if self.selection != Some(index) {
                     self.changed();
@@ -681,10 +729,35 @@ impl Board {
         let Some(old) = self.current() else {
             return Ok(false);
         };
+        self.check_unlocked(&[index])?;
         let mut new = old.clone();
         mutate(&mut new);
         if new == *old {
             return Ok(false);
+        }
+        if new.group_id != old.group_id
+            || new.parent_group != old.parent_group
+            || new.locked != old.locked
+            || new.disabled != old.disabled
+        {
+            return Err(DocumentError::Group(index));
+        }
+        if new.hidden {
+            return self.try_remove_set(&[index]);
+        }
+        if old.group_id.is_some() {
+            if new.kind != Kind::Prompt || new.media_id.is_some() || new.missing_media {
+                return Err(DocumentError::Group(index));
+            }
+            if new.x != old.x || new.y != old.y {
+                let delta = (new.x - old.x, new.y - old.y);
+                new.x = old.x;
+                new.y = old.y;
+                if new != *old {
+                    return Err(DocumentError::GroupLayout);
+                }
+                return self.try_translate(&[index], delta.0, delta.1);
+            }
         }
         self.check_node_change(index, &new, None)?;
         self.commit_node(index, new);
@@ -696,6 +769,12 @@ impl Board {
     pub fn try_link(&mut self, a: usize, b: usize) -> Result<Option<bool>, DocumentError> {
         if a == b || !self.visible(a) || !self.visible(b) {
             return Ok(None);
+        }
+        self.check_unlocked(&[a, b])?;
+        for index in [a, b] {
+            if self.nodes[index].group_id.is_some() {
+                return Err(DocumentError::Group(index));
+            }
         }
         let pair = (a, b);
         let existing = self.links.iter().position(|&link| link == pair);
@@ -731,6 +810,16 @@ impl Board {
     ) -> Result<(), DocumentError> {
         if self.nodes.len() >= MAX_NODES && self.visible_nodes().count() >= MAX_NODES {
             return Err(DocumentError::TooManyNodes);
+        }
+        if duplicate
+            && let Some(index) = self.selection
+            && self
+                .current()
+                .is_some_and(|n| n.group_id.is_some() || n.parent_group.is_some())
+        {
+            let copies = self.try_duplicate_set(&[index])?;
+            self.reveal_inserted(copies[0]);
+            return Ok(());
         }
         let sample = if duplicate {
             self.current().cloned()
@@ -777,6 +866,10 @@ impl Board {
         self.check_node_change(index, &new, None)?;
         self.nodes.push(new.tombstone());
         self.commit_node(index, new);
+        self.reveal_inserted(index);
+        Ok(())
+    }
+    fn reveal_inserted(&mut self, index: usize) {
         let [x, y, w, h] = self.view.rect(&self.nodes[index]);
         if self.view.overview()
             || x < 0.
@@ -787,7 +880,6 @@ impl Board {
             self.detail()
         }
         self.snap_fit = false;
-        Ok(())
     }
 }
 #[cfg(test)]

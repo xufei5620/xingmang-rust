@@ -210,6 +210,13 @@ impl Job {
                 app.brush.clear_map(w);
             }),
             "detail" => change(s, Cmd::Detail, w, cx),
+            "grouped" | "outline" => {
+                change(s, Cmd::Select(crate::studio::SelectCmd::All), w, cx);
+                change(s, Cmd::Select(crate::studio::SelectCmd::MakeGroup), w, cx);
+                if self.preset == "outline" {
+                    change(s, Cmd::File(FileCmd::Outline), w, cx);
+                }
+            }
             "group" => change(s, Cmd::Select(crate::studio::SelectCmd::All), w, cx),
             "find" => change(s, Cmd::File(FileCmd::Find(false)), w, cx),
             "help" => change(s, Cmd::Help, w, cx),
@@ -1812,6 +1819,221 @@ impl Job {
                 .current()
                 .is_some_and(|n| n.x + n.w + 28. <= first.x && n.y + n.h + 28. <= first.y),
             "a second card at the same position avoids overlap by the original gap",
+        )?;
+        // Never run these interactions against a user's open canvas or old files.
+        s.update(cx, |app, c| app.accept_loaded(Ok(Loaded::sample()), w, c));
+        draw(w, cx);
+        let positions = |app: &Studio| {
+            app.board
+                .visible_nodes()
+                .map(|(_, n)| (n.x, n.y))
+                .collect::<Vec<_>>()
+        };
+        let original_positions = positions(s.read(cx));
+        key("ctrl-a", w, cx);
+        key("ctrl-g", w, cx);
+        let g = s
+            .read(cx)
+            .board
+            .selection
+            .ok_or(Error::other("missing group"))?;
+        check(
+            &mut log,
+            s.read(cx).board.nodes[g].group_id.is_some()
+                && s.read(cx).board.group_members(g).len() == 6
+                && s.read(cx).board.counts() == (6, 4),
+            "Ctrl G creates a structural group without losing any wires",
+        )?;
+        write_png(&self.output.join("grouped.png"), &pixels(w)?)?;
+        let handle = node(g, false, cx);
+        let moved = handle + point(px(24.), px(17.));
+        hit(handle, moved, w, cx);
+        let after = positions(s.read(cx));
+        let dx = after[0].0 - original_positions[0].0;
+        let dy = after[0].1 - original_positions[0].1;
+        check(
+            &mut log,
+            dx > 0.
+                && dy > 0.
+                && after.iter().zip(&original_positions).all(|(end, start)| {
+                    (end.0 - start.0 - dx).abs() < 0.000001
+                        && (end.1 - start.1 - dy).abs() < 0.000001
+                }),
+            "dragging a title moves every group member by the same offset",
+        )?;
+        key("ctrl-z", w, cx);
+        check(
+            &mut log,
+            positions(s.read(cx)).starts_with(&original_positions),
+            "one undo restores the entire group",
+        )?;
+        let header = node(g, false, cx);
+        hit(header, header, w, cx);
+        key("ctrl-shift-l", w, cx);
+        check(
+            &mut log,
+            s.read(cx).board.is_locked(2) && !s.read(cx).board.nodes[2].locked,
+            "children inherit the lock without losing their own editable state",
+        )?;
+        let locked = s.read(cx).board.content_id();
+        let card = node(2, false, cx);
+        hit(card, card + point(px(41.), px(15.)), w, cx);
+        key("f2", w, cx);
+        key("delete", w, cx);
+        check(
+            &mut log,
+            !s.read(cx).inline
+                && s.read(cx).board.content_id() == locked
+                && s.read(cx).board.selection == Some(2),
+            "locked child blocks drag, rename and delete",
+        )?;
+        change(s, Cmd::Select(crate::studio::SelectCmd::Parent), w, cx);
+        check(
+            &mut log,
+            s.read(cx).board.selection == Some(g),
+            "a child leads back to its lock owner",
+        )?;
+        key("ctrl-shift-l", w, cx);
+        key("ctrl-shift-g", w, cx);
+        check(
+            &mut log,
+            s.read(cx).ids().len() == 5
+                && positions(s.read(cx)) == original_positions
+                && s.read(cx).board.counts() == (5, 4),
+            "Ctrl Shift G promotes members and preserves coordinates",
+        )?;
+        let groups_path = dir.join("港口夜航.json");
+        let groups_bytes = include_bytes!("../../../examples/groups.json");
+        fs::write(&groups_path, groups_bytes)?;
+        s.update(cx, |app, c| {
+            app.accept_loaded(Loaded::open(&groups_path, true), w, c)
+        });
+        change(s, Cmd::File(FileCmd::AcceptCopy), w, cx);
+        let b = &s.read(cx).board;
+        check(
+            &mut log,
+            b.counts() == (6, 2)
+                && b.is_locked(2)
+                && b.is_disabled(4)
+                && b.nodes[2].parent_group == b.nodes[1].group_id
+                && b.nodes[2].x == 86.
+                && b.nodes[2].y == 148.,
+            "nested import converts local positions to world space and restores both flags",
+        )?;
+        write_png(&self.output.join("harbor.png"), &pixels(w)?)?;
+        key("ctrl-e", w, cx);
+        key("ctrl-f", w, cx);
+        check(
+            &mut log,
+            matches!(s.read(cx).files.dialog, Dialog::Outline),
+            "resource tree keeps canvas shortcuts inside the modal",
+        )?;
+        s.update(cx, |app, c| app.set_outline_query("靠岸前", w, c));
+        draw(w, cx);
+        check(
+            &mut log,
+            s.read(cx).outline.row_count() == 3,
+            "tree search keeps two parent headings visible",
+        )?;
+        write_png(&self.output.join("tree-search.png"), &pixels(w)?)?;
+        key("end", w, cx);
+        check(
+            &mut log,
+            s.read(cx).outline.selected_index() == Some(3),
+            "tree navigation targets the original card index",
+        )?;
+        key("enter", w, cx);
+        check(
+            &mut log,
+            s.read(cx).board.selection == Some(3)
+                && matches!(s.read(cx).files.dialog, Dialog::None),
+            "enter locates the searched node and exits the resource tree",
+        )?;
+        key("ctrl-e", w, cx);
+        write_png(&self.output.join("outline.png"), &pixels(w)?)?;
+        key("escape", w, cx);
+        check(
+            &mut log,
+            s.read(cx).board.selection == Some(3)
+                && matches!(s.read(cx).files.dialog, Dialog::None),
+            "canceling the resource tree leaves the selected card unchanged",
+        )?;
+        key("ctrl-e", w, cx);
+        key("left", w, cx);
+        key("left", w, cx);
+        check(
+            &mut log,
+            s.read(cx).outline.selected_index() == Some(1) && s.read(cx).outline.row_count() == 4,
+            "left selects the parent then folds both children",
+        )?;
+        s.update(cx, |app, c| app.set_outline_query("靠岸前", w, c));
+        draw(w, cx);
+        check(
+            &mut log,
+            s.read(cx).outline.row_count() == 3,
+            "search temporarily reveals the ancestry of a folded result",
+        )?;
+        s.update(cx, |app, c| app.set_outline_query("", w, c));
+        draw(w, cx);
+        check(
+            &mut log,
+            s.read(cx).outline.row_count() == 4,
+            "clearing search restores the fold state",
+        )?;
+        key("home", w, cx);
+        key("down", w, cx);
+        key("shift-down", w, cx);
+        key("enter", w, cx);
+        check(
+            &mut log,
+            s.read(cx).ids() == [1, 4] && s.read(cx).board.selection == Some(4),
+            "Shift range skips hidden descendants and focuses the active row",
+        )?;
+        s.update(cx, |app, c| app.jump_to(3, w, c));
+        let newpath = dir.join("港口夜航.xmcanvas");
+        let result = s
+            .read(cx)
+            .project()
+            .write(&s.read(cx).board.snapshot(), Some(newpath.clone()));
+        s.update(cx, |app, c| app.accept_saved(result, None, w, c));
+        let reopened = Loaded::open(&newpath, false).map_err(Error::other)?;
+        check(
+            &mut log,
+            reopened.board.nodes == s.read(cx).board.nodes
+                && reopened.board.links == s.read(cx).board.links
+                && fs::read(&groups_path)? == groups_bytes
+                && reopened.board.is_locked(3)
+                && reopened.board.is_disabled(4),
+            "native grouped file reopens with identical data and unchanged original JSON",
+        )?;
+        s.update(cx, |app, c| app.accept_loaded(Ok(reopened), w, c));
+        change(s, Cmd::Select(crate::studio::SelectCmd::Parent), w, cx);
+        change(s, Cmd::Select(crate::studio::SelectCmd::Lock(false)), w, cx);
+        change(
+            s,
+            Cmd::Select(crate::studio::SelectCmd::Disable(true)),
+            w,
+            cx,
+        );
+        change(s, Cmd::File(FileCmd::Inspect), w, cx);
+        check(
+            &mut log,
+            matches!(&s.read(cx).files.dialog,Dialog::Inspection{report,..} if report.node_count==0 && report.edge_count==0 && report.skipped.len()==4)
+                && s.read(cx).board.counts() == (6, 2),
+            "disabled group is skipped by inspection while preserving wires",
+        )?;
+        write_png(&self.output.join("flow-skipped.png"), &pixels(w)?)?;
+        change(s, Cmd::File(FileCmd::Locate(5)), w, cx);
+        check(
+            &mut log,
+            s.read(cx).board.selection == Some(5),
+            "a skipped successor leads back to the original node",
+        )?;
+        key("ctrl-z", w, cx);
+        check(
+            &mut log,
+            !s.read(cx).board.is_disabled(2) && s.read(cx).board.is_disabled(4),
+            "undo reenables the inner group without changing the dormant sibling",
         )?;
         Ok(())
     }

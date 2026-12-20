@@ -24,17 +24,29 @@ impl Studio {
                 .child(label)
         };
         let issue_count = report.issues.len();
-        let total = issue_count + report.ordered.len();
+        let skipped_count = report.skipped.len();
+        let total = skipped_count + issue_count + report.ordered.len();
         let pages = total.div_ceil(PAGE).max(1);
         let page = page.min(pages - 1);
         let first = page * PAGE;
         let last = (first + PAGE).min(total);
         let rows = (first..last).map(|i| {
             let issue = report.issues.get(i);
-            let node = issue.map_or_else(|| report.ordered[i - issue_count], |p| p.node);
-            let label = match issue {
-                Some(err) => err.message().to_owned(),
-                None => format!("顺序 {:02}", i - issue_count + 1),
+            let (node, label) = if let Some(err) = issue {
+                (err.node, err.message().to_owned())
+            } else if let Some(skip) = report.skipped.get(i - issue_count) {
+                use xingmang_flow::SkipCause;
+                (
+                    skip.node,
+                    match skip.cause {
+                        SkipCause::Disabled => "跳过 · 已禁用",
+                        SkipCause::Upstream => "跳过 · 上游已跳过",
+                    }
+                    .to_owned(),
+                )
+            } else {
+                let order = i - issue_count - skipped_count;
+                (report.ordered[order], format!("顺序 {:02}", order + 1))
             };
             let name = self.board.nodes[node].name.clone();
             row()
@@ -60,8 +72,10 @@ impl Studio {
                 .child(small("定位").text_color(rgb(0x6aceae)))
                 .on_click(cx.listener(move |s, _, w, c| s.exec(Cmd::File(Locate(node)), w, c)))
         });
-        let info = if report.node_count == 0 {
-            "在画布中添加节点后，即可查看连接顺序。"
+        let info = if skipped_count > 0 {
+            "跳过禁用项及其下游，点击可定位。"
+        } else if report.node_count == 0 {
+            "当前范围没有启用的内容节点。"
         } else if issue_count > 0 {
             "点击问题可定位原节点。下方另列可以排序的节点。"
         } else {
@@ -101,7 +115,7 @@ impl Studio {
                 row()
                     .gap(px(9.))
                     .child(
-                        small(format!("{} 项提示", issue_count))
+                        small(format!("{issue_count} 项提示 · 跳过 {skipped_count} 项"))
                             .text_color(rgb(if issue_count > 0 { GOLD } else { 0x6aceae })),
                     )
                     .child(small(info)),
@@ -117,7 +131,7 @@ impl Studio {
             .child(
                 row()
                     .gap(px(7.))
-                    .child(small("只检查图结构，不执行生成。"))
+                    .child(small("只检查结构，不执行生成。"))
                     .child(gap())
                     .when(pages > 1, |d| {
                         d.when(page > 0, |d| {

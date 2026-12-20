@@ -2,8 +2,10 @@
 //! in Rust. The selected card and its links stay live above the cached backdrop.
 use xingmang_canvas_core::{Board, Kind, Node, PALETTES, Projection, View};
 mod art;
+mod groups;
 mod overview;
 use gpui::*;
+use groups::{GroupLayers, Mark};
 use std::{collections::HashMap, sync::Arc};
 
 #[cfg(target_os = "windows")]
@@ -174,6 +176,7 @@ pub struct Brush {
     pictures: HashMap<String, (Arc<RenderImage>, f32)>,
     pub last: Metrics,
     projection: Projection,
+    groups: GroupLayers,
     map: Option<(MapKey, Arc<RenderImage>)>,
     pub errors: usize,
 }
@@ -190,6 +193,7 @@ impl Brush {
             last: Metrics::default(),
             extended: true,
             projection: Projection::default(),
+            groups: GroupLayers::default(),
             map: None,
             errors: 0,
         }
@@ -236,6 +240,11 @@ impl Brush {
     }
 
     pub fn clear_map(&mut self, win: &mut Window) {
+        // Different documents can share the same revision and node count.
+        self.groups = GroupLayers::default();
+        self.drop_texture(win);
+    }
+    fn drop_texture(&mut self, win: &mut Window) {
         if let Some((_, old)) = self.map.take()
             && win.drop_image(old).is_err()
         {
@@ -259,8 +268,13 @@ impl Brush {
             return;
         }
         let mut reused = false;
+        self.groups.update(b);
         win.with_content_mask(Some(ContentMask { bounds: area }), |win| {
             let z = b.view.z as f32;
+            if !b.view.overview() || self.groups.has_frames() {
+                rect(win, x, y, w, h, 0., NIGHT);
+                self.groups.paint(b, x, y, win);
+            }
             if b.view.overview() {
                 let scene = MapKey::for_scene(b, self.extended);
                 let mut display = self
@@ -268,7 +282,7 @@ impl Brush {
                     .as_ref()
                     .and_then(|(key, _)| key.region(b, self.extended));
                 if display.is_none() {
-                    self.clear_map(win);
+                    self.drop_texture(win);
                     let mut camera = scene.view;
                     let shrink = (2560. / camera.width).min(1600. / camera.height).min(1.);
                     let tw = (camera.width * shrink).round().max(1.) as u32;
@@ -278,8 +292,15 @@ impl Brush {
                     camera.z *= shrink;
                     self.projection.backdrop(b, camera);
                     let p = &self.projection;
-                    let data =
-                        overview::raster(tw, th, camera.z as f32, &p.boxes, &p.ids, &p.wires, None);
+                    let data = overview::render(
+                        [tw, th],
+                        camera.z as f32,
+                        &p.boxes,
+                        &p.ids,
+                        &p.wires,
+                        None,
+                        &self.groups,
+                    );
                     display = scene.region(b, self.extended);
                     self.map = Some((scene, image_from_bgra(data, tw, th)));
                 } else {
@@ -296,15 +317,14 @@ impl Brush {
                     {
                         self.errors += 1;
                     }
-                    draw_overview_focus(win, b, &self.projection, x, y);
+                    draw_overview_focus(win, b, &self.projection, &self.groups, x, y);
                 } else {
                     self.errors += 1;
                 }
             } else {
-                self.clear_map(win);
+                self.drop_texture(win);
                 self.projection.update(b);
                 let p = &self.projection;
-                rect(win, x, y, w, h, 0., NIGHT);
                 let mut pitch = 28. * z;
                 while pitch < 19. {
                     pitch *= 2.
@@ -356,6 +376,7 @@ impl Brush {
                             z,
                             chosen: b.selection == Some(i),
                             detailed: b.scale == 0 && b.nodes.len() <= 500,
+                            mark: self.groups.mark(i),
                         },
                     ) {
                         self.errors += 1;
@@ -373,7 +394,14 @@ impl Brush {
 }
 /// The overlay is recomputed from this frame's projection. No bitmap upload
 /// or background invalidation is needed while dragging the selected node.
-fn draw_overview_focus(w: &mut Window, b: &Board, p: &Projection, x: f32, y: f32) {
+fn draw_overview_focus(
+    w: &mut Window,
+    b: &Board,
+    p: &Projection,
+    groups: &GroupLayers,
+    x: f32,
+    y: f32,
+) {
     let Some(id) = b.selection else { return };
     let mut lines = PathBuilder::stroke(px(1.15));
     let mut found = false;
@@ -395,7 +423,16 @@ fn draw_overview_focus(w: &mut Window, b: &Board, p: &Projection, x: f32, y: f32
         let width = width.max(2.);
         let height = height.max(2.);
         rect(w, a - 1.5, t - 1.5, width + 3., height + 3., 2., 0xffcf65);
-        rect(w, a, t, width, height, 1.25, 0x2b303d);
+        let mark = groups.mark(id);
+        rect(
+            w,
+            a,
+            t,
+            width,
+            height,
+            1.25,
+            if mark.title { 0x20434c } else { 0x2b303d },
+        );
         rect(
             w,
             a,
@@ -403,7 +440,7 @@ fn draw_overview_focus(w: &mut Window, b: &Board, p: &Projection, x: f32, y: f32
             width,
             (height * 0.24).clamp(1., 4.),
             0.4,
-            b.nodes[id].kind.color(),
+            mark.accent(b.nodes[id].kind.color()),
         );
     }
 }
@@ -421,7 +458,97 @@ struct CardStyle {
     z: f32,
     chosen: bool,
     detailed: bool,
+    mark: Mark,
 }
+
+/// Reserve the status labels first. Approximate character widths alone are
+/// insufficient for wide Latin glyphs, so clip the title to the space left.
+fn marked_heading(
+    win: &mut Window,
+    cx: &mut App,
+    name: &str,
+    mark: Mark,
+    [left, cy, mut right, size]: [f32; 4],
+) {
+    let small = (size * 0.8).max(8.);
+    for (show, label, ink) in [
+        (mark.disabled, "禁用", groups::DISABLED),
+        (mark.locked, "锁定", groups::LOCK),
+    ] {
+        if show && right - left >= 2.1 * small {
+            right -= 2.1 * small;
+            line(
+                win,
+                cx,
+                [right, cy - small * 0.725],
+                label,
+                small,
+                ink,
+                false,
+            );
+            right -= small * 0.7;
+        }
+    }
+    let room = right - left;
+    if room < size {
+        return;
+    }
+    let text = text_fit(name, (room / size).floor() as usize);
+    let top = cy - size * 0.725;
+    let mask = ContentMask {
+        bounds: bounds(left, top - 1., room, size * 1.45 + 2.),
+    };
+    win.with_content_mask(Some(mask), |win| {
+        line(
+            win,
+            cx,
+            [left, top],
+            &text,
+            size,
+            if mark.disabled { 0xbabec9 } else { TEXT },
+            true,
+        )
+    });
+}
+
+fn group_title(
+    win: &mut Window,
+    cx: &mut App,
+    n: &Node,
+    mark: Mark,
+    [x, y, w, h]: [f32; 4],
+    z: f32,
+) {
+    let unit = (6. * z).max(3.);
+    let gap = (2. * z).max(1.);
+    let left = x + 14. * z;
+    let cy = y + h * 0.5;
+    // Four tiles distinguish a group from a prompt even without its label.
+    for i in 0..4 {
+        let dx = (i % 2) as f32 * (unit + gap);
+        let dy = (i / 2) as f32 * (unit + gap) - unit - gap * 0.5;
+        let color = if i == 1 { 0x54787c } else { groups::GROUP };
+        rect(win, left + dx, cy + dy, unit, unit, unit * 0.24, color);
+    }
+    let name = if n.name.trim().is_empty() {
+        "未命名分组"
+    } else {
+        &n.name
+    };
+    marked_heading(
+        win,
+        cx,
+        name,
+        mark,
+        [
+            left + unit * 2. + gap + 10. * z,
+            cy,
+            x + w - 14. * z,
+            (14. * z).max(9.),
+        ],
+    );
+}
+
 fn node(
     win: &mut Window,
     cx: &mut App,
@@ -434,6 +561,7 @@ fn node(
         z,
         chosen,
         detailed: demo,
+        mark,
     } = style;
     let [x, y, w, h] = q;
     if w < 36. * z || h < 36. * z {
@@ -444,11 +572,15 @@ fn node(
             w,
             h,
             2.,
-            if chosen { GOLD } else { n.kind.color() },
+            if chosen {
+                GOLD
+            } else {
+                mark.accent(n.kind.color())
+            },
         );
         return true;
     }
-    let c = n.kind.color();
+    let c = mark.accent(n.kind.color());
     let rad = (12. * z).max(3.);
     let mut ok = true;
     if demo || chosen {
@@ -457,13 +589,34 @@ fn node(
     if chosen {
         rect(win, x - 4., y - 4., w + 8., h + 8., rad + 4., 0x4b4034);
     }
-    let linec = if chosen { GOLD } else { 0x354459 };
+    let linec = if chosen {
+        GOLD
+    } else if mark.disabled {
+        0x79535b
+    } else if mark.locked {
+        0x827151
+    } else if mark.title {
+        0x477887
+    } else {
+        0x354459
+    };
+    let surface = if mark.title {
+        0x203944
+    } else if mark.disabled {
+        0x1b212e
+    } else {
+        CARD
+    };
     win.paint_quad(
-        fill(bounds(x, y, w, h), rgb(CARD))
+        fill(bounds(x, y, w, h), rgb(surface))
             .corner_radii(px(rad))
             .border_widths(px(if chosen { 1.8 } else { 1. }))
             .border_color(rgb(linec)),
     );
+    if mark.title {
+        group_title(win, cx, n, mark, q, z);
+        return true;
+    }
     let inner = if demo { 12. * z } else { 9. * z };
     if z < 0.66 && !demo {
         rect(win, x + inner, y + inner, 7. * z, 7. * z, 3. * z, c);
@@ -476,6 +629,28 @@ fn node(
             2. * z,
             0x7b8ea3,
         );
+        if mark.locked {
+            rect(
+                win,
+                x + w - inner - 7. * z,
+                y + inner,
+                7. * z,
+                7. * z,
+                z,
+                groups::LOCK,
+            );
+        }
+        if mark.disabled {
+            rect(
+                win,
+                x + w - inner - 17. * z,
+                y + inner + z,
+                6. * z,
+                5. * z,
+                z,
+                groups::DISABLED,
+            );
+        }
         if matches!(n.kind, Kind::Image | Kind::Preview)
             && let Some((art, ratio)) = art
         {
@@ -550,19 +725,16 @@ fn node(
                 rect(win, a - 4. * z, b - 5. * z, 2.8 * z, 2.8 * z, 1.4 * z, c);
             }
         }
-        let label = text_fit(
-            &n.name,
-            ((w - inner * 2. - (icon + 9.) * z) / ts).floor().max(1.) as usize,
-        );
-        line(
-            win,
-            cx,
-            [ix + (icon + 8.) * z, iy - 1.1 * z],
-            &label,
-            ts,
-            TEXT,
-            true,
-        );
+        let title_x = ix + (icon + 8.) * z;
+        if mark.locked || mark.disabled {
+            marked_heading(win, cx, &n.name, mark, [title_x, b, x + w - inner, ts]);
+        } else {
+            let label = text_fit(
+                &n.name,
+                ((w - inner * 2. - (icon + 9.) * z) / ts).floor().max(1.) as usize,
+            );
+            line(win, cx, [title_x, iy - 1.1 * z], &label, ts, TEXT, true);
+        }
         let body_y = y + if demo { 43. * z } else { 31. * z };
         let body_w = w - inner * 2.;
         let room = h - (body_y - y) - inner;
@@ -663,6 +835,9 @@ fn node(
                 );
             }
         }
+    }
+    if mark.locked {
+        return ok;
     }
     let radius = (5.1 * z).clamp(3.4, 7.5);
     for (side, port) in [(x, 0x98adc9), (x + w, if chosen { GOLD } else { c })] {

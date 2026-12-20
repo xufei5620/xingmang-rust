@@ -14,6 +14,11 @@ pub enum GroupMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SelectCmd {
     All,
+    MakeGroup,
+    Ungroup,
+    Lock(bool),
+    Disable(bool),
+    Parent,
     Copy,
     Paste,
     Arrange(Arrangement),
@@ -67,7 +72,7 @@ impl Studio {
         cx.notify();
     }
 
-    fn set_group(
+    pub(super) fn set_group(
         &mut self,
         mut ids: Vec<usize>,
         primary: Option<usize>,
@@ -134,6 +139,7 @@ impl Studio {
         let z = self.board.view.z;
         let (dx, dy) = (f64::from(tip[0] - at[0]) / z, f64::from(tip[1] - at[1]) / z);
         let ids = self.ids();
+        let count = self.board.expand_groups(&ids).len();
         if mode != GroupMode::Move {
             let result = if mode == GroupMode::CopyWithInputs {
                 self.board.try_duplicate_with_inputs(&ids, dx, dy)
@@ -144,7 +150,7 @@ impl Studio {
                 Ok(indices) if !indices.is_empty() => {
                     self.board.snap_fit = false;
                     self.set_group(indices, self.board.selection, w, cx);
-                    self.status = format!("已复制 {} 个节点", ids.len());
+                    self.status = format!("已复制 {count} 个节点");
                 }
                 Ok(_) => {}
                 Err(e) => self.status = e.to_string(),
@@ -153,7 +159,7 @@ impl Studio {
             match self.board.try_translate(&ids, dx, dy) {
                 Ok(true) => {
                     self.board.snap_fit = false;
-                    self.status = format!("已移动 {} 个节点", ids.len())
+                    self.status = format!("已移动 {count} 个节点")
                 }
                 Ok(false) => {}
                 Err(e) => self.status = e.to_string(),
@@ -165,6 +171,68 @@ impl Studio {
         use SelectCmd::*;
         let ids = self.ids();
         match cmd {
+            Parent => {
+                let parent = self.board.current().and_then(|n| n.parent_group);
+                let index = parent.and_then(|group| {
+                    self.board
+                        .nodes
+                        .iter()
+                        .position(|n| !n.hidden && n.group_id == Some(group))
+                });
+                if let Some(i) = index {
+                    self.jump_to(i, w, cx);
+                } else {
+                    self.status = "已在最外层".into();
+                }
+            }
+            MakeGroup => {
+                if ids.len() < 2 {
+                    self.status = "按住 Shift 选择同一层的两个或更多节点再成组".into();
+                    return;
+                }
+                match self.board.try_group(&ids) {
+                    Ok(index) => {
+                        self.set_group(vec![index], Some(index), w, cx);
+                        self.hand = false;
+                        self.board.fit();
+                        self.status = "已成组，拖动组标题可移动所有成员".into();
+                    }
+                    Err(e) => self.status = e.to_string(),
+                }
+            }
+            Ungroup => {
+                let [id] = ids.as_slice() else {
+                    self.status = "请单击组标题再解组".into();
+                    return;
+                };
+                match self.board.try_ungroup(*id) {
+                    Ok(items) => {
+                        self.set_group(items, None, w, cx);
+                        self.status = "已解组，成员和连线已保留".into();
+                    }
+                    Err(e) => self.status = e.to_string(),
+                }
+            }
+            Lock(value) | Disable(value) => {
+                let lock = matches!(cmd, Lock(_));
+                let result = if lock {
+                    self.board.try_set_locked(&ids, value)
+                } else {
+                    self.board.try_set_disabled(&ids, value)
+                };
+                self.status = match result {
+                    Ok(true) => match (lock, value) {
+                        (true, true) => "已锁定，解锁后可编辑",
+                        (true, false) => "已解除所选节点的锁定",
+                        (false, true) => "已禁用，保留内容和连线",
+                        (false, false) => "已启用所选节点",
+                    }
+                    .into(),
+                    Ok(false) => "状态未变化".into(),
+                    Err(e) => e.to_string(),
+                };
+                self.sync_name(w, cx);
+            }
             All => {
                 let all = self.board.visible_nodes().map(|(i, _)| i).collect();
                 self.set_group(all, self.board.selection, w, cx);
@@ -173,7 +241,10 @@ impl Studio {
                 if let Some(selection) = self.board.copy_set(&ids) {
                     self.multi.clipboard = Some(selection);
                     self.multi.repetition = 0;
-                    self.status = format!("已复制 {} 个节点，可在本窗口内粘贴", ids.len());
+                    self.status = format!(
+                        "已复制 {} 个节点，可在本窗口内粘贴",
+                        self.board.expand_groups(&ids).len()
+                    );
                 } else {
                     self.status = "请先选中要复制的节点".into()
                 }
@@ -212,15 +283,18 @@ impl Studio {
                     Err(e) => self.status = e.to_string(),
                 }
             }
-            Delete => match self.board.try_remove_set(&ids) {
-                Ok(true) => {
-                    self.multi.clear();
-                    self.sync_name(w, cx);
-                    self.status = format!("已删除 {} 个节点，可撤销", ids.len());
+            Delete => {
+                let count = self.board.expand_groups(&ids).len();
+                match self.board.try_remove_set(&ids) {
+                    Ok(true) => {
+                        self.multi.clear();
+                        self.sync_name(w, cx);
+                        self.status = format!("已删除 {count} 个节点，可撤销");
+                    }
+                    Ok(false) => {}
+                    Err(e) => self.status = e.to_string(),
                 }
-                Ok(false) => {}
-                Err(e) => self.status = e.to_string(),
-            },
+            }
             Layout(mode) => match self.board.try_layout(&ids, mode) {
                 Ok(true) => {
                     self.board.fit();
@@ -235,5 +309,26 @@ impl Studio {
                 Err(e) => self.status = e.to_string(),
             },
         }
+    }
+}
+
+impl Studio {
+    pub(crate) fn locate_outline_range(
+        &mut self,
+        mut ids: Vec<usize>,
+        primary: usize,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(self.files.dialog, Dialog::Outline) {
+            return;
+        }
+        ids.retain(|&i| self.board.nodes.get(i).is_some_and(|n| !n.hidden));
+        if !ids.contains(&primary) {
+            return;
+        }
+        self.jump_to(primary, w, cx);
+        self.set_group(ids, Some(primary), w, cx);
+        self.status = format!("已从资源树选择 {} 项", self.ids().len());
     }
 }

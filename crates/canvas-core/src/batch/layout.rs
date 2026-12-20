@@ -8,6 +8,117 @@ const COLUMN_GAP: f64 = 100.;
 const ROW_GAP: f64 = 52.;
 const CLEARANCE: f64 = 24.;
 
+// A selected group is a single layout item. An unselected group is also a
+// single obstacle unless the user is editing individual nodes inside it.
+// All input edges retain their actual endpoints in the saved graph.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Bounds {
+    pub(super) x: f64,
+    pub(super) y: f64,
+    pub(super) w: f64,
+    pub(super) h: f64,
+}
+
+impl Bounds {
+    fn include(&mut self, n: &Node, levels: usize) {
+        let pad = levels as f64 * crate::GROUP_PADDING;
+        let (x, y) = (n.x - pad, n.y - pad);
+        if self.w == 0. {
+            *self = Self {
+                x,
+                y,
+                w: n.w + 2. * pad,
+                h: n.h + 2. * pad,
+            };
+        } else {
+            let right = (self.x + self.w).max(n.x + n.w + pad);
+            let bottom = (self.y + self.h).max(n.y + n.h + pad);
+            self.x = self.x.min(x);
+            self.y = self.y.min(y);
+            self.w = right - self.x;
+            self.h = bottom - self.y;
+        }
+    }
+}
+
+pub(super) struct Geometry {
+    owner: Vec<usize>,
+    pub(super) bounds: Vec<Bounds>,
+    pub(super) fixed: Vec<bool>,
+    has_frames: bool,
+}
+
+impl Geometry {
+    pub(super) fn new(board: &Board, ids: &mut Vec<usize>) -> Result<Self, DocumentError> {
+        let tree = board.groups()?;
+        let len = board.nodes.len();
+        let mut collapse = vec![true; len];
+        for &i in ids.iter() {
+            for (p, _) in tree.ancestors(&board.nodes[i]) {
+                collapse[p] = false;
+            }
+        }
+        for &i in ids.iter() {
+            collapse[i] = true;
+        }
+        let mut result = Self {
+            owner: (0..len).collect(),
+            bounds: vec![Bounds::default(); len],
+            fixed: vec![false; len],
+            has_frames: false,
+        };
+        for (i, n) in board.visible_nodes() {
+            let mut root = i;
+            let mut locked = n.locked;
+            let mut depth = usize::from(n.group_id.is_some());
+            let mut levels = if collapse[i] { depth } else { 0 };
+            for (p, ancestor) in tree.ancestors(n) {
+                depth += 1;
+                locked |= ancestor.locked;
+                if collapse[p] {
+                    root = p;
+                    levels = depth;
+                }
+            }
+            result.owner[i] = root;
+            result.fixed[root] |= locked;
+            result.has_frames |= levels > 0;
+            result.bounds[root].include(n, levels);
+        }
+        ids.retain(|&i| result.owner[i] == i);
+        Ok(result)
+    }
+
+    // Translate the whole subtree by its frame offset. Preserve exact values
+    // on unchanged axes, even for fractional positions at large coordinates.
+    pub(super) fn expand(&self, board: &Board, mut planned: Vec<Position>) -> Vec<Position> {
+        planned.retain(|&(i, _, _)| !self.fixed[i]);
+        if !self.has_frames {
+            return planned;
+        }
+        let mut targets = vec![None; board.nodes.len()];
+        for (i, x, y) in planned {
+            targets[i] = Some((x, y));
+        }
+        let offset = |value, start, target| {
+            if start == target {
+                value
+            } else {
+                target + (value - start)
+            }
+        };
+        board
+            .visible_nodes()
+            .filter_map(|(i, n)| {
+                let root = self.owner[i];
+                let (x, y) = targets[root]?;
+                let bounds = self.bounds[root];
+                Some((i, offset(n.x, bounds.x, x), offset(n.y, bounds.y, y)))
+            })
+            .collect()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LayoutMode {
     Horizontal,
@@ -69,6 +180,8 @@ impl Board {
         };
         let &[id] = ids else { return result };
         if !self.visible(id)
+            || self.nodes[id].group_id.is_some()
+            || self.is_locked(id)
             || !threshold.is_finite()
             || threshold < 0.
             || !document::valid_position(x, y)
@@ -117,7 +230,18 @@ impl Board {
         } else {
             self.batch_ids(ids)
         };
+        let geometry = Geometry::new(self, &mut ids)?;
         if ids.len() < 2 {
+            if ids
+                .first()
+                .is_some_and(|&i| self.nodes[i].group_id.is_some())
+            {
+                return Err(DocumentError::GroupLayout);
+            }
+            return Ok(false);
+        }
+        ids.retain(|&i| !geometry.fixed[i]);
+        if ids.is_empty() {
             return Ok(false);
         }
 
@@ -131,26 +255,26 @@ impl Board {
         let (mut u, mut v) = (f64::INFINITY, f64::INFINITY);
         for (slot, &i) in ids.iter().enumerate() {
             local[i] = slot;
-            let rect = Rect::new(&self.nodes[i], horizontal);
+            let rect = Rect::new(&geometry.bounds[i], horizontal);
             u = u.min(rect.u);
             v = v.min(rect.v);
         }
         let mut fixed = Vec::new();
         for (i, n) in self.visible_nodes() {
             document::check_node(i, n)?;
-            if local[i] == usize::MAX {
-                fixed.push(Rect::new(n, horizontal));
+            if geometry.owner[i] == i && local[i] == usize::MAX {
+                fixed.push(Rect::new(&geometry.bounds[i], horizontal));
             }
         }
         fixed.sort_unstable_by(|a, b| a.u.total_cmp(&b.u));
 
         let smart = mode == LayoutMode::Smart;
         let columns = if smart {
-            self.layout_columns(&local, count)
+            self.layout_columns(&local, &geometry.owner, count)
         } else {
             ids.sort_unstable_by(|&i, &j| {
-                let a = Rect::new(&self.nodes[i], horizontal);
-                let b = Rect::new(&self.nodes[j], horizontal);
+                let a = Rect::new(&geometry.bounds[i], horizontal);
+                let b = Rect::new(&geometry.bounds[j], horizontal);
                 a.v.total_cmp(&b.v)
                     .then(a.u.total_cmp(&b.u))
                     .then(i.cmp(&j))
@@ -163,7 +287,7 @@ impl Board {
             let mut positions: Vec<Position> = Vec::with_capacity(count);
             let mut cross = u;
             for column in &columns {
-                let rect = |i: usize| Rect::new(&self.nodes[i], horizontal);
+                let rect = |i: usize| Rect::new(&geometry.bounds[i], horizontal);
                 let width = column.iter().map(|&i| rect(i).width).fold(0., f64::max);
                 sweep.advance(cross, width);
                 let mut cursor = start;
@@ -191,17 +315,17 @@ impl Board {
                 positions = plan(top);
             }
         }
-        self.move_batch(positions)
+        self.move_batch(geometry.expand(self, positions))
     }
 
-    fn layout_columns(&self, local: &[usize], count: usize) -> Vec<Vec<usize>> {
+    fn layout_columns(&self, local: &[usize], owner: &[usize], count: usize) -> Vec<Vec<usize>> {
         // Kahn's algorithm, with longest upstream path as rank. Dependencies
         // across the selection boundary do not affect the induced subgraph.
         let mut incoming = vec![0usize; count];
         let mut outgoing = vec![Vec::new(); count];
         for (a, b) in self.visible_links() {
-            let (a, b) = (local[a], local[b]);
-            if a < count && b < count {
+            let (a, b) = (local[owner[a]], local[owner[b]]);
+            if a < count && b < count && a != b {
                 incoming[b] += 1;
                 outgoing[a].push(b);
             }
@@ -242,7 +366,7 @@ struct Rect {
 }
 
 impl Rect {
-    fn new(n: &Node, horizontal: bool) -> Self {
+    fn new(n: &Bounds, horizontal: bool) -> Self {
         if horizontal {
             Self {
                 u: n.y,

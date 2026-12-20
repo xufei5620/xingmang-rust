@@ -2,9 +2,10 @@
 //! The caller selects and reads the file. Nothing here resolves a URI,
 //! starts a workflow, follows a path, or writes a project.
 mod format;
+mod groups;
 mod pictures;
 
-use format::{OldNode, Position, valid_id, valid_string};
+use format::{OldNode, valid_id, valid_string};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use xingmang_canvas_core::{Board, DocumentError, Kind, MAX_NAME_BYTES, MAX_TEXT_BYTES, Node};
@@ -28,7 +29,7 @@ impl fmt::Display for ImportError {
 
 impl std::error::Error for ImportError {}
 
-/// Import a v1 project package, v3 local project record or v2 workflow.
+/// Import a v1 project package, v3 local project record or standalone v1/v2 workflow.
 /// The board is independent of the original. Present warnings before saving.
 pub fn import(bytes: &[u8]) -> Result<Imported, ImportError> {
     let (graph, images) = format::read(bytes)?;
@@ -40,12 +41,12 @@ pub fn import(bytes: &[u8]) -> Result<Imported, ImportError> {
         }
     }
 
-    let positions = absolute_positions(&graph.nodes, &indices)?;
     let mut board = Board::blank();
     let mut groups = 0;
     let mut unsupported = 0;
+    let mut unknown = HashSet::new();
     let mut transforms = 0;
-    for (old, pos) in graph.nodes.iter().zip(positions) {
+    for (index, old) in graph.nodes.iter().enumerate() {
         // Old saves omit dimensions for cards that were never resized.
         let (kind, label, default_w, default_h) = match old.kind.as_str() {
             "text" => (Kind::Prompt, "文本", 240., 180.),
@@ -64,10 +65,29 @@ pub fn import(bytes: &[u8]) -> Result<Imported, ImportError> {
             "gallery" => (Kind::Preview, "图库", 360., 300.),
             "group" => {
                 groups += 1;
-                (Kind::Prompt, "分组", 224., 64.)
+                (Kind::Prompt, "分组", 224., 48.)
             }
             other => {
                 unsupported += 1;
+                // The old registry knows these tools even though the native
+                // editor can only show their text. Keep their links and flags.
+                if !matches!(
+                    other,
+                    "video-input"
+                        | "audio-input"
+                        | "video-generate"
+                        | "video"
+                        | "router"
+                        | "drama-bible"
+                        | "drama-script"
+                        | "drama-parse"
+                        | "drama-character"
+                        | "drama-scene"
+                        | "drama-prop"
+                        | "drama-shot"
+                ) {
+                    unknown.insert(index);
+                }
                 (Kind::Prompt, other, 224., 148.)
             }
         };
@@ -91,17 +111,27 @@ pub fn import(bytes: &[u8]) -> Result<Imported, ImportError> {
                 old.height.unwrap_or(default_h),
             )
         };
-        let mut node = Node::new(pos.x, pos.y, width, height, title, kind, board.nodes.len());
+        let pos = old.position;
+        let mut node = Node::new(pos.x, pos.y, width, height, title, kind, index);
+        if old.kind == "group" {
+            // The workflow header limits the graph to 5,000 nodes.
+            node.group_id = Some(index as u32 + 1);
+        }
         node.text = text_for(old)?;
         node.missing_media = matches!(kind, Kind::Image | Kind::Preview)
             || old.data.result.is_some()
             || !old.data.candidate_asset_ids.is_empty();
+        if node.group_id.is_some() && node.missing_media {
+            return Err(ImportError("旧画布的分组标题不能承载素材或候选图"));
+        }
         board.nodes.push(node);
     }
+    let shifted = groups::restore(&mut board.nodes, &graph.nodes, &indices)?;
 
     let mut edge_ids = HashSet::with_capacity(graph.edges.len());
     let mut pairs = HashSet::with_capacity(graph.edges.len());
     let mut skipped = 0;
+    let mut disconnected = 0;
     for edge in &graph.edges {
         if !valid_id(&edge.id)
             || !edge_ids.insert(&edge.id)
@@ -116,7 +146,12 @@ pub fn import(bytes: &[u8]) -> Result<Imported, ImportError> {
         ) else {
             return Err(ImportError("旧画布的连线指向不存在的节点"));
         };
-        if from == to || !pairs.insert((from, to)) {
+        if board.nodes[from].group_id.is_some() || board.nodes[to].group_id.is_some() {
+            return Err(ImportError("旧画布的分组标题没有端口，不能直接连接"));
+        }
+        if unknown.contains(&from) || unknown.contains(&to) {
+            disconnected += 1;
+        } else if from == to || !pairs.insert((from, to)) {
             skipped += 1;
         } else {
             board.links.push((from, to));
@@ -126,10 +161,31 @@ pub fn import(bytes: &[u8]) -> Result<Imported, ImportError> {
     board.fit();
 
     let mut warnings = vec![
-        "副本保留静态节点图和文字。原工作流的模型、运行参数、端口、锁定状态和视图不会恢复。"
+        "副本保留静态节点图和文字。原工作流的模型、运行参数、端口、视图、项目元数据和未识别字段不会恢复。"
             .to_owned(),
     ];
+    if let Some(report) = &graph.migration {
+        warnings.push("已按第 1 版独立工作流迁移节点和连线。旧运行状态和错误信息未导入。".into());
+        if report.results > 0 {
+            warnings.push(format!(
+                "{} 个节点带有旧素材结果。独立工作流不提供原图，未访问素材地址或恢复生成任务。",
+                report.results
+            ));
+        }
+        if report.unsupported_outputs > 0 {
+            warnings.push(format!(
+                "{} 个节点的类型不支持文字输出，已略过其额外输出字段。",
+                report.unsupported_outputs
+            ));
+        }
+    }
     pictures::restore(&mut board, &graph.nodes, &images, &mut warnings);
+    // Hydrate the complete document before applying edit and run restrictions.
+    // Keep only each node's own flags so unlocking a group can release children.
+    for (index, (node, old)) in board.nodes.iter_mut().zip(&graph.nodes).enumerate() {
+        node.locked = old.locked;
+        node.disabled = old.disabled || unknown.contains(&index);
+    }
     if transforms > 0 {
         warnings.push(format!(
             "{transforms} 个图像处理节点已转成静态图像节点，编辑步骤未恢复。"
@@ -140,13 +196,31 @@ pub fn import(bytes: &[u8]) -> Result<Imported, ImportError> {
     }
     if groups > 0 {
         warnings.push(format!(
-            "{groups} 个分组已转成标题卡，子节点已换算为画布坐标。"
+            "已保留 {groups} 个分组及其层级。原分组框改用标题卡显示，框的尺寸和样式未保留。"
         ));
+    }
+    if shifted > 0 {
+        warnings.push(format!(
+            "为避免遮住组内内容，已向上移动 {shifted} 个组标题。普通节点的画布坐标未变。"
+        ));
+    }
+    if graph
+        .nodes
+        .iter()
+        .any(|n| n.data.group.as_deref().is_some_and(|s| !s.is_empty()))
+    {
+        warnings.push("节点的模型调用分组未导入。".into());
     }
     if unsupported > 0 {
         warnings.push(format!(
             "{unsupported} 个暂不支持的节点已转成文字占位，专用设置未保留。"
         ));
+    }
+    if !unknown.is_empty() {
+        warnings.push(format!("已禁用 {} 个未知类型的占位节点。", unknown.len()));
+    }
+    if disconnected > 0 {
+        warnings.push(format!("已略过未知节点关联的 {disconnected} 条连线。"));
     }
     if skipped > 0 {
         warnings.push(format!("已略过 {skipped} 条自连线或方向相同的重复连线。"));
@@ -175,7 +249,7 @@ fn text_for(node: &OldNode) -> Result<String, ImportError> {
         text.push_str(body);
     }
     for (label, section) in [
-        ("提示词", data.prompt.as_str()),
+        ("提示词", data.prompt.as_deref().unwrap_or_default()),
         ("输出文字", data.output_text.as_deref().unwrap_or_default()),
     ] {
         if section.is_empty() {
@@ -190,48 +264,6 @@ fn text_for(node: &OldNode) -> Result<String, ImportError> {
         return Err(ImportError("节点正文超过新版 256 KiB 上限，未截断导入"));
     }
     Ok(text)
-}
-
-// A group may appear after its children. Memoize completed paths so that a
-// long chain takes linear time without a recursive walk on the UI thread.
-fn absolute_positions(
-    nodes: &[OldNode],
-    indices: &HashMap<&str, usize>,
-) -> Result<Vec<Position>, ImportError> {
-    let mut absolute = vec![Position { x: 0., y: 0. }; nodes.len()];
-    let mut visiting = vec![false; nodes.len()];
-    let mut done = vec![false; nodes.len()];
-    let mut path = Vec::new();
-    for start in 0..nodes.len() {
-        let mut cursor = start;
-        let mut origin = loop {
-            if done[cursor] {
-                break absolute[cursor];
-            }
-            if visiting[cursor] {
-                return Err(ImportError("旧画布存在循环嵌套的分组"));
-            }
-            visiting[cursor] = true;
-            path.push(cursor);
-            let Some(parent) = nodes[cursor].parent_id.as_deref() else {
-                break Position { x: 0., y: 0. };
-            };
-            cursor = *indices
-                .get(parent)
-                .ok_or(ImportError("旧画布节点的父分组不存在"))?;
-            if nodes[cursor].kind != "group" {
-                return Err(ImportError("旧画布节点的父对象不是分组"));
-            }
-        };
-        while let Some(index) = path.pop() {
-            origin.x += nodes[index].position.x;
-            origin.y += nodes[index].position.y;
-            absolute[index] = origin;
-            visiting[index] = false;
-            done[index] = true;
-        }
-    }
-    Ok(absolute)
 }
 
 #[cfg(test)]

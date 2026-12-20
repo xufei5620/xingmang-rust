@@ -40,9 +40,9 @@
 
 | 编号 | 功能 | 旧版依据 | 验收场景 | 状态 |
 | --- | --- | --- | --- | --- |
-| CNV-028 | 旧版工作流 | canvas-v2/src/persistence/workflow-serializer.v2.test.ts:53 | 读入 v1 文件并按 v2 保存，迁移节点结构，去掉仅有远程地址的旧素材，重新打开仍能编辑。 | 待迁移 |
-| CNV-029 | 未知节点 | canvas-v2/src/persistence/workflow-serializer.v2.test.ts:125 | 载入含未知类型的旧图，保留禁用占位与位置并断开相关连线，其他节点照常可用。 | 待迁移 |
-| CNV-030 | 已知禁用节点 | canvas-v2/src/persistence/workflow-serializer.v2.test.ts:161 | 保存含锁定和已知禁用节点的工程，重开后保留状态及合法连线。 | 待迁移 |
+| CNV-028 | 旧版工作流 | canvas-v2/src/persistence/workflow-serializer.v2.test.ts:53 | 读入 v1 文件并按 v2 保存，迁移节点结构，去掉仅有远程地址的旧素材，重新打开仍能编辑。 | 部分实现 |
+| CNV-029 | 未知节点 | canvas-v2/src/persistence/workflow-serializer.v2.test.ts:125 | 载入含未知类型的旧图，保留禁用占位与位置并断开相关连线，其他节点照常可用。 | 待实机 |
+| CNV-030 | 已知禁用节点 | canvas-v2/src/persistence/workflow-serializer.v2.test.ts:161 | 保存含锁定和已知禁用节点的工程，重开后保留状态及合法连线。 | 待实机 |
 | CNV-031 | 旧图像端口 | canvas-v2/src/persistence/workflow-serializer.v2.test.ts:222 | 载入单图旧端口的工作流，迁移到对应多图端口，合法上游关系仍可读。 | 待迁移 |
 | CNV-032 | 异常连线 | canvas-v2/src/persistence/workflow-serializer.v2.test.ts:280 | 载入含悬空、类型不符、超出容量和闭环的边，重复载入时剔除同一批违规边。 | 待迁移 |
 | CNV-033 | 视口与布局 | canvas-v2/src/persistence/workflow-serializer.v2.test.ts:317 | 移动节点、调整分组和缩放后保存，再开恢复坐标、布局及保存时的视口。 | 部分实现 |
@@ -110,7 +110,7 @@
 | CNV-090 | 上下文命令 | canvas-v2/src/editor/context-menu.v2.test.ts:30 | 根据可运行、已锁定、已禁用及是否包含组切换命令，不能执行的节点不提供运行。 | 待迁移 |
 | CNV-091 | 菜单焦点 | canvas-v2/src/components/CanvasContextMenu.test.ts:90 | 用方向键只走可见项，Esc 关闭并归还焦点，Tab 与外部点击不抢焦点，禁用项不触发动作。 | 待迁移 |
 | CNV-092 | 选区工具栏 | canvas-v2/src/components/selection-toolbar-model.test.ts:21 | 展开两组操作，当前不可用项说明原因，锁定及运行状态与选区一致，窄屏或屏幕底部仍可操作。 | 部分实现 |
-| CNV-093 | 资源树 | canvas-v2/src/components/resource-tree-model.test.ts:17 | 浏览嵌套组、折叠、按名称或编号搜索，搜索期间临时展开匹配项的祖先，范围选择不含隐藏子项。 | 待迁移 |
+| CNV-093 | 资源树 | canvas-v2/src/components/resource-tree-model.test.ts:17 | 浏览嵌套组、折叠、按名称或编号搜索，搜索期间临时展开匹配项的祖先，范围选择不含隐藏子项。 | 部分实现 |
 | CNV-094 | 树上编辑 | canvas-v2/src/components/resource-tree-model.test.ts:120 | 从资源树重命名、锁定和成组，每次操作可单步撤销和重做，保留既有组配置。 | 待迁移 |
 | CNV-095 | 树菜单目标 | canvas-v2/src/components/ResourceTreeMenu.test.ts:41 | 已在画布选中甲时打开乙的行菜单，命令仅作用于乙，筛选隐藏乙时关闭菜单，焦点在树时不误删甲。 | 待迁移 |
 | CNV-096 | 连续修改历史 | canvas-v2/src/store/canvas-reducer.v2.test.ts:39 | 一次拖动或缩放只生成一步撤销，连续输入可合并，停顿或插入移动操作后分开记录。 | 部分实现 |
@@ -121,9 +121,9 @@
 
 | 编号 | 功能 | 旧版依据 | 验收场景 | 状态 |
 | --- | --- | --- | --- | --- |
-| CNV-099 | 成组与解组 | canvas-v2/src/editor/grouping.v2.test.ts:12 | 选择至少两个同级节点成组再解组，保持世界坐标和连线不变，跨级或不足两个时拒绝。 | 待迁移 |
-| CNV-100 | 嵌套分组 | canvas-v2/src/editor/grouping.v2.test.ts:29 | 组内再次成组仍保持位置，包含父子循环、缺失父组或超深层级的请求不得写入。 | 待迁移 |
-| CNV-101 | 组标题与边界 | canvas-v2/src/editor/grouping-layout.test.ts:28 | 嵌套成组时为标题留空间并逐级扩展祖先，其他子节点位置不变，祖先锁定导致无法扩展时不改任何节点。 | 待迁移 |
+| CNV-099 | 成组与解组 | canvas-v2/src/editor/grouping.v2.test.ts:12 | 选择至少两个同级节点成组再解组，保持世界坐标和连线不变，跨级或不足两个时拒绝。 | 待实机 |
+| CNV-100 | 嵌套分组 | canvas-v2/src/editor/grouping.v2.test.ts:29 | 组内再次成组仍保持位置，包含父子循环、缺失父组或超深层级的请求不得写入。 | 待实机 |
+| CNV-101 | 组标题与边界 | canvas-v2/src/editor/grouping-layout.test.ts:28 | 嵌套成组时为标题留空间并逐级扩展祖先，其他子节点位置不变，祖先锁定导致无法扩展时不改任何节点。 | 部分实现 |
 | CNV-102 | 整理组内内容 | canvas-v2/src/editor/organize-groups.test.ts:49 | 选中组后从内向外按实际高度整理，扩张时避让邻居，无选区时整理全部组，锁定节点冲突则整体拒绝。 | 待迁移 |
 | CNV-103 | 跨组对齐 | canvas-v2/src/editor/selection-layout.test.ts:43 | 选择根节点与组内节点，分别向左右、上下及两个轴的中心对齐，按真实尺寸定位，未选节点不变。 | 部分实现 |
 | CNV-104 | 等距分布 | canvas-v2/src/editor/selection-layout.test.ts:72 | 选择三个以上不同大小节点，按横向和纵向分布使间距一致，锁定节点及锁定祖先固定，一步撤销恢复全部几何。 | 部分实现 |
@@ -202,7 +202,7 @@
 | CNV-167 | 确认期间改图 | canvas-v2/src/App.tsx:6708 | 打开预检后修改节点，再确认时重新计算并要求复核，不能沿用旧的付费确认。 | 待迁移 |
 | CNV-168 | 运行前保存 | canvas-v2/src/App.tsx:6731 | 项目写入失败或保存期间失去执行权限时不启动，成功后运行关联当前图和项目并打开运行记录。 | 待迁移 |
 | CNV-169 | 定位阻塞项 | canvas-v2/src/components/RunPreflight.test.ts:43 | 预检显示本地拼图、平铺参数错误或缺素材时能定位具体节点，模型分组问题另给配置入口，点击定位不执行。 | 部分实现 |
-| CNV-170 | 跳过链 | canvas-v2/src/runtime/run-preflight.v2.test.ts:67 | 禁用上游时其后继显示跳过，无关可运行分支继续，跳过链不要求准备付费模型。 | 待迁移 |
+| CNV-170 | 跳过链 | canvas-v2/src/runtime/run-preflight.v2.test.ts:67 | 禁用上游时其后继显示跳过，无关可运行分支继续，跳过链不要求准备付费模型。 | 部分实现 |
 | CNV-171 | 已有结果提示 | canvas-v2/src/runtime/run-preflight-kept-result.test.ts:42 | 预检保留最大请求数并单列可能复用的结果，已编辑、被阻止或明确要求重做的目标不计为可复用。 | 待迁移 |
 | CNV-172 | 预估费用 | canvas-v2/src/runtime/run-quote.test.ts:40 | 使用模拟价格、分组倍率和最大请求数核算，排除缓存、跳过、阻塞与本地操作，价格未知时列出无法估价的项。 | 待迁移 |
 | CNV-173 | 估价状态 | canvas-v2/src/runtime/run-quote.test.ts:65 | 读取时提示等待，无法定价不显示为免费，极小非零费用仍可识别为估算。 | 待迁移 |

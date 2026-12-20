@@ -1,5 +1,7 @@
 //! Software overview for the canvas. Coordinates are already in screen pixels.
 //! BGRA on output, with no extra pass to convert or premultiply the image.
+use super::groups::{DISABLED, GroupLayers, LOCK, Mark};
+use xingmang_canvas_core::COLORS;
 type Pixel = [u8; 4];
 
 const fn color(rgb: u32) -> Pixel {
@@ -10,13 +12,7 @@ const BACKGROUND: Pixel = color(0x101620);
 const GRID: Pixel = color(0x242f40);
 const WIRE: Pixel = color(0x485e79);
 const GOLD: Pixel = color(0xffcf65);
-// The overview uses the same group order as the full-size cards.
-const ACCENTS: [Pixel; 4] = [
-    color(0x83acff),
-    color(0xedbe78),
-    color(0x5dccbb),
-    color(0xb89af8),
-];
+// The stress scene cycles through these four kinds.
 const FILLS: [Pixel; 4] = [
     color(0x385b92),
     color(0x88633f),
@@ -208,7 +204,7 @@ impl Image {
         self.line(prev, [u, v]);
     }
 
-    fn node(&mut self, [x, y, w, h]: [f32; 4], id: usize, selected: bool, zoom: f32) {
+    fn node(&mut self, [x, y, w, h]: [f32; 4], id: usize, selected: bool, zoom: f32, mark: Mark) {
         if ![x, y, w, h].iter().all(|n| n.is_finite())
             || w <= 0.0
             || h <= 0.0
@@ -228,13 +224,21 @@ impl Image {
         let bottom = snap(y + h).max(top + 1).max(1);
         let (width, height) = (right - left, bottom - top);
         let group = id % 4;
-        let (accent, fill, surface) = (ACCENTS[group], FILLS[group], SURFACES[group]);
+        let accent = color(mark.accent(COLORS[group]));
+        let (fill, surface) = (FILLS[group], SURFACES[group]);
         if selected {
             self.rect(left - 2, top - 2, right + 2, bottom + 2, GOLD);
             self.rect(left - 1, top - 1, right + 1, bottom + 1, BACKGROUND);
         }
         if h < 2.0 || w < 4.0 {
             self.rect(left, top, right, bottom, accent);
+        } else if mark.title {
+            self.rect(left, top, right, bottom, color(0x20434c));
+            self.rect(left, top, right, top + 1, accent);
+            if height >= 6 {
+                let y = top + height / 2;
+                self.rect(left + 2, y, left + width / 2, y + 1, accent);
+            }
         } else if h < 10.0 || w < 17.0 {
             self.rect(left, top + 1, right, bottom, fill);
             self.rect(left, top, right, top + 1, accent);
@@ -261,19 +265,27 @@ impl Image {
                 self.rect(icon, body + 3, left + width / 2, body + 4, fill);
             }
         }
+        if width >= 5 && height >= 3 {
+            if mark.locked {
+                self.rect(right - 2, top, right, bottom, color(LOCK));
+            }
+            if mark.disabled {
+                self.rect(left, top, left + 2, bottom, color(DISABLED));
+            }
+        }
     }
 }
 
-/// Rasterize a new, tightly packed, opaque BGRA8 frame. Boxes and IDs are
-/// parallel lists. Wires are endpoint pairs with horizontal cubic handles.
-pub fn raster(
-    width: u32,
-    height: u32,
+/// Only grouped boards need a clear background for live quads underneath.
+/// The flat overview stays a single opaque texture.
+pub(super) fn render(
+    [width, height]: [u32; 2],
     zoom: f32,
     boxes: &[[f32; 4]],
     ids: &[usize],
     wires: &[[f32; 4]],
     selected: Option<usize>,
+    groups: &GroupLayers,
 ) -> Vec<u8> {
     let (width, height) = (width as usize, height as usize);
     if width == 0 || height == 0 || width > i32::MAX as usize || height > i32::MAX as usize {
@@ -286,7 +298,14 @@ pub fn raster(
     if pixels.try_reserve_exact(size).is_err() {
         return Vec::new();
     }
-    pixels.resize(size, BACKGROUND);
+    pixels.resize(
+        size,
+        if groups.has_frames() {
+            [0; 4]
+        } else {
+            BACKGROUND
+        },
+    );
     let mut image = Image {
         width,
         height,
@@ -305,11 +324,11 @@ pub fn raster(
         if selected == Some(id) {
             active = Some((bounds, id));
         } else {
-            image.node(bounds, id, false, zoom);
+            image.node(bounds, id, false, zoom, groups.mark(id));
         }
     }
     if let Some((bounds, id)) = active {
-        image.node(bounds, id, true, zoom);
+        image.node(bounds, id, true, zoom, groups.mark(id));
     }
     image.pixels.into_flattened()
 }
@@ -317,6 +336,26 @@ pub fn raster(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn raster(
+        width: u32,
+        height: u32,
+        zoom: f32,
+        boxes: &[[f32; 4]],
+        ids: &[usize],
+        wires: &[[f32; 4]],
+        selected: Option<usize>,
+    ) -> Vec<u8> {
+        render(
+            [width, height],
+            zoom,
+            boxes,
+            ids,
+            wires,
+            selected,
+            &GroupLayers::default(),
+        )
+    }
 
     fn pixel(frame: &[u8], width: usize, x: usize, y: usize) -> Pixel {
         let at = (y * width + x) * 4;
@@ -376,13 +415,42 @@ mod tests {
     fn group_colors_match_ids_and_selected_node_paints_last() {
         let boxes = [[3.0, 3.0, 3.0, 2.0], [0.0, 0.0, 8.0, 8.0]];
         let frame = raster(8, 8, 0.1, &boxes, &[7, 1], &[[0.0, 3.5, 8.0, 3.5]], Some(7));
-        assert_eq!(pixel(&frame, 8, 3, 3), ACCENTS[3]);
+        assert_eq!(pixel(&frame, 8, 3, 3), color(COLORS[3]));
         assert_eq!(pixel(&frame, 8, 1, 3), GOLD);
-        assert_eq!(pixel(&frame, 8, 0, 0), ACCENTS[1]);
+        assert_eq!(pixel(&frame, 8, 0, 0), color(COLORS[1]));
         let bounds = [[-0.9, -0.9, 1.0, 1.0], [7.9, 7.9, 1.0, 1.0]];
         let frame = raster(8, 8, 0.1, &bounds, &[4, 2], &[], None);
-        assert_eq!(pixel(&frame, 8, 0, 0), ACCENTS[0]);
-        assert_eq!(pixel(&frame, 8, 7, 7), ACCENTS[2]);
+        assert_eq!(pixel(&frame, 8, 0, 0), color(COLORS[0]));
+        assert_eq!(pixel(&frame, 8, 7, 7), color(COLORS[2]));
+    }
+
+    #[test]
+    fn grouped_backdrop_reveals_live_frames_and_keeps_inherited_marks() {
+        use crate::groups::GROUP;
+        use xingmang_canvas_core::{Board, Kind, Node};
+
+        let mut board = Board::blank();
+        let mut title = Node::new(0., 0., 224., 48., "组", Kind::Prompt, 0);
+        title.group_id = Some(7);
+        let mut card = Node::new(0., 64., 224., 148., "卡片", Kind::Prompt, 0);
+        card.parent_group = Some(7);
+        board.nodes = vec![title, card];
+        let mut groups = GroupLayers::default();
+        let boxes = [[4., 4., 30., 8.], [4., 18., 30., 12.]];
+        let draw = |layers: &GroupLayers| render([48, 48], 0.1, &boxes, &[0, 1], &[], None, layers);
+        groups.update(&board);
+        let frame = draw(&groups);
+        assert_eq!(pixel(&frame, 48, 0, 0), [0; 4]);
+        assert_eq!(pixel(&frame, 48, 12, 36), GRID);
+        assert_eq!(pixel(&frame, 48, 10, 4), color(GROUP));
+        assert_eq!(pixel(&frame, 48, 10, 6), color(0x20434c));
+        board.nodes[0].locked = true;
+        board.nodes[1].disabled = true;
+        board.changed();
+        groups.update(&board);
+        let frame = draw(&groups);
+        assert_eq!(pixel(&frame, 48, 33, 24), color(LOCK));
+        assert_eq!(pixel(&frame, 48, 4, 24), color(DISABLED));
     }
 
     #[test]

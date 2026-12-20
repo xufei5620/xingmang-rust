@@ -44,7 +44,7 @@ impl Studio {
             return;
         }
         let (offset, copy) = match self.drag {
-            Some(Drag::Group { at, tip, mode }) => (
+            Some(Drag::Group { at, tip, mode, .. }) => (
                 [tip[0] - at[0], tip[1] - at[1]],
                 mode != crate::studio::GroupMode::Move,
             ),
@@ -92,13 +92,11 @@ impl Studio {
                     f32::NEG_INFINITY,
                 ];
                 let mut visible = Vec::new();
-                let iter = self
-                    .multi
-                    .group
-                    .iter()
-                    .copied()
-                    .chain(self.board.selection.filter(|_| !self.multi.active()));
-                for i in iter {
+                let cards = match &self.drag {
+                    Some(Drag::Group { preview, .. }) => preview.as_slice(),
+                    _ => self.multi.group.as_slice(),
+                };
+                for &i in cards {
                     let Some(n) = self.board.nodes.get(i).filter(|n| !n.hidden) else {
                         continue;
                     };
@@ -198,6 +196,7 @@ impl Studio {
                     ),
             )
             .child(small("拖动一起移动，Alt 拖动创建副本。").mb(px(6.)))
+            .child(self.organize(cx))
             .child(rule())
             .child(caption("对齐"))
             .child(
@@ -270,6 +269,186 @@ impl Studio {
                     .w_full()
                     .h(px(32.))
                     .child(small("结束多选  Esc")),
+            )
+    }
+}
+
+impl Studio {
+    pub(crate) fn all_selected_locked(&self) -> bool {
+        if self.multi.active() {
+            self.multi.group.iter().all(|&i| self.board.nodes[i].locked)
+        } else {
+            self.board.current().is_some_and(|n| n.locked)
+        }
+    }
+
+    pub(super) fn organize(&self, cx: &Context<Self>) -> Div {
+        let Some(item) = self.board.current() else {
+            return stack();
+        };
+        let batch = self.multi.active();
+        let locked = self.all_selected_locked();
+        let disabled = if batch {
+            self.multi
+                .group
+                .iter()
+                .all(|&i| self.board.nodes[i].disabled)
+        } else {
+            item.disabled
+        };
+        let header = item.group_id.is_some() && !batch;
+        let has_parent = item.parent_group.is_some() && !batch;
+        let inherited_lock = has_parent && !locked && self.selected_locked();
+        let toggle = |id, caption: &'static str, command, on| {
+            flat(id, Cmd::Select(command), cx)
+                .flex_1()
+                .min_w_0()
+                .h(px(33.))
+                .text_size(px(12.5))
+                .bg(rgb(if on { ACTIVE } else { CARD }))
+                .text_color(rgb(if on { GOLD } else { TEXT }))
+                .child(caption)
+        };
+        let buttons = || row().w_full().gap(px(6.)).flex_shrink_0();
+        stack()
+            .gap(px(8.))
+            .flex_shrink_0()
+            .when(header, |d| {
+                let count = self
+                    .board
+                    .group_members(self.board.selection.unwrap_or_default())
+                    .len()
+                    .saturating_sub(1);
+                d.child(small(format!("分组内有 {count} 项，拖动标题一起移动。")))
+            })
+            .when(header || has_parent || batch, |d| {
+                d.child(
+                    buttons()
+                        .when(batch, |d| {
+                            d.child(toggle("make-group", "选区成组", SelectCmd::MakeGroup, true))
+                        })
+                        .when(header && !self.selected_locked(), |d| {
+                            d.child(toggle("ungroup", "解组", SelectCmd::Ungroup, false))
+                        })
+                        .when(has_parent, |d| {
+                            d.child(toggle(
+                                "parent",
+                                "选中父组",
+                                SelectCmd::Parent,
+                                inherited_lock,
+                            ))
+                        }),
+                )
+            })
+            .when(inherited_lock, |d| {
+                d.child(small("上层分组已锁定，请先选中父组解锁。"))
+            })
+            .when(!inherited_lock, |d| {
+                d.child(
+                    buttons()
+                        .child(toggle(
+                            "lock",
+                            if locked { "解锁" } else { "锁定" },
+                            SelectCmd::Lock(!locked),
+                            locked,
+                        ))
+                        .when(batch || !locked, |d| {
+                            d.child(toggle(
+                                "disable",
+                                if disabled { "启用" } else { "禁用" },
+                                SelectCmd::Disable(!disabled),
+                                disabled,
+                            ))
+                        }),
+                )
+            })
+            .when(
+                !batch
+                    && self
+                        .board
+                        .selection
+                        .is_some_and(|i| self.board.is_disabled(i)),
+                |d| {
+                    d.child(
+                        small(if disabled {
+                            "已禁用，检查时跳过，连线保留。"
+                        } else {
+                            "上层分组已禁用，将跳过此项。"
+                        })
+                        .text_color(rgb(GOLD)),
+                    )
+                },
+            )
+    }
+
+    pub(super) fn readonly_node(
+        &self,
+        item: &crate::board::Node,
+        pad: f32,
+        width: f32,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let photo = item
+            .media_id
+            .as_deref()
+            .and_then(|id| self.board.picture(id));
+        stack()
+            .id("locked-props")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p(px(pad))
+            .gap(px(14.))
+            .child(
+                row()
+                    .gap(px(7.))
+                    .text_color(rgb(GOLD))
+                    .child(glyph(I::Lock, 15.))
+                    .child("已锁定"),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .text_ellipsis()
+                    .overflow_hidden()
+                    .child(item.name.clone()),
+            )
+            .child(self.organize(cx))
+            .when(!item.text.is_empty(), |d| {
+                d.child(small("正文  ·  只读")).child(
+                    Styled::h(
+                        Textarea::new(&self.body)
+                            .aria_label("只读正文")
+                            .disabled(true),
+                        px(152.),
+                    )
+                    .w_full()
+                    .font_family(FONT)
+                    .bg(rgb(NIGHT))
+                    .rounded(px(6.)),
+                )
+            })
+            .when_some(photo, |d, _| {
+                d.when_some(self.brush.preview(item), |d, img_data| {
+                    d.child(
+                        img(img_data)
+                            .w(px(width))
+                            .h(px(width * 0.64))
+                            .object_fit(ObjectFit::Contain),
+                    )
+                })
+                .child(
+                    flat("export-locked", Cmd::File(FileCmd::ExportPhoto), cx)
+                        .h(px(32.))
+                        .bg(rgb(CARD))
+                        .child("另存图片"),
+                )
+            })
+            .child(
+                flat("copy-locked", Cmd::Select(SelectCmd::Copy), cx)
+                    .h(px(32.))
+                    .bg(rgb(CARD))
+                    .child("复制到画布剪贴板"),
             )
     }
 }

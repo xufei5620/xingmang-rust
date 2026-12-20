@@ -1,5 +1,5 @@
 use xingmang_canvas_core::{Board, Kind, MAX_LINKS, MAX_NODES, Node};
-use xingmang_flow::{Issue, IssueKind, Report, Scope, inspect};
+use xingmang_flow::{Issue, IssueKind, Report, Scope, SkipCause, Skipped, inspect};
 
 fn graph(count: usize, links: &[(usize, usize)]) -> Board {
     let mut board = Board::blank();
@@ -230,4 +230,88 @@ fn every_three_node_graph_agrees_with_transitive_closure() {
             assert_eq!(inspect(&board, scope), expected, "{mask:#011b} {scope:?}");
         }
     }
+}
+
+#[test]
+fn a_group_scope_inspects_live_descendants_and_respects_boundary_edges() {
+    let mut b = graph(7, &[(0, 1), (1, 2), (2, 3), (4, 5), (0, 6)]);
+    let inner = b.try_group(&[1, 2]).unwrap();
+    let outer = b.try_group(&[inner, 4]).unwrap();
+    b.try_set_locked(&[outer], true).unwrap();
+    let through = inspect(&b, Scope::Through(outer));
+    assert_eq!(through.ordered, [0, 1, 2, 4]);
+    assert_eq!(through.edge_count, 2);
+    assert_eq!(inspect(&b, Scope::From(inner)).ordered, [0, 1, 2, 3]);
+    assert_eq!(inspect(&b, Scope::From(outer)).ordered, [0, 1, 2, 3, 4, 5]);
+    let all = inspect(&b, Scope::All);
+    assert_eq!(all.node_count, 7);
+    assert_eq!(all.edge_count, 5);
+    assert!(all.issues.is_empty());
+}
+
+#[test]
+fn disabled_branches_are_dormant_without_changing_the_saved_graph() {
+    let mut b = graph(5, &[(0, 1), (1, 2), (2, 1), (2, 3)]);
+    b.nodes[1].missing_media = true;
+    b.nodes[3].kind = Kind::Prompt;
+    let inner = b.try_group(&[1, 2]).unwrap();
+    let outer = b.try_group(&[inner, 4]).unwrap();
+    let before = inspect(&b, Scope::All);
+    assert!(before.issues.contains(&issue(1, IssueKind::Cycle)));
+    let links = b.links.clone();
+    b.try_set_disabled(&[outer], true).unwrap();
+    let selected = inspect(&b, Scope::All);
+    assert_eq!(selected.ordered, [0]);
+    assert_eq!(selected.edge_count, 0);
+    assert!(selected.issues.is_empty());
+    assert_eq!(
+        selected.skipped,
+        [
+            Skipped {
+                node: 1,
+                cause: SkipCause::Disabled
+            },
+            Skipped {
+                node: 2,
+                cause: SkipCause::Disabled
+            },
+            Skipped {
+                node: 3,
+                cause: SkipCause::Upstream
+            },
+            Skipped {
+                node: 4,
+                cause: SkipCause::Disabled
+            },
+        ]
+    );
+    for scope in [Scope::Through(outer), Scope::From(inner), Scope::Through(2)] {
+        let report = inspect(&b, scope);
+        assert_eq!(report.ordered, [0]);
+        assert!(
+            report
+                .skipped
+                .iter()
+                .any(|s| s.node == 2 && s.cause == SkipCause::Disabled)
+        );
+    }
+    assert_eq!(b.links, links);
+    assert!(b.history(false));
+    assert_eq!(inspect(&b, Scope::All), before);
+}
+
+#[test]
+fn skip_is_transitive_across_joins_without_unrelated_siblings() {
+    let mut b = graph(8, &[(0, 2), (1, 2), (2, 3), (3, 4), (1, 5), (5, 6), (7, 4)]);
+    b.nodes[0].disabled = true;
+    b.nodes[3].missing_media = true;
+    let all = inspect(&b, Scope::All);
+    assert_eq!(all.ordered, [1, 5, 6, 7]);
+    assert_eq!(all.edge_count, 2);
+    assert!(all.issues.is_empty());
+    let branch = inspect(&b, Scope::From(2));
+    assert_eq!(branch.ordered, [1, 7]);
+    assert_eq!(branch.skipped, all.skipped);
+    assert_eq!(branch.skipped.last().unwrap().cause, SkipCause::Upstream);
+    assert!(inspect(&b, Scope::Through(6)).skipped.is_empty());
 }

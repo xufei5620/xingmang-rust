@@ -29,6 +29,7 @@ pub struct Studio {
     pub body: Entity<TextareaState>,
     pub files: Files,
     pub finder: crate::ui::find::Finder,
+    pub outline: crate::ui::outline::Outline,
     pub multi: Selection,
     pub space_pan: bool,
     pub snapping: bool,
@@ -79,6 +80,7 @@ pub enum Drag {
         at: [f32; 2],
         tip: [f32; 2],
         mode: GroupMode,
+        preview: Vec<usize>,
     },
     Pan {
         at: [f32; 2],
@@ -154,6 +156,7 @@ impl Studio {
             body,
             files: Files::new(),
             finder: crate::ui::find::Finder::new(window, cx),
+            outline: crate::ui::outline::Outline::new(window, cx),
             multi: Selection::default(),
             space_pan: false,
             snapping: true,
@@ -339,8 +342,24 @@ impl Studio {
                 }
                 .into();
             }
-            Duplicate if self.multi.active() => self.group_cmd(SelectCmd::Duplicate, window, cx),
-            Remove if self.multi.active() => self.group_cmd(SelectCmd::Delete, window, cx),
+            Duplicate
+                if self.multi.active()
+                    || self
+                        .board
+                        .current()
+                        .is_some_and(|n| n.group_id.is_some() || n.parent_group.is_some()) =>
+            {
+                self.group_cmd(SelectCmd::Duplicate, window, cx)
+            }
+            Remove
+                if self.multi.active()
+                    || self
+                        .board
+                        .current()
+                        .is_some_and(|n| n.group_id.is_some() || n.parent_group.is_some()) =>
+            {
+                self.group_cmd(SelectCmd::Delete, window, cx)
+            }
             Insert(_) | InsertAt(..) | Duplicate
                 if self.board.counts().0 >= crate::board::MAX_NODES =>
             {
@@ -393,6 +412,9 @@ impl Studio {
                 Ok(false) => {}
                 Err(e) => self.status = e.to_string(),
             },
+            FocusName | Picture(_) if self.selected_locked() => {
+                self.status = "当前节点已锁定，请在属性栏解锁".into();
+            }
             Picture(i) => {
                 match self.board.try_update_selected(|n| {
                     n.art = i % 3;
@@ -500,6 +522,12 @@ impl Studio {
             || self.live.is_some()
             || !matches!(self.files.dialog, Dialog::None)
     }
+    pub fn selected_locked(&self) -> bool {
+        self.board
+            .selection
+            .is_some_and(|id| self.board.is_locked(id))
+    }
+
     pub fn down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.locked() || !self.apply_fields(window, cx) {
             return;
@@ -533,19 +561,31 @@ impl Studio {
                 } else {
                     self.board.detail()
                 }
-            } else if port {
+            } else if self.board.is_locked(index) && !e.modifiers.alt {
+                self.status = "已锁定，仍可查看和复制".into();
+            } else if port && self.board.nodes[index].group_id.is_none() {
                 self.drag = Some(Drag::Wire {
                     from: index,
                     tip: p,
                 });
                 self.status = "拖到目标卡片连接，再连一次可断开".into();
-            } else if multiple || e.modifiers.alt {
+            } else if multiple || e.modifiers.alt || self.board.nodes[index].group_id.is_some() {
                 let mode = match (e.modifiers.alt, e.modifiers.shift) {
                     (true, true) => GroupMode::CopyWithInputs,
                     (true, false) => GroupMode::Copy,
                     _ => GroupMode::Move,
                 };
+                let preview = self.board.expand_groups(&self.ids());
+                if mode == GroupMode::Move {
+                    let flags = self.board.inherited_flags();
+                    if preview.iter().any(|&id| flags[id].0) {
+                        self.status = "选区内有已锁定的节点，无法一起移动".into();
+                        cx.notify();
+                        return;
+                    }
+                }
                 self.drag = Some(Drag::Group {
+                    preview,
                     at: p,
                     tip: p,
                     mode,
@@ -712,6 +752,10 @@ impl Studio {
             }
             return;
         }
+        if matches!(self.files.dialog, Dialog::Outline) {
+            self.outline_key(e, w, cx);
+            return;
+        }
         if matches!(self.files.dialog, Dialog::Find) {
             self.find_key(e, w, cx);
             return;
@@ -734,6 +778,7 @@ impl Studio {
                 "s" => FileCmd::Save,
                 "o" => FileCmd::Replace(Intent::Open),
                 "n" => FileCmd::Replace(Intent::New),
+                "e" if !self.editing(w, cx) => FileCmd::Outline,
                 "f" if !self.editing(w, cx) => FileCmd::Find(false),
                 "k" if !self.editing(w, cx) => FileCmd::Find(true),
                 "i" if mods.shift => FileCmd::Replace(Intent::Import),
@@ -766,8 +811,10 @@ impl Studio {
         use Cmd::*;
         let key = e.keystroke.key.as_str();
         let mods = e.keystroke.modifiers;
-        if matches!(self.files.dialog, Dialog::Find | Dialog::Photo(_))
-            || self.editing(window, cx)
+        if matches!(
+            self.files.dialog,
+            Dialog::Find | Dialog::Outline | Dialog::Photo(_)
+        ) || self.editing(window, cx)
             || self.composing(cx)
         {
             return;
@@ -777,6 +824,9 @@ impl Studio {
                 "z" => History(mods.shift),
                 "y" => History(true),
                 "d" => Duplicate,
+                "g" if mods.shift => Select(SelectCmd::Ungroup),
+                "g" => Select(SelectCmd::MakeGroup),
+                "l" if mods.shift => Select(SelectCmd::Lock(!self.all_selected_locked())),
                 "l" => ArrangeAll,
                 "a" => Select(SelectCmd::All),
                 "c" => Select(SelectCmd::Copy),
