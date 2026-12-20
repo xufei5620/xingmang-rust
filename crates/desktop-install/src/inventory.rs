@@ -7,6 +7,7 @@ use xingmang_tool_planner::Tool;
 pub enum Installed {
     Registered(String),
     Verified(String),
+    Bundle(crate::mac_inventory::App),
     Unsigned(String),
     Missing,
 }
@@ -55,7 +56,7 @@ fn platform(tool: Tool) -> Result<Installed> {
 
 #[cfg(target_os = "macos")]
 fn platform(tool: Tool) -> Result<Installed> {
-    Ok(crate::mac_inventory::probe(tool)?.map_or(Installed::Missing, Installed::Verified))
+    Ok(crate::mac_inventory::detect(tool)?.map_or(Installed::Missing, Installed::Bundle))
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]

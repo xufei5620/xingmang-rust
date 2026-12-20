@@ -33,6 +33,47 @@ fn decode(value: Option<&[u8]>) -> Result<Option<&str>> {
 // exits before the second probe, recover the prior pointer under the same
 // lock. Never remove files found while recovering a previous process.
 const PENDING: &[u8] = b"XM-SWITCH-1\n";
+
+/// Read-only snapshot for version queries. A present marker with unrecognised
+/// content is different from an absent installation. Never recover on a read.
+pub(super) fn read_version(
+    root: &Path,
+    tool: crate::Tool,
+    cancel: &AtomicBool,
+) -> Result<Option<(String, Option<String>)>> {
+    running(cancel)?;
+    let spec = Spec::current(tool)?;
+    let apps = root.join("apps");
+    let slot = apps.join(spec.id());
+    for path in [root, apps.as_path(), slot.as_path()] {
+        match std::fs::symlink_metadata(path) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(BUSY),
+            Ok(_) => tools::check_directory(path)?,
+        }
+    }
+    let marker = tools::marker(&slot)?;
+    let Some(id) = decode(marker.as_deref())? else {
+        return Ok(None);
+    };
+    let dir = slot.join(id);
+    tools::check_directory(&dir)?;
+    let digest = fingerprint::digest(&dir, cancel)?;
+    let mut version = None;
+    for channel in [crate::Channel::Recommended, crate::Channel::Alternate] {
+        if let Ok(pin) = Spec::selected(tool, channel)
+            && pin.tree == digest
+        {
+            version = Some(pin.version);
+            break;
+        }
+    }
+    if tools::marker(&slot)? != marker {
+        return Err(BUSY);
+    }
+    Ok(Some((id.into(), version)))
+}
+
 fn recover(tool: &Path, lock: &Lock, root: &Path) -> Result<Option<Vec<u8>>> {
     let Some(value) = tools::marker(tool)? else {
         return Ok(None);

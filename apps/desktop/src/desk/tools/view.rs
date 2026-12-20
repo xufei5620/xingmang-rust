@@ -263,7 +263,7 @@ impl Desk {
         } else {
             stack().gap(px(13.)).child(download).child(preferences)
         };
-        page.child(cards).child(
+        page.child(cards).children(self.first_card(cx)).child(
             row()
                 .gap(px(8.))
                 .items_start()
@@ -332,7 +332,10 @@ impl Desk {
                 .as_ref()
                 .filter(|(t, _)| *t == tool)
                 .map(|(_, r)| r);
-            return Some(desktop_card::render(tool, &plan, info, local, receipt, cx));
+            return Some(
+                desktop_card::render(tool, &plan, info, local, receipt, cx)
+                    .children(self.uninstall_help(cx)),
+            );
         }
         if tool != Tool::WorkBuddy {
             return None;
@@ -366,7 +369,7 @@ impl Desk {
                 .child(title)
             })));
         }
-        Some(card)
+        Some(card.children(self.uninstall_help(cx)))
     }
 
     fn sources_label(&self, pkg: &distribution::Package) -> &'static str {
@@ -593,36 +596,42 @@ impl Desk {
                                 .child("移除预览程序"),
                             ),
                     )
-                    .child(
-                        row()
-                            .gap(px(9.))
-                            .child(control(
-                                interactive("cli-launch", Self::request_cli, cx),
-                                I::ArrowRight,
-                                if m.running_cli() {
-                                    "终端运行中"
-                                } else if self.account.connected() {
-                                    "打开终端"
-                                } else {
-                                    "本机试运行"
-                                },
-                                false,
-                            ))
-                            .child(
-                                small(if self.account.connected() {
-                                    "选择项目后确认打开"
-                                } else {
-                                    "用本机模拟回答检查配置"
-                                })
-                                .flex_1()
-                                .min_w_0(),
-                            ),
-                    );
+                    .when(m.default_mode() != ProfileMode::Original, |d| {
+                        d.child(
+                            row()
+                                .gap(px(9.))
+                                .child(control(
+                                    interactive("cli-launch", Self::request_cli, cx),
+                                    I::ArrowRight,
+                                    if m.running_cli() {
+                                        "终端运行中"
+                                    } else if self.account.connected() {
+                                        "打开终端"
+                                    } else {
+                                        "本机试运行"
+                                    },
+                                    false,
+                                ))
+                                .child(
+                                    small(if self.account.connected() {
+                                        "选择项目后确认打开"
+                                    } else {
+                                        "用本机模拟回答检查配置"
+                                    })
+                                    .flex_1()
+                                    .min_w_0(),
+                                ),
+                        )
+                    });
                 if let Some((from, to)) = m.reversion
                     && let Some(action) = revert::action(t, from, to, cx)
                 {
                     card = card.child(rule()).child(action);
                 }
+                card = card.child(rule()).child(cli_update::render(
+                    m.cli_version.as_ref().filter(|r| r.tool == t),
+                    cx,
+                ));
                 if let Some(origin) = m.last_source {
                     card = card.child(
                         small(format!("本次安装来源 · {}", origin.label())).text_color(rgb(MINT)),
@@ -1096,14 +1105,14 @@ impl Desk {
                         pkg.version,
                         pkg.required_bytes.div_ceil(1048576) + if managed { 3072 } else { 0 }
                     ),
-                    if !m.mode.manual() && self.account.connected() {
+                    if m.associate_on_install() && self.account.connected() {
                         "将复用或新建账号密钥，核对型号并明文保存。仅更新空白或本次登录已核对的配置。"
-                    } else if !m.mode.manual() {
+                    } else if m.associate_on_install() {
                         "仅安装到独立目录。空白或本次登录已核对的配置会同步示例账号，示例密钥不能调用模型。"
                     } else {
                         "仅安装到独立目录，核对程序来源与版本。原有配置会保留。"
                     },
-                    if !m.mode.manual() && self.account.connected() {
+                    if m.associate_on_install() && self.account.connected() {
                         "安装并关联"
                     } else {
                         "确认安装"

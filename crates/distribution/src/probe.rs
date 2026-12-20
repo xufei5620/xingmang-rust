@@ -217,7 +217,7 @@ fn check_limits(
     Ok(())
 }
 
-fn matches_version(tool: Tool, expected: &str, bytes: &[u8]) -> bool {
+pub(super) fn matches_version(tool: Tool, expected: &str, bytes: &[u8]) -> bool {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return false;
     };

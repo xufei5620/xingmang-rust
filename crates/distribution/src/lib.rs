@@ -46,6 +46,7 @@ pub use install::{
     Completion, Setup, Stage, active_channel, check, check_for, install, install_with,
     rollback_with,
 };
+pub mod cli_versions;
 mod fingerprint;
 mod probe;
 mod regions;

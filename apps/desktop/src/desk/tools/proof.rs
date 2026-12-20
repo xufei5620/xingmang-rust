@@ -366,10 +366,70 @@ pub(in crate::desk) async fn exercise(
                 "package receipt and inventory stay with the correct application",
             )?;
             report.capture("tools-claude-desktop", w, c)?;
+            desk.update(c, |s, c| {
+                s.manager.guide = true;
+                c.notify();
+            });
+            report.capture("tools-uninstall-help", w, c)?;
+            report.test(
+                !desk.read(c).manager.busy() && !desk.read(c).manager.confirming(),
+                "manual uninstall help initiates no system action",
+            )?;
             Ok(())
         })??;
     }
 
+    main.update(cx, |_, w, c| -> gpui::Result<()> {
+        use distribution::cli_versions::{Report as Version, Source, State};
+        desk.update(c, |s, c| {
+            s.choose_manager_tool(Tool::Claude, w, c);
+            let tag = s.manager.start(Activity::DesktopVersion);
+            let result = Version {
+                tool: Tool::Claude,
+                installed_version: Some("2.1.347".into()),
+                latest_version: Some("2.1.353".into()),
+                recommended: Some("2.1.347".into()),
+                alternate: Some("2.1.353".into()),
+                source: Some(Source::Npm),
+                state: State::Newer,
+            };
+            s.finish_tool(tag, Ok(Receipt::CliVersion(result)), w, c);
+        });
+        report.test(
+            desk.read(c)
+                .manager
+                .cli_version
+                .as_ref()
+                .is_some_and(|r| r.upstream_newer() == Some(true)),
+            "upstream and catalog versions are separate",
+        )?;
+        report.capture("tools-upstream", w, c)?;
+        if wide {
+            click(278., 729., w, c);
+            report.test(
+                desk.read(c).manager.busy() && desk.read(c).manager.cli_version.is_none(),
+                "starting a new query clears previous CLI evidence",
+            )?;
+        }
+        Ok(())
+    })??;
+    settled(desk, cx).await?;
+    main.update(cx, |_, w, c| -> gpui::Result<()> {
+        if wide {
+            let model = &desk.read(c).manager;
+            report.test(
+                matches!(model.status, Some(("界面演练不访问厂商服务。", true)))
+                    && model.cli_version.is_none(),
+                "an unavailable service never preserves a stale release",
+            )?;
+        }
+        desk.update(c, |s, c| s.choose_manager_tool(Tool::Grok, w, c));
+        report.test(
+            desk.read(c).manager.cli_version.is_none(),
+            "version check stays on its own CLI",
+        )?;
+        Ok(())
+    })??;
     // Exercise the separate Codex provider with an inert generated value.
     // Editing a different provider must replace the input entity, including undo.
     main.update(cx, |_, w, c| -> gpui::Result<()> {
@@ -633,6 +693,54 @@ pub(in crate::desk) async fn exercise(
         )?;
     }
 
+    // Rehearse onboarding with inert state. No clipboard writes in this build.
+    main.update(cx, |_, w, c| -> gpui::Result<()> {
+        use first_run::Part;
+        let prior = desk.update(c, |s, c| {
+            let prior = std::mem::take(&mut s.manager.first);
+            let stamp = s.account.profile_stamp();
+            s.manager.first.installed(Tool::Claude, &stamp, false);
+            s.manager.first.installed(Tool::Codex, &stamp, false);
+            s.visit(Page::Home, w, c);
+            prior
+        });
+        report.test(
+            desk.read(c).first_state_for_test() == Some((Tool::Claude, false, false)),
+            "onboarding appears after a freshly linked installation",
+        )?;
+        report.capture("tools-first-command", w, c)?;
+        if wide {
+            click(275., 613., w, c);
+        } else {
+            desk.update(c, |s, c| s.copy_first(Tool::Claude, Part::Prompt, c));
+        }
+        report.test(
+            desk.read(c).first_state_for_test() == Some((Tool::Claude, false, true)),
+            "copy action only changes feedback in UI tests",
+        )?;
+        if wide {
+            draw(w, c);
+            click(1145., 389., w, c);
+        }
+        desk.update(c, |s, c| {
+            if !wide {
+                s.hide_first(Tool::Claude, c);
+            }
+            let stamp = s.account.profile_stamp();
+            s.manager.first.opened(Tool::Codex, true, &stamp);
+        });
+        report.test(
+            desk.read(c).first_state_for_test() == Some((Tool::Codex, true, false)),
+            "dismissal advances to the next CLI and switches the prompt for a new folder",
+        )?;
+        report.capture("tools-first-project", w, c)?;
+        desk.update(c, |s, c| {
+            s.hide_first(Tool::Codex, c);
+            s.manager.first = prior;
+            s.visit(Page::Manage, w, c);
+        });
+        Ok(())
+    })??;
     // Optional signed package drill. No path is accepted by a normal build.
     // The local selector's returned path is simulated. The remaining native
     // UI, archive checks, queue, installation and probes are shared.
@@ -683,6 +791,10 @@ pub(in crate::desk) async fn exercise(
                 report.test(
                     m.last_source == Some(distribution::Origin::Local),
                     "local archive selected, no network fallback",
+                )?;
+                report.test(
+                    desk.read(c).first_card_for_test() == (tool != Tool::AntigravityCli),
+                    "first command is reserved for a new linked CLI",
                 )?;
                 report.capture(&format!("tools-installed-{tool:?}"), w, c)?;
                 if wide {

@@ -11,7 +11,7 @@
 | TLS-001 | 首页工具清单 | src/renderer-v2/registry/tools.ts#homeToolOrder | 在支持全部工具的电脑上核对 Claude Code、Claude Desktop、Codex CLI、Codex 桌面端、Antigravity 命令行及桌面端、Grok CLI、WorkBuddy，按已安装和可安装分区，各区保持此顺序且无重复。 | 部分实现 |
 | TLS-002 | 平台选择 | electron/platform-capabilities.ts#platformCapabilitiesFor | 切换 Windows、macOS、Linux 及处理器架构，核对 Node、Python、各 CLI 和 Codex 桌面端的安装、启动、卸载能力，Linux 不显示桌面端入口。 | 部分实现 |
 | TLS-003 | 推荐工具和快捷键 | src/renderer-v2/registry/tools.ts#guideRecommendedToolFor | 无工具时 Windows 和 macOS 推荐 Codex 桌面端，Linux 推荐 Codex CLI。按可见的主工具次序用 Ctrl 或 Command 加数字启动，Linux 隐藏桌面端后不留空号。 | 部分实现 |
-| TLS-004 | 首次使用 | src/renderer-v2/features/tools/Home.test.tsx:307 | 新装并已连接的 CLI 未使用过时给出首条命令和可复制的中文建议，新建空目录用建项目示例。安装中或未连接时不显示，关闭后切到下一项。 | 待迁移 |
+| TLS-004 | 首次使用 | src/renderer-v2/features/tools/Home.test.tsx:307 | 新装并已连接的 CLI 未使用过时给出首条命令和可复制的中文建议，新建空目录用建项目示例。安装中或未连接时不显示，关闭后切到下一项。 | 部分实现 |
 | TLS-005 | 首次检测 | electron/ipc/handlers/system.ts#registerSystemHandlers | 有上次快照时先填首页，静默启动期不提前启动盘点，缓存结果不发布为本轮完成。真实检测结束后以新结果替换，主动刷新跳过缓存。 | 待迁移 |
 | TLS-006 | 缓存下的操作 | src/renderer-v2/features/tools/Home.test.tsx:447 | 登录恢复已完成且密钥无变化时允许从上次快照打开已连接工具。安装、重试、连接等候实测结果，普通重扫期间防止重复操作。 | 待迁移 |
 | TLS-007 | 局部读取失败 | src/renderer-v2/features/tools/Home.test.tsx:107 | 让配置读取失败，工具列表与其他分区仍能使用，连接状态显示未知并说明失败原因。单个工具探测失败保留错误和重新检测入口。 | 部分实现 |
@@ -21,8 +21,8 @@
 | TLS-011 | npm 包定位 | electron/tool-installation.test.ts:955 | Windows 从 npm 入口、用户前缀及包目录定位实际 CLI，不为查根目录运行用户的 npm。包清单超限或入口不符时拒绝作为可执行命令。 | 待迁移 |
 | TLS-012 | macOS 原生副本 | electron/tool-installation.test.ts:373 | 对签名、版本清单或目录不符的 Codex 和 Grok 显示无法识别，不执行它们。提供安装星芒副本的入口，不覆盖无法安全还原的既有链接。 | 部分实现 |
 | TLS-013 | 地区与来源 | electron/system-scan-service.test.ts:56 | 自动模式复用探测到的地区，首选探测失败时尝试备用来源并限制响应大小。指定镜像策略后按选择排序，手动刷新网络位置重新探测。 | 部分实现 |
-| TLS-014 | 离线查新 | electron/system-service.test.ts:956 | 模拟地区探测失败且无地区信息，保留已完成的版本结果，超时项标明此次未检查。已联网时正常等待，未安装工具跳过查新。 | 待迁移 |
-| TLS-015 | 单项查新 | electron/ipc/handlers/tools.ts#registerToolHandlers | 分别刷新各 CLI 和 Codex 桌面端，返回当前版、可用版、升级状态和失败原因。查新失败不可显示为已是最新版。 | 待迁移 |
+| TLS-014 | 离线查新 | electron/system-service.test.ts:956 | 模拟地区探测失败且无地区信息，保留已完成的版本结果，超时项标明此次未检查。已联网时正常等待，未安装工具跳过查新。 | 部分实现 |
+| TLS-015 | 单项查新 | electron/ipc/handlers/tools.ts#registerToolHandlers | 分别刷新各 CLI 和 Codex 桌面端，返回当前版、可用版、升级状态和失败原因。查新失败不可显示为已是最新版。 | 部分实现 |
 | TLS-016 | 运行状态 | electron/ipc/handlers/config.ts:274 | 重复请求同一工具只检查一次，分别显示运行、未运行、无法判定。查 Codex 时另报桌面端状态，未知工具和超长列表不能触发查询。 | 待迁移 |
 | TLS-017 | Gemini CLI 退役 | electron/system-service.test.ts:7566 | 装有旧版 Gemini CLI 时不出现工具卡、安装更新、打开或配置入口，保留程序、密钥和历史备份。兼容快照标为退役且无可用更新。 | 部分实现 |
 | TLS-018 | 旧版 Gemini 清理 | electron/system-service.test.ts:7579 | 仅在确认已关闭后撤回旧版星芒写入的集成，保留用户内容。运行中、状态不明或文件损坏时不修改，成功清理后再次启动无重复写入。 | 待迁移 |
@@ -97,7 +97,7 @@
 | TLS-072 | 卸载残留 | electron/uninstall-leftovers.test.ts:120 | 点击清理后仅处理这次卸载记录过且复核身份未变的文件，保留同名替换文件、共享文件、重新安装正在使用的程序。删除失败时保留可重试清单。 | 部分实现 |
 | TLS-073 | Windows 终端可用性 | electron/windows-cli-shell-access.test.ts:387 | 普通用户安装后确保命令目录可用，仅在对应 cmd 入口存在时清理已识别的 npm PowerShell 包装脚本。保留手写脚本、系统 PATH 和执行策略，提权时不触碰用户可写目录。 | 待迁移 |
 | TLS-074 | macOS 与 Linux 命令 | electron/windows-cli-shell-access.test.ts:543 | macOS 核对托管工具所需的登录终端配置，不覆盖不支持的 shell。Linux 安装和卸载后同步命令入口，最后一个托管工具移除后撤回自身添加的初始化行。 | 待迁移 |
-| TLS-075 | 系统卸载指引 | src/renderer-v2/features/tools/UninstallGuide.tsx#buildUninstallGuide | Windows 的 Claude Desktop、WorkBuddy 提供系统卸载步骤。macOS 还包括 Codex 桌面端，按实际应用名称和系统或个人应用程序目录提示退出、移除、再检测。Linux 不给这些入口。 | 待迁移 |
+| TLS-075 | 系统卸载指引 | src/renderer-v2/features/tools/UninstallGuide.tsx#buildUninstallGuide | Windows 的 Claude Desktop、WorkBuddy 提供系统卸载步骤。macOS 还包括 Codex 桌面端，按实际应用名称和系统或个人应用程序目录提示退出、移除、再检测。Linux 不给这些入口。 | 部分实现 |
 
 ## 项目与打开工具
 

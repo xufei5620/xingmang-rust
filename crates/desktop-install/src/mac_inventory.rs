@@ -11,7 +11,19 @@ pub fn probe(_: Tool) -> Result<Option<String>, &'static str> {
 }
 
 #[cfg(target_os = "macos")]
-pub use native::probe;
+pub use native::detect;
+#[cfg(target_os = "macos")]
+pub fn probe(tool: Tool) -> Result<Option<String>, &'static str> {
+    Ok(detect(tool)?.map(|app| app.version))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct App {
+    pub version: String,
+    /// Only the short name from the closed, verified candidate list.
+    pub name: &'static str,
+    pub personal: bool,
+}
 
 #[cfg(any(target_os = "macos", test))]
 mod policy {
@@ -57,7 +69,7 @@ mod policy {
         arch: &str,
         home: Option<&str>,
         mut inspect: impl FnMut(Root<'_>, &'static str) -> Result<Option<BundleEvidence>, &'static str>,
-    ) -> Result<Option<String>, &'static str> {
+    ) -> Result<Option<App>, &'static str> {
         let target = mac_target(tool, "macos", arch).ok_or(UNSUPPORTED)?;
         let Identity::MacBundle { bundle, .. } = target.identity() else {
             return Err(UNSUPPORTED);
@@ -82,7 +94,11 @@ mod policy {
                         // The signed plist supplies the parsed release. There
                         // is no remote feed or expected update in inventory.
                         if verify_evidence(target, arch, &proof, &proof.version).is_ok() {
-                            return Ok(Some(proof.version));
+                            return Ok(Some(App {
+                                version: proof.version,
+                                name: name.strip_suffix(".app").ok_or(INVALID)?,
+                                personal: matches!(root, Root::Personal(_)),
+                            }));
                         }
                         INVALID
                     }
@@ -156,7 +172,7 @@ mod native {
         Ok(Some((path, dir)))
     }
 
-    pub fn probe(tool: Tool) -> Result<Option<String>, &'static str> {
+    pub fn detect(tool: Tool) -> Result<Option<App>, &'static str> {
         mac_target(tool, "macos", std::env::consts::ARCH).ok_or(UNSUPPORTED)?;
         let uid = geteuid();
         if uid.is_root() || uid != getuid() {
@@ -241,7 +257,14 @@ mod tests {
                 assert_eq!((root, name), (System, names[0]));
                 Ok(Some(proof(tool)))
             });
-            assert_eq!(first, Ok(Some("2.34.0".into())));
+            assert_eq!(
+                first,
+                Ok(Some(App {
+                    version: "2.34.0".into(),
+                    name: names[0].strip_suffix(".app").unwrap(),
+                    personal: false
+                }))
+            );
         }
         for (tool, arch) in [
             (Codex, "arm64"),
@@ -271,7 +294,16 @@ mod tests {
                 assert_eq!(
                     result,
                     if found {
-                        Ok(Some("2.34.0".into()))
+                        Ok(Some(App {
+                            version: "2.34.0".into(),
+                            name: match tool {
+                                CodexDesktop => "ChatGPT",
+                                ClaudeDesktop => "Claude",
+                                AntigravityDesktop => "Antigravity",
+                                _ => unreachable!(),
+                            },
+                            personal: true,
+                        }))
                     } else {
                         Err(PATH)
                     }

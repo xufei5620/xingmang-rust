@@ -52,7 +52,7 @@ fn tool_spec(tool: Tool) -> (&'static str, Option<Tool>) {
 fn local_section(local: Option<&Installed>, cx: &Context<Desk>) -> Div {
     let (status, detail, hint) = format_local(local);
     let color = match local {
-        Some(Installed::Verified(_)) => MINT,
+        Some(Installed::Verified(_) | Installed::Bundle(_)) => MINT,
         Some(Installed::Registered(_)) => BLUE,
         Some(Installed::Unsigned(_)) => GOLD,
         Some(Installed::Missing) | None => GREY,
@@ -91,7 +91,12 @@ fn format_local(local: Option<&Installed>) -> (&'static str, Option<String>, &'s
             non_empty(detail),
             "当前用户已注册此程序，尚未验证能否启动。",
         ),
-        Some(Installed::Verified(detail)) => (
+        Some(
+            Installed::Verified(detail)
+            | Installed::Bundle(xingmang_desktop_install::mac_inventory::App {
+                version: detail, ..
+            }),
+        ) => (
             "本机 签名已核对",
             non_empty(detail),
             "当前所选应用和签名已核对，未启动应用。",

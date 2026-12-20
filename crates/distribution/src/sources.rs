@@ -14,7 +14,7 @@ const OFFICIAL: &str = "https://registry.npmjs.org";
 const MIRROR: &str = "https://registry.npmmirror.com";
 const XAI: &str = "https://x.ai/cli";
 const GOOGLE: &str = "https://storage.googleapis.com/grok-build-public-artifacts/cli";
-const STABLE: [&str; 2] = [
+pub(super) const STABLE: [&str; 2] = [
     "https://x.ai/cli/stable",
     "https://storage.googleapis.com/grok-build-public-artifacts/cli/stable",
 ];
@@ -96,7 +96,7 @@ impl Plan {
 // Grok uses an independent Windows release. On Unix both the package and
 // its parent must be pinned to npm before either download route is tried.
 #[derive(Debug, PartialEq, Eq)]
-enum Release {
+pub(super) enum Release {
     Npm(&'static str),
     GrokWindows,
     Google {
@@ -105,7 +105,7 @@ enum Release {
     },
 }
 
-fn release(spec: &Spec) -> Result<Release> {
+pub(super) fn release(spec: &Spec) -> Result<Release> {
     Ok(match spec.tool {
         Tool::Claude => Release::Npm("@anthropic-ai/claude-code"),
         Tool::Codex => Release::Npm("@openai/codex"),

@@ -41,3 +41,14 @@ Apple 芯片安装包中除框架之外，还有指向包内的资源别名和 N
 | [macOS Intel](https://github.com/xufei5620/xingmang-rust/actions/runs/50666696024/job/156341355579) | 2.42.0 通过 | 19.39161.4 通过 | 解包时停止 |
 
 对照 Apple 芯片版本 ZIP 的中央目录和数据条目，Spot.app 内有 OpenAIXPlat 和 Sentry 框架，Skydive.app 内有 LiveKitWebRTC 框架。三者的 Current、Resources 和框架同名入口都是包内链接。本次将这些具体位置和目录关系加入检查，仍拒绝指向缺失文件或跨出包的链接。平台签名检查保持不变。
+
+## 2026-12-20 Mac 单项复测
+
+[仅验证 Codex 的运行](https://github.com/xufei5620/xingmang-rust/actions/runs/50667963073)在相同的临时目录规则下通过解包、应用身份、版本、架构和系统签名检查。
+
+| 平台 | 版本 | 字节数 | 验证耗时 |
+| --- | --- | ---: | ---: |
+| [macOS Apple 芯片](https://github.com/xufei5620/xingmang-rust/actions/runs/50667963073/job/156345271553) | 26.1215.41732 | 746238987 | 20 秒 |
+| [macOS Intel](https://github.com/xufei5620/xingmang-rust/actions/runs/50667963073/job/156345271332) | 26.1215.41732 | 763561401 | 33 秒 |
+
+本次没有重跑 Windows 或另外两款应用。桌面安装包没有部署。Windows Codex 仍以前一次版本检查失败为准。

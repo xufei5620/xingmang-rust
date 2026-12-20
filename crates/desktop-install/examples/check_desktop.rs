@@ -34,7 +34,7 @@ fn main() -> Result<(), &'static str> {
             let result = probe(tool, &AtomicBool::new(false))?;
             let state = match result {
                 Registered(_) => "registered",
-                Verified(_) => "verified",
+                Verified(_) | Bundle(_) => "verified",
                 Unsigned(_) => "unsigned",
                 Missing => "not-found",
             };

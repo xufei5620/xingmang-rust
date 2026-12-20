@@ -481,7 +481,7 @@ impl Review {
                 p.check()?;
                 verified.check()
             })
-            .map(Receipt::Running)
+            .map(|session| Receipt::Running(session, p.created.is_some()))
         } else {
             let result = xingmang_cli_trial::run_installed(root, channel, verified, stop)?;
             Ok(Receipt::Pending(Pending::Answer(result)))
@@ -717,6 +717,14 @@ impl Desk {
         {
             return;
         }
+        if m.default_mode() == ProfileMode::Original {
+            self.manager.mark(
+                "预览区已撤回中转配置。请选择来源并确认设置，再试运行。",
+                false,
+            );
+            cx.notify();
+            return;
+        }
         if m.running_cli() {
             self.manager.mark(RUNNING, true);
             cx.notify();
@@ -905,6 +913,7 @@ impl Desk {
                         Err(error) => (error, true),
                     };
                     m.sessions.remove(i);
+                    m.first.forget(tool);
                     if m.tool == tool && !m.busy() && !m.confirming() {
                         m.mark(message, bad);
                     }

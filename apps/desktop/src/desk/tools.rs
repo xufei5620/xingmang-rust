@@ -1,5 +1,7 @@
 //! Isolated native CLI preview. All file and network work is explicit.
+mod cli_update;
 mod desktop_card;
+mod first_run;
 mod install;
 mod instructions;
 mod launch;
@@ -11,6 +13,7 @@ mod progress;
 pub(super) mod proof;
 mod revert;
 mod source_menu;
+mod uninstall_guide;
 mod view;
 
 use super::*;
@@ -151,6 +154,7 @@ enum Activity {
     Inspect,
 }
 struct Active {
+    stamp: std::sync::Weak<()>,
     local: bool,
     status: Activity,
     cancel: Arc<AtomicBool>,
@@ -227,10 +231,13 @@ pub(super) struct Manager {
     returned: Vec<profiles::Destination>,
     international: bool,
     finished: Vec<(Tool, Completion)>,
+    first: first_run::State,
     sessions: Vec<(Tool, distribution::launch::Session)>,
     summary: Option<Summary>,
     desktop_version: Option<(Tool, desktop::Info)>,
+    cli_version: Option<distribution::cli_versions::Report>,
     verified: Option<(Tool, official::Receipt)>,
+    guide: bool,
     installed_desktop: Option<(Tool, inventory::Installed)>,
     active: Option<Active>,
     pending: Option<Pending>,
@@ -254,10 +261,13 @@ impl Manager {
             returned: Vec::new(),
             international: false,
             finished: Vec::new(),
+            first: first_run::State::default(),
             sessions: Vec::new(),
             summary: None,
             desktop_version: None,
+            cli_version: None,
             verified: None,
+            guide: false,
             installed_desktop: None,
             active: None,
             pending: None,
@@ -295,7 +305,9 @@ impl Manager {
         self.fields = Fields::new(w, cx);
         self.mode = self.default_mode();
         self.desktop_version = None;
+        self.cli_version = None;
         self.verified = None;
+        self.guide = false;
         self.installed_desktop = None;
         self.reversion = None;
         self.pending = None;
@@ -335,7 +347,14 @@ impl Manager {
     }
     fn start(&mut self, activity: Activity) -> u64 {
         self.serial += 1;
+        if matches!(
+            activity,
+            Activity::Check | Activity::Remove | Activity::Install
+        ) {
+            self.cli_version = None;
+        }
         self.active = Some(Active {
+            stamp: std::sync::Weak::new(),
             local: false,
             status: activity,
             cancel: Arc::new(AtomicBool::new(false)),
@@ -349,6 +368,7 @@ impl Manager {
 }
 
 enum Work {
+    CliVersion,
     LocalDesktop,
     Package,
     DesktopVersion,
@@ -387,10 +407,11 @@ enum Work {
 }
 
 enum Receipt {
+    CliVersion(distribution::cli_versions::Report),
     LocalDesktop(Tool, inventory::Installed),
     Package(Tool, official::Receipt),
     Version(Tool, desktop::Info),
-    Running(distribution::launch::Session),
+    Running(distribution::launch::Session, bool),
     Verified(&'static str),
     EditNotes(Box<profiles::instructions::Editor>),
     Installed(Completion, Channel, Option<Channel>),
@@ -409,7 +430,7 @@ impl Work {
             Work::Launch(_) => Activity::Launch,
             Work::LocalDesktop => Activity::LocalDesktop,
             Work::Package => Activity::Package,
-            Work::DesktopVersion => Activity::DesktopVersion,
+            Work::CliVersion | Work::DesktopVersion => Activity::DesktopVersion,
             Work::OpenNotes | Work::ReviewNotes(..) | Work::PreviewOfficial => Activity::Preview,
             Work::SaveNotes(..) => Activity::Commit,
             Work::Return(..) => Activity::Commit,
@@ -458,7 +479,7 @@ impl Work {
                 .map_err(|_| "请先在独立预览区安装工具。")?;
         } else if !matches!(
             self,
-            Work::LocalDesktop | Work::DesktopVersion | Work::PlatformCheck(..)
+            Work::CliVersion | Work::LocalDesktop | Work::DesktopVersion | Work::PlatformCheck(..)
         ) {
             xingmang_storage::tools::ensure_private(root)?;
         }
@@ -468,6 +489,12 @@ impl Work {
             tool.into()
         };
         match self {
+            Work::CliVersion => {
+                if cfg!(feature = "ui-tests") {
+                    return Err("界面演练不访问厂商服务。");
+                }
+                distribution::cli_versions::check_preview(root, tool, stop).map(Receipt::CliVersion)
+            }
             Work::LocalDesktop => {
                 if cfg!(feature = "ui-tests") {
                     return Err("界面测试不会查询本机应用。");
@@ -660,6 +687,20 @@ impl Desk {
         }
     }
 
+    fn request_cli_version(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let m = &mut self.manager;
+        if self.nav.page() != Page::Manage
+            || m.busy()
+            || m.composing(cx)
+            || m.confirming()
+            || !TOOLS_MANAGED.contains(&m.tool)
+        {
+            return;
+        }
+        m.cli_version = None;
+        self.work_on_tool(Work::CliVersion, w, cx);
+    }
+
     fn query_desktop_version(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if !self.desktop_action(cx).is_some_and(|p| p.can_query) {
             return;
@@ -735,11 +776,22 @@ impl Desk {
                 );
                 m.mark(error, !cancelled);
             }
-            Ok(Receipt::Running(session)) => {
+            Ok(Receipt::Running(session, fresh)) => {
                 let tool = m.tool;
+                m.first.opened(tool, fresh, &job.stamp);
                 self.wait_terminal(tool, session, w, cx);
                 cx.notify();
                 return;
+            }
+            Ok(Receipt::CliVersion(report)) => {
+                if job.status == Activity::DesktopVersion
+                    && report.tool == m.tool
+                    && !job.cancel.load(Ordering::Acquire)
+                {
+                    m.cli_version = Some(report);
+                } else {
+                    m.mark("已取消本次查新。", false);
+                }
             }
             Ok(Receipt::LocalDesktop(tool, result)) => {
                 if job.status == Activity::LocalDesktop
@@ -796,6 +848,12 @@ impl Desk {
                 }
             }
             Ok(Receipt::Completed(done)) => {
+                if done.first {
+                    m.first
+                        .installed(m.tool, &job.stamp, self.account.connected());
+                } else if done.note.is_some_and(|(_, error)| error) {
+                    m.first.forget(m.tool);
+                }
                 m.finished.retain(|(tool, _)| *tool != m.tool);
                 m.finished.push((m.tool, done.completion));
                 m.channel = done.channel;
@@ -810,6 +868,7 @@ impl Desk {
                 m.mark(msg, bad);
             }
             Ok(Receipt::Removed(outcome)) => {
+                m.first.forget(m.tool);
                 m.finished.retain(|(tool, _)| *tool != m.tool);
                 m.last_source = None;
                 m.reversion = None;
@@ -841,6 +900,7 @@ impl Desk {
                 );
             }
             Ok(Receipt::Returned(summary, note)) => {
+                m.first.forget(m.tool);
                 let target = m.tool.into();
                 if !m.returned.contains(&target) {
                     m.returned.push(target);
@@ -852,6 +912,7 @@ impl Desk {
             }
             Ok(Receipt::Status(summary, note)) => {
                 if job.status == Activity::Commit {
+                    m.first.forget(m.tool);
                     m.returned.retain(|t| *t != m.tool.into());
                     if m.mode == ProfileMode::Original {
                         m.mode = ProfileMode::Account;
@@ -886,6 +947,7 @@ impl Desk {
         }
         let tag = self.manager.start(activity);
         let live = self.manager.active.as_mut().unwrap();
+        live.stamp = self.account.profile_stamp();
         live.local = matches!(&job, Work::Install(job) if job.path.is_some());
         let cancel = Arc::clone(&live.cancel);
         let stage = Arc::clone(&live.progress);

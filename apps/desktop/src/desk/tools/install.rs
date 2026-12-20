@@ -42,6 +42,7 @@ pub(super) struct Job {
 }
 
 pub(super) struct Done {
+    pub first: bool,
     pub completion: Completion,
     pub channel: Channel,
     pub revert: Option<Channel>,
@@ -112,6 +113,7 @@ impl Job {
             distribution::install_with(root, tool, setup, stop, || self.policy(), report)?
         };
         let mut done = Done {
+            first: false,
             completion,
             channel: self.channel,
             revert: distribution::rollback_channel(root, tool, self.channel, stop)
@@ -155,6 +157,14 @@ impl Job {
                     _ => ("程序已安装，配置未确认。请检查配置，无需重复安装。", true),
                 }
             };
+            done.first = prior.is_none()
+                && completion == Completion::Installed
+                && result.report.link == Link::Linked
+                && !msg.1
+                && done.summary.is_some_and(|s| s.has_main)
+                && result.report.refresh != pi::Refresh::Failed
+                && self.session.current()
+                && !stop.load(Ordering::Acquire);
             done.note = Some(if result.report.refresh == pi::Refresh::Failed {
                 ("程序已安装，但读取配置状态失败，请重新检查。", true)
             } else {

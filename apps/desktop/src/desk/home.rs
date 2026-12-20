@@ -242,6 +242,7 @@ impl Desk {
                             .child(gap())
                             .child(self.scan_button(cx)),
                     )
+                    .children(self.first_card(cx))
                     .children(rows),
             );
         let links = [
