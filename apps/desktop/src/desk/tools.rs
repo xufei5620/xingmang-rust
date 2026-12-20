@@ -1,5 +1,7 @@
 //! Isolated native CLI preview. All file and network work is explicit.
 mod install;
+mod instructions;
+mod picker;
 #[cfg(feature = "ui-tests")]
 pub(super) mod proof;
 mod view;
@@ -101,6 +103,12 @@ fn default_path() -> Option<PathBuf> {
 }
 
 enum Pending {
+    Notes(Box<instructions::Form>),
+    NoteReview(Box<profiles::instructions::Review>),
+    NoteResults(Box<profiles::instructions::Results>),
+    Return(Box<profiles::official::Return>),
+    Picker(picker::Dialog),
+    Choose(Box<picker::Choice>),
     Install(Option<PathBuf>),
     Switch(Box<install::Job>),
     Associate(Box<install::Association>),
@@ -110,6 +118,7 @@ enum Pending {
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Activity {
+    Query,
     Pick,
     Remove,
     RemovePreview,
@@ -130,6 +139,7 @@ struct Active {
 struct Fields {
     key: Entity<InputState>,
     model: Entity<InputState>,
+    _key_change: Subscription,
 }
 impl Fields {
     fn new(w: &mut Window, cx: &mut Context<Desk>) -> Self {
@@ -144,7 +154,21 @@ impl Fields {
                 .placeholder("留空沿用原型号或内置默认值")
                 .validate(|s, _| s.len() <= 256 && !s.chars().any(char::is_control))
         });
-        Self { key, model }
+        let update = cx.subscribe_in(&key, w, |s, field, event, _, c| {
+            if matches!(event, InputEvent::Change)
+                && s.manager.fields.key == *field
+                && !s.manager.busy()
+                && s.manager.mode.manual()
+                && s.manager.status.take().is_some()
+            {
+                c.notify();
+            }
+        });
+        Self {
+            key,
+            model,
+            _key_change: update,
+        }
     }
 }
 
@@ -213,19 +237,33 @@ impl Manager {
         self.pending.is_some()
     }
     pub(super) fn composing(&self, cx: &App) -> bool {
-        self.fields.key.read(cx).is_composing() || self.fields.model.read(cx).is_composing()
+        matches!(&self.pending,Some(Pending::Notes(f)) if f.input.read(cx).is_composing())
+            || self.fields.key.read(cx).is_composing()
+            || self.fields.model.read(cx).is_composing()
     }
     pub(super) fn editing(&self, w: &Window, cx: &App) -> bool {
-        self.fields.key.read(cx).focus_handle(cx).is_focused(w)
+        matches!(&self.pending,Some(Pending::Notes(f)) if f.input.read(cx).focus_handle(cx).is_focused(w))
+            || self.fields.key.read(cx).focus_handle(cx).is_focused(w)
             || self.fields.model.read(cx).focus_handle(cx).is_focused(w)
     }
     pub(super) fn leave(&mut self, w: &mut Window, cx: &mut Context<Desk>) {
         self.fields = Fields::new(w, cx);
         self.mode = ProfileMode::Account;
         self.pending = None;
+        if let Some(job) = self.active.as_ref()
+            && job.status == Activity::Query
+        {
+            job.cancel.store(true, Ordering::Release);
+        }
         if matches!(
             self.active.as_ref().map(|a| a.status),
-            Some(Activity::Preview | Activity::Pick | Activity::Inspect | Activity::RemovePreview)
+            Some(
+                Activity::Query
+                    | Activity::Preview
+                    | Activity::Pick
+                    | Activity::Inspect
+                    | Activity::RemovePreview
+            )
         ) {
             self.serial += 1;
             self.active = None;
@@ -249,6 +287,19 @@ impl Manager {
 }
 
 enum Work {
+    PlatformCheck(xingmang_account_service::Client, Zeroizing<String>, bool),
+    PlatformSave(
+        xingmang_account_service::Client,
+        Box<profiles::Prepared>,
+        std::sync::Weak<()>,
+    ),
+    OpenNotes,
+    ReviewNotes(Box<profiles::instructions::Editor>, Zeroizing<String>),
+    SaveNotes(Box<profiles::instructions::Review>),
+    PreviewOfficial,
+    Return(Box<profiles::official::Return>),
+    Query(Box<picker::Query>),
+    Choose(Box<picker::Choice>),
     Install(Box<install::Job>),
     Associate(Box<install::Association>),
     ReviewRemoval,
@@ -267,6 +318,8 @@ enum Work {
 }
 
 enum Receipt {
+    Verified(&'static str),
+    EditNotes(Box<profiles::instructions::Editor>),
     Installed(Completion, Channel),
     Completed(install::Done),
     Removed(distribution::RemovalOutcome),
@@ -277,6 +330,12 @@ enum Receipt {
 impl Work {
     fn activity(&self) -> Activity {
         match self {
+            Work::OpenNotes | Work::ReviewNotes(..) | Work::PreviewOfficial => Activity::Preview,
+            Work::SaveNotes(..) => Activity::Commit,
+            Work::Return(..) => Activity::Commit,
+            Work::PlatformCheck(..) | Work::Query(_) => Activity::Query,
+            Work::PlatformSave(..) => Activity::Commit,
+            Work::Choose(_) => Activity::Commit,
             Work::Install(_) => Activity::Install,
             Work::Associate(_) => Activity::Associate,
             Work::Check => Activity::Check,
@@ -304,13 +363,71 @@ impl Work {
                 "预览区还没有配置文件。",
             ));
         }
-        xingmang_storage::tools::ensure_private(root)?;
+        if !matches!(self, Work::PlatformCheck(..)) {
+            xingmang_storage::tools::ensure_private(root)?;
+        }
         let profile = if tool == Tool::WorkBuddy && international {
             profiles::Destination::international_workbuddy()
         } else {
             tool.into()
         };
         match self {
+            Work::PlatformCheck(client, key, online) => {
+                if !matches!(tool, Tool::Codex | Tool::CodexDesktop) {
+                    return Err("仅支持 Codex 工具。");
+                }
+                let menu = client.check_deepseek(root, &key).map_err(|msg| {
+                    if online {
+                        msg
+                    } else {
+                        "请点「填入示例」后演练。此版本不验证真实密钥。"
+                    }
+                })?;
+                if stop.load(Ordering::Acquire) {
+                    return Err("操作已取消。");
+                }
+                Ok(Receipt::Verified(if !online {
+                    "已通过离线演练，没有联系 DeepSeek 或修改文件。"
+                } else if menu.is_empty() {
+                    "DeepSeek 已确认密钥，列表中未发现内置型号。未写入配置。"
+                } else if menu.len() == 2 {
+                    "DeepSeek 密钥验证通过，两款内置型号均在列表中。未写入配置。"
+                } else if menu[0] == profiles::deepseek::DEFAULT_MODEL {
+                    "DeepSeek 密钥验证通过，列表中含 deepseek-flash。未写入配置。"
+                } else {
+                    "DeepSeek 密钥验证通过，列表中含 deepseek-v4-pro。未写入配置。"
+                }))
+            }
+            Work::PlatformSave(client, plan, stamp) => client
+                .save_deepseek(*plan, || {
+                    stamp.strong_count() > 0 && !stop.load(Ordering::Acquire)
+                })
+                .map(|s| Receipt::Status(s, "已重新验证 DeepSeek 密钥，配置写入后回读一致。")),
+            Work::OpenNotes => profiles::instructions::Editor::open(root)
+                .map(Box::new)
+                .map(Receipt::EditNotes),
+            Work::ReviewNotes(editor, value) => editor
+                .review(&value)
+                .map(Box::new)
+                .map(Pending::NoteReview)
+                .map(Receipt::Pending),
+            Work::SaveNotes(plan) => plan
+                .apply()
+                .map(Box::new)
+                .map(Pending::NoteResults)
+                .map(Receipt::Pending),
+            Work::PreviewOfficial => profiles::official::prepare(root, tool)
+                .map(Box::new)
+                .map(Pending::Return)
+                .map(Receipt::Pending),
+            Work::Return(plan) => plan.apply().map(|s| {
+                Receipt::Status(
+                    s,
+                    "已恢复接入前的来源或默认设置。请重开工具，按需要完成官方登录。",
+                )
+            }),
+            Work::Query(q) => q.run(root, tool, stop),
+            Work::Choose(choice) => choice.apply(stop),
             Work::Install(job) => job.run(root, tool, stop, stats),
             Work::Associate(j) => j.run(root, tool, stop),
             Work::Check => {
@@ -409,7 +526,13 @@ impl Desk {
         cx.notify();
     }
 
-    fn finish_tool(&mut self, tag: u64, out: Result<Receipt>, cx: &mut Context<Self>) {
+    fn finish_tool(
+        &mut self,
+        tag: u64,
+        out: Result<Receipt>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let m = &mut self.manager;
         if tag != m.serial || m.active.is_none() {
             return;
@@ -424,6 +547,14 @@ impl Desk {
                     m.summary = None;
                 }
                 m.mark(error, true);
+            }
+            Ok(Receipt::Verified(result)) => m.mark(result, false),
+            Ok(Receipt::EditNotes(editor)) => {
+                if self.nav.page() == Page::Manage {
+                    m.pending = Some(Pending::Notes(Box::new(instructions::Form::new(
+                        editor, w, cx,
+                    ))));
+                }
             }
             Ok(Receipt::Pending(Pending::Write(item))) if item.unchanged() => {
                 m.summary = Some(item.before());
@@ -530,7 +661,7 @@ impl Desk {
                 .background_executor()
                 .spawn(async move { job.perform(&root, tool, international, &cancel, &stage) })
                 .await;
-            let _ = this.update_in(cx, |s, _, c| s.finish_tool(tag, out, c));
+            let _ = this.update_in(cx, |s, w, c| s.finish_tool(tag, out, w, c));
         })
         .detach();
         cx.notify();
@@ -585,8 +716,30 @@ impl Desk {
         w.focus(&self.focus, cx);
         cx.notify();
     }
+    fn check_platform(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.manager.busy()
+            || self.manager.composing(cx)
+            || self.manager.confirming()
+            || self.manager.mode.platform().is_none()
+        {
+            return;
+        }
+        let key = Zeroizing::new(self.manager.fields.key.read(cx).value().to_string());
+        self.work_on_tool(
+            Work::PlatformCheck(self.account.tool_client(), key, self.account.connected()),
+            w,
+            cx,
+        );
+    }
     fn preview_profile(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.manager.busy() || self.manager.composing(cx) || self.manager.confirming() {
+            return;
+        }
+        if self.account.connected()
+            && self.manager.mode == ProfileMode::Manual
+            && picker::supported(self.manager.tool)
+        {
+            self.open_choices(w, cx);
             return;
         }
         if self.account.connected()
@@ -638,6 +791,20 @@ impl Desk {
             return;
         };
         let job = match choice {
+            Pending::Notes(mut f) => match f.submit(cx) {
+                Ok(text) => f.review(text),
+                Err(msg) => {
+                    f.error = Some(msg);
+                    self.manager.pending = Some(Pending::Notes(f));
+                    cx.notify();
+                    return;
+                }
+            },
+            Pending::NoteReview(plan) => Work::SaveNotes(plan),
+            Pending::NoteResults(_) => {
+                self.dismiss_tool(w, cx);
+                return;
+            }
             Pending::Install(source) => {
                 let Some((session, account_generation, online)) = self.account.installation()
                 else {
@@ -666,9 +833,29 @@ impl Desk {
                     auto: !m.mode.manual(),
                 }))
             }
+            Pending::Picker(dialog) => {
+                self.manager.pending = Some(Pending::Picker(dialog));
+                return;
+            }
+            Pending::Choose(choice) => Work::Choose(choice),
+            Pending::Return(plan) => Work::Return(plan),
             Pending::Switch(task) => Work::Install(task),
             Pending::Associate(job) => Work::Associate(job),
             Pending::Remove(item) => Work::Remove(item),
+            Pending::Write(item)
+                if self.manager.mode.platform().is_some() && self.account.connected() =>
+            {
+                if self.account.busy {
+                    self.manager.mark("账号正在更新，请稍后重新预览。", true);
+                    cx.notify();
+                    return;
+                }
+                Work::PlatformSave(
+                    self.account.tool_client(),
+                    item,
+                    self.account.profile_stamp(),
+                )
+            }
             Pending::Write(item) => Work::Commit(item),
             Pending::Restore(item) => Work::Restore(item),
         };

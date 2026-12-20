@@ -2,12 +2,14 @@
 //! Bind each verified write to the exact files and current account session.
 //! Unknown or changed profiles and unowned recovery sets are never claimed.
 mod ownership;
+mod selection;
 pub use ownership::Ownership;
+pub use selection::Selection;
 
 use crate::post_install::{
     self, Host, ReadBack, Report, Request, Snapshot, Source, Status, Target,
 };
-use crate::{Prepared, PreparedFiles, Relay, Result, Summary, inspect};
+use crate::{Prepared, Relay, Result, Summary, inspect};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use xingmang_account_core::Realm;
@@ -16,6 +18,8 @@ use xingmang_tool_planner::Tool;
 use zeroize::Zeroizing;
 
 pub struct Material {
+    /// Verified account record ID. Never infer it from a displayed mask.
+    pub key_id: Option<u64>,
     pub key: Zeroizing<String>,
     pub model: Option<String>,
     /// Full verified list for the shared Antigravity gateway, empty for other CLIs.
@@ -171,24 +175,14 @@ impl<C: Fn() -> bool, I: FnOnce() -> Result<Material>> Local<'_, C, I> {
         if prepared.expected != before || !self.live() {
             return None;
         }
-        let PreparedFiles::Settings { main, auth } = &prepared.files else {
-            return None;
-        };
+
         if prepared.unchanged() {
             if prepared.store.snapshot().ok()? != before || !self.live() {
                 return None;
             }
             return Some((prepared, material));
         }
-        prepared
-            .store
-            .commit_if(
-                &prepared.expected,
-                main,
-                auth.as_ref().map(|s| s.as_str()),
-                || self.live(),
-            )
-            .ok()?;
+        prepared.save_settings(|| self.live()).ok()?;
         Some((prepared, material))
     }
 }
@@ -248,9 +242,16 @@ impl<C: Fn() -> bool, I: FnOnce() -> Result<Material>> Host for Local<'_, C, I> 
         let mut snapshot =
             Snapshot::fresh(target.tool, target.scope, target.install_generation, source);
         if verified && has_model && exact {
-            snapshot.revision = self
-                .ownership
-                .confirm(target.scope, tool, &actual, self.line)?;
+            snapshot.revision = self.ownership.confirm(
+                target.scope,
+                tool,
+                &actual,
+                self.line,
+                ownership::Origin::Automatic(material.key_id),
+            )?;
+            // This is an independent optional file, never a prerequisite for
+            // the verified relay settings to remain usable.
+            let _ = crate::instructions::seed_once(self.base, tool, || self.live());
         }
         Some(ReadBack {
             snapshot,
@@ -295,6 +296,7 @@ mod tests {
 
     fn material(tool: Tool) -> Material {
         Material {
+            key_id: None,
             menu: vec![],
             key: Zeroizing::new("synthetic-cli-only".to_owned()),
             model: (tool == Tool::AntigravityCli).then(|| "gemini-4-carbon".to_owned()),
@@ -512,6 +514,7 @@ mod tests {
         for issued in [
             Err("synthetic-private-error"),
             Ok(Material {
+                key_id: None,
                 menu: vec![],
                 key: Zeroizing::new("masked***".to_owned()),
                 model: Some("gemini-4-neon".to_owned()),
@@ -542,7 +545,15 @@ mod tests {
                 request(Tool::Grok),
                 Line::Direct,
                 || {
-                    if main.exists() && !edited.replace(true) {
+                    // The source checkpoint is now published after the main
+                    // file. Simulate an editor only once the journal closes.
+                    if main.exists()
+                        && !dir
+                            .path()
+                            .join("profiles/grok/.previous/.profile.pending")
+                            .exists()
+                        && !edited.replace(true)
+                    {
                         let text = fs::read_to_string(&main).unwrap();
                         assert!(text.contains(from));
                         fs::write(&main, text.replace(from, "other-value")).unwrap();

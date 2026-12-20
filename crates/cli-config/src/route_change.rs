@@ -55,6 +55,7 @@ pub(crate) fn prepare(
         auth: expected.auth().map(|s| Zeroizing::new(s.to_owned())),
     };
     Ok(Prepared {
+        tool,
         store,
         expected,
         files,

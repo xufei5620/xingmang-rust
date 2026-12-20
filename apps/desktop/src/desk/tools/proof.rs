@@ -138,7 +138,7 @@ pub(in crate::desk) async fn exercise(
                 desk.read(c).manager.line == Line::Primary,
                 "account line selected",
             )?;
-            click(748., 608., w, c);
+            click(748., 647., w, c);
         } else {
             desk.update(c, |s, c| s.preview_profile(w, c));
         }
@@ -255,6 +255,21 @@ pub(in crate::desk) async fn exercise(
                 f.set_value(format!("sk-{}", "trial-only-".repeat(3)), w, c)
             });
             s.select_profile_mode(ProfileMode::DeepSeek(profiles::deepseek::MODELS[1]), w, c);
+            s.check_platform(w, c);
+        });
+        Ok(())
+    })??;
+    settled(desk, cx).await?;
+    main.update(cx, |_, w, c| -> gpui::Result<()> {
+        report.test(
+            desk.read(c)
+                .manager
+                .status
+                .is_some_and(|(msg, error)| !error && msg.contains("离线演练"))
+                && profiles::deepseek::inspect(&private) == Ok(None),
+            "separate model check does not change Codex",
+        )?;
+        desk.update(c, |s, c| {
             s.preview_profile(w, c);
         });
         Ok(())
@@ -285,6 +300,196 @@ pub(in crate::desk) async fn exercise(
         profiles::deepseek::inspect(&private) == Ok(None),
         "platform change can be rolled back",
     )?;
+
+    // Verify account-owned selection, explicit confirmation and a separate
+    // manual directory lookup. No approval in this sequence may issue a key.
+    main.update(cx, |_, w, c| {
+        desk.update(c, |s, c| {
+            s.choose_manager_tool(Tool::Codex, w, c);
+        });
+        if wide {
+            draw(w, c);
+            click(741., 604., w, c);
+        } else {
+            desk.update(c, |s, c| s.open_choices(w, c));
+        }
+    })?;
+    settled(desk, cx).await?;
+    main.update(cx, |_, w, c| -> gpui::Result<()> {
+        report.capture("tools-keys", w, c)?;
+        let selected = match desk.read(c).manager.pending.as_ref() {
+            Some(Pending::Picker(picker::Dialog::Keys(k, _))) => {
+                k.keys().iter().position(|item| item.id() == 101)
+            }
+            _ => None,
+        };
+        report.test(
+            selected.is_some(),
+            "read the account key catalog with no write",
+        )?;
+        click(
+            if wide { 460. } else { 380. },
+            if wide { 409. } else { 401. },
+            w,
+            c,
+        );
+        Ok(())
+    })??;
+    settled(desk, cx).await?;
+    main.update(cx,|_,w,c|->gpui::Result<()>{
+        report.capture("tools-models",w,c)?;
+        let selected=match desk.read(c).manager.pending.as_ref(){
+            Some(Pending::Picker(picker::Dialog::Models(menu,_)))=>menu.ids().iter().position(|id|id=="gpt-6-astra"),
+            _=>None,
+        };
+        report.test(selected.is_some(),"read the second Codex model before changing any files")?;
+        click(if wide {460.}else{380.},if wide{409.}else{401.},w,c);
+        report.test(matches!(&desk.read(c).manager.pending,Some(Pending::Choose(choice)) if choice.id=="gpt-6-astra" && choice.menu.chosen().is_some_and(|k|k.id()==101)),
+            "confirmation preserves chosen key and model")?;
+        report.capture("tools-selected",w,c)?;
+        report.test(!private.join("profiles/codex/config.toml").exists(),"no write before selected model approval")?;
+        desk.update(c,|s,c|s.approve_tool(w,c));
+        Ok(())
+    })??;
+    settled(desk, cx).await?;
+    report.test(
+        std::fs::read_to_string(private.join("profiles/codex/config.toml"))
+            .is_ok_and(|v| v.contains("gpt-6-astra")),
+        "picked model written to verified preview file",
+    )?;
+    main.update(cx, |_, w, c| {
+        desk.update(c, |s, c| {
+            s.select_profile_mode(ProfileMode::Manual, w, c);
+            s.manager
+                .fields
+                .key
+                .update(c, |f, c| f.set_value("preview-manual", w, c));
+            s.open_choices(w, c);
+        });
+    })?;
+    settled(desk, cx).await?;
+    main.update(cx,|_,w,c|->gpui::Result<()>{
+        report.test(matches!(&desk.read(c).manager.pending,Some(Pending::Picker(picker::Dialog::Models(menu,_))) if menu.ids().len()>4 && menu.chosen().is_none()),"manual key opens a separate paged model list")?;
+        report.test(desk.read(c).manager.fields.key.read(c).value().is_empty(),"manual check retires the masked input and undo history")?;
+        report.capture("tools-manual-menu",w,c)?;
+        key("escape",w,c);
+        report.test(desk.read(c).manager.pending.is_none(),"escape discards the checked manual input")?;
+        Ok(())
+    })??;
+    report.test(
+        std::fs::read_to_string(private.join("profiles/codex/config.toml"))
+            .is_ok_and(|v| v.contains("gpt-6-astra")),
+        "discarding manual lookup leaves chosen profile intact",
+    )?;
+
+    main.update(cx, |_, w, c| {
+        desk.update(c, |s, c| {
+            s.choose_manager_tool(Tool::Codex, w, c);
+            s.work_on_tool(Work::PreviewOfficial, w, c);
+        });
+    })?;
+    settled(desk, cx).await?;
+    main.update(cx,|_,w,c|->gpui::Result<()>{
+        report.test(matches!(&desk.read(c).manager.pending,Some(Pending::Return(item)) if item.has_snapshot()&&!item.restores_login()),
+            "return to source reviews saved state without revealing credentials")?;
+        report.capture("tools-official",w,c)?;
+        report.test(private.join("profiles/codex/auth.json").is_file(),"return preview retains current files")?;
+        desk.update(c,|s,c|s.approve_tool(w,c));
+        Ok(())
+    })??;
+    settled(desk, cx).await?;
+    report.test(
+        !private.join("profiles/codex/auth.json").exists()
+            && std::fs::read_to_string(private.join("profiles/codex/config.toml"))
+                .is_ok_and(|v| !v.contains("solov.cc")),
+        "return to default source clears the active relay pair",
+    )?;
+    main.update(cx, |_, w, c| {
+        desk.update(c, |s, c| s.work_on_tool(Work::Undo, w, c))
+    })?;
+    settled(desk, cx).await?;
+    main.update(cx, |_, w, c| desk.update(c, |s, c| s.approve_tool(w, c)))?;
+    settled(desk, cx).await?;
+    report.test(
+        private.join("profiles/codex/auth.json").is_file()
+            && std::fs::read_to_string(private.join("profiles/codex/config.toml"))
+                .is_ok_and(|v| v.contains("gpt-6-astra")),
+        "undo official switch recovers selected model and key",
+    )?;
+    report.test(
+        profiles::standing_store::managed_language_present(&private, Tool::Codex),
+        "account seed survives official return and undo",
+    )?;
+
+    let codex_doc = private.join("profiles/codex/AGENTS.md");
+    let before_notes = std::fs::read(&codex_doc)?;
+    let claude_doc = private.join("profiles/claude/CLAUDE.md");
+    let grok_doc = private.join("profiles/grok/AGENTS.md");
+    const NOTE: &str = "先说明这次修改的目的。\n保留原文件中的说明。";
+    for clear in [false, true] {
+        main.update(cx, |_, w, c| {
+            draw(w, c);
+            click(
+                if wide { 1020. } else { 571. },
+                if wide { 101. } else { 94. },
+                w,
+                c,
+            );
+        })?;
+        settled(desk, cx).await?;
+        main.update(cx,|_,w,c|->gpui::Result<()>{
+            let Some(Pending::Notes(form))=&desk.read(c).manager.pending else {
+                return Err(Error::other("missing instruction editor").into());
+            };
+            let input=form.input.clone();
+            report.test(input.read(c).value()==if clear{NOTE}else{""},"editable instruction preference survives reopening")?;
+            if !clear{
+                input.update(c,|f,c|f.set_value("测".repeat(2001),w,c));
+                desk.update(c,|s,c|s.approve_tool(w,c));
+                report.test(matches!(&desk.read(c).manager.pending,Some(Pending::Notes(f)) if f.error.is_some()&&f.input.read(c).value().chars().count()==2001),
+                    "length validation retains full original draft")?;
+            }
+            input.update(c,|f,c|f.set_value(if clear{""}else{NOTE},w,c));
+            if !clear{report.capture("tools-notes-edit",w,c)?;}
+            desk.update(c,|s,c|s.approve_tool(w,c));
+            Ok(())
+        })??;
+        settled(desk, cx).await?;
+        main.update(cx,|_,w,c|->gpui::Result<()>{
+            report.test(matches!(&desk.read(c).manager.pending,Some(Pending::NoteReview(plan))
+                if clear==plan.clear() && plan.preview().iter().all(|p|p.name.is_some() && p.outcome.reason().is_none())),
+                "review covers all three CLI instruction destinations")?;
+            report.capture(if clear{"tools-notes-clear"}else{"tools-notes-save"},w,c)?;
+            report.test(claude_doc.exists()==clear && grok_doc.exists()==clear,
+                "review changes no instruction files")?;
+            click(if wide{288.}else{170.},if wide{469.}else{460.},w,c);
+            Ok(())
+        })??;
+        settled(desk, cx).await?;
+        main.update(cx,|_,w,c|->gpui::Result<()>{
+            report.test(matches!(&desk.read(c).manager.pending,Some(Pending::NoteResults(result)) if result.remembered &&
+                result.tools.iter().all(|(_,status)|status.reason().is_none())),
+                "per-tool receipt and remembered text after explicit confirmation")?;
+            if !clear{report.capture("tools-notes-results",w,c)?;}
+            desk.update(c,|s,c|s.dismiss_tool(w,c));
+            Ok(())
+        })??;
+        report.test(
+            if clear {
+                !claude_doc.exists()
+                    && !grok_doc.exists()
+                    && std::fs::read(&codex_doc)? == before_notes
+            } else {
+                [&claude_doc, &grok_doc, &codex_doc]
+                    .into_iter()
+                    .all(|path| {
+                        std::fs::read_to_string(path)
+                            .is_ok_and(|v| v.replace("\r\n", "\n").contains(NOTE))
+                    })
+            },
+            "written text is readable and clearing leaves the original instructions intact",
+        )?;
+    }
 
     // Optional signed package drill. No path is accepted by a normal build.
     // The local selector's returned path is simulated. The remaining native

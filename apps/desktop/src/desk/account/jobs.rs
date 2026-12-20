@@ -76,6 +76,7 @@ impl Desk {
         }
         self.account.busy = true;
         self.account.generation = self.account.generation.wrapping_add(1);
+        self.account.profile_stamp = Arc::new(());
         let generation = self.account.generation;
         let client = self.account.client.clone();
         cx.notify();

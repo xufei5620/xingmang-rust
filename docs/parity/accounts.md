@@ -122,8 +122,8 @@
 | ACC-116 | 历史订阅分组 | electron/account-cli-provisioner.test.ts:1319 | 开通指定工具订阅，只把匹配工具迁到订阅分组，到期后回到可用普通分组。分组读取失败保留可用缓存，星芒账号不按此流程切换。 | 部分实现 |
 | ACC-117 | 分组变化时保留限额 | electron/account-cli-provisioner.test.ts:1422 | 订阅生效或到期触发换组，继承旧密钥剩余额度及期限。限额已用尽、已过期或原记录暂时无法读取时不签发无限制替代品。 | 部分实现 |
 | ACC-118 | 退役工具兼容 | electron/account-cli-provisioner.antigravity.test.ts:104 | 旧配置中有 Gemini CLI 的缓存时，常规同步不安装或改写该 CLI。单独使用 Antigravity 时可复用对应分组的有效缓存，换组失败保留可用密钥。 | 待迁移 |
-| ACC-119 | 手选密钥的线路变化 | src/renderer-v2/features/tools/account-bootstrap.test.ts:1232 | 给工具手选另一把账号密钥及模型，仅线路发生变化时保留两者。只有明确要求重新写入或托管分组确已改变时才按相应流程更换。 | 待迁移 |
-| ACC-120 | 现有密钥归属 | electron/account-key-options.test.ts:96 | 模拟多条互相矛盾的匹配记录，不猜测密钥归属。远端分组已变时按最新资料展示，切号或同号重登后丢弃先前识别结果。 | 待迁移 |
+| ACC-119 | 手选密钥的线路变化 | src/renderer-v2/features/tools/account-bootstrap.test.ts:1232 | 给工具手选另一把账号密钥及模型，仅线路发生变化时保留两者。只有明确要求重新写入或托管分组确已改变时才按相应流程更换。 | 部分实现 |
+| ACC-120 | 现有密钥归属 | electron/account-key-options.test.ts:96 | 模拟多条互相矛盾的匹配记录，不猜测密钥归属。远端分组已变时按最新资料展示，切号或同号重登后丢弃先前识别结果。 | 部分实现 |
 | ACC-121 | 工具用量汇总 | src/renderer-v2/features/account/tool-usage.test.tsx:44 | 用多把工具密钥产生不同用量，核对分项金额、占比和花费最多的工具。未开通的工具不计作零消耗，换算单位缺失时显示暂不可用。 | 待迁移 |
 | ACC-122 | 看板时间范围 | src/renderer-v2/features/account/usage.test.ts:51 | 在星芒版切换 24 小时、7 天、30 天。依次按本地整点起算并每四小时合并、按当地日历日分柱、从今天倒推按周分柱，相邻区间边界不重复计费。 | 待实机 |
 | ACC-123 | 看板合计与图表 | src/renderer-v2/features/account/usage.test.ts:104 | 构造跨时间段同名模型，合并调用次数、Token 数和费用，列出花费最高的五个模型及占比。24 小时范围不重复显示日均，极小金额不被舍为零。 | 待实机 |

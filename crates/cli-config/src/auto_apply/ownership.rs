@@ -19,7 +19,13 @@ struct Book {
     entries: Vec<Entry>,
     serial: u64,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Origin {
+    Automatic(Option<u64>),
+    Selected(u64),
+}
 struct Entry {
+    origin: Origin,
     tool: Tool,
     scope: Scope,
     line: Line,
@@ -28,7 +34,7 @@ struct Entry {
 }
 
 impl Ownership {
-    fn lookup(&self, scope: Scope, tool: Tool, files: &Snapshot) -> Option<(u64, Line)> {
+    fn lookup(&self, scope: Scope, tool: Tool, files: &Snapshot) -> Option<(u64, Line, Origin)> {
         let pin = files.pin();
         self.0
             .lock()
@@ -36,7 +42,7 @@ impl Ownership {
             .entries
             .iter()
             .find(|e| e.scope == scope && e.tool == tool && e.pin == pin)
-            .map(|e| (e.revision, e.line))
+            .map(|e| (e.revision, e.line, e.origin))
     }
 
     pub(super) fn classify(&self, scope: Scope, tool: Tool, files: &Snapshot) -> (Source, u64) {
@@ -44,9 +50,22 @@ impl Ownership {
             return (Source::Missing, 0);
         }
         self.lookup(scope, tool, files)
-            .map_or((Source::Unknown, 0), |(serial, _)| {
-                (Source::Managed(scope.account), serial)
+            .map_or((Source::Unknown, 0), |(serial, _, origin)| {
+                // A hand-picked key may follow a line change. It must never be
+                // replaced as part of an automatic installation or repair.
+                let source = match origin {
+                    Origin::Automatic(_) => Source::Managed(scope.account),
+                    Origin::Selected(_) => Source::Matched(scope.account),
+                };
+                (source, serial)
             })
+    }
+
+    pub(super) fn current_id(&self, scope: Scope, tool: Tool, files: &Snapshot) -> Option<u64> {
+        match self.lookup(scope, tool, files)?.2 {
+            Origin::Selected(id) => Some(id),
+            Origin::Automatic(id) => id,
+        }
     }
 
     pub(super) fn confirm(
@@ -55,11 +74,16 @@ impl Ownership {
         tool: Tool,
         files: &Snapshot,
         line: Line,
+        origin: Origin,
     ) -> Option<u64> {
         let pin = files.pin();
         let mut book = self.0.lock().ok()?;
         if let Some(old) = book.entries.iter().find(|entry| {
-            entry.tool == tool && entry.scope == scope && entry.line == line && entry.pin == pin
+            entry.tool == tool
+                && entry.scope == scope
+                && entry.line == line
+                && entry.pin == pin
+                && entry.origin == origin
         }) {
             return Some(old.revision);
         }
@@ -67,6 +91,7 @@ impl Ownership {
         book.serial = revision;
         book.entries.retain(|e| e.tool != tool);
         book.entries.push(Entry {
+            origin,
             scope,
             tool,
             line,
@@ -90,7 +115,7 @@ impl Ownership {
             return Err(CHANGED);
         }
         let files = store(base, tool)?.snapshot()?;
-        let Some((revision, from)) = self.lookup(scope, tool, &files) else {
+        let Some((revision, from, origin)) = self.lookup(scope, tool, &files) else {
             return Ok(None);
         };
         if from == to {
@@ -115,7 +140,8 @@ impl Ownership {
         if !live() || !prepared.files.matches(&actual) {
             return Err("线路写入后未能确认，请重新检查配置与备份。");
         }
-        self.confirm(scope, tool, &actual, to).ok_or(CHANGED)?;
+        self.confirm(scope, tool, &actual, to, origin)
+            .ok_or(CHANGED)?;
         Ok(Some(Summary::from(&actual)))
     }
 }

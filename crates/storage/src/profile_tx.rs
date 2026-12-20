@@ -6,7 +6,9 @@
 //! comparison and rename. A journal reconciles interrupted replacements on
 //! reopen. The operating system still exposes each individual rename.
 
+pub mod preferences;
 mod recovery;
+pub mod standing_io;
 
 use super::{StorageError, install, local, stage};
 use sha2::{Digest, Sha256};
@@ -52,6 +54,14 @@ const AUTH: usize = MAIN + OLD_AUTH;
 const METADATA: usize = MAIN + OLD_METADATA;
 const GATEWAY: usize = MAIN + OLD_GATEWAY;
 const OWNER: usize = MAIN + OLD_OWNER;
+// The desktop library and the three CLI profiles are disjoint. Reuse
+// those slots so a restore also restores the matching source snapshot.
+const SOURCE_MAIN: usize = METADATA;
+const SOURCE_AUTH: usize = GATEWAY;
+const SOURCE_MARKER: usize = OWNER;
+const SOURCE_MAIN_FILE: &str = ".xm-source-main";
+const SOURCE_AUTH_FILE: &str = ".xm-source-auth";
+const SOURCE_MARKER_FILE: &str = ".xm-source-manifest";
 const COUNT: usize = MAIN + SLOTS;
 type Contents<'a> = [Option<&'a [u8]>; SLOTS];
 
@@ -67,6 +77,10 @@ pub enum Profile {
 }
 
 impl Profile {
+    fn tracks_source(self) -> bool {
+        matches!(self, Self::Claude | Self::Codex | Self::Grok)
+    }
+
     fn name(self) -> &'static str {
         match self {
             Self::Claude => "claude",
@@ -170,16 +184,34 @@ impl Snapshot {
         }
     }
 
+    fn desktop_text(&self, index: usize) -> Option<&str> {
+        if self.owner.kind == Profile::ClaudeDesktop {
+            self.text(index)
+        } else {
+            None
+        }
+    }
+
     pub fn metadata(&self) -> Option<&str> {
-        self.text(METADATA)
+        self.desktop_text(METADATA)
     }
 
     pub fn gateway(&self) -> Option<&str> {
-        self.text(GATEWAY)
+        self.desktop_text(GATEWAY)
     }
 
     pub fn owner(&self) -> Option<&str> {
-        self.text(OWNER)
+        self.desktop_text(OWNER)
+    }
+
+    /// Both generations are checked before a Snapshot leaves the store.
+    /// Some((None, None)) records that neither original file existed.
+    pub fn saved_source(&self) -> Option<(Option<&str>, Option<&str>)> {
+        if self.owner.kind.tracks_source() && self.files[SOURCE_MARKER].is_some() {
+            Some((self.text(SOURCE_MAIN), self.text(SOURCE_AUTH)))
+        } else {
+            None
+        }
     }
 
     pub fn has_backup(&self) -> bool {
@@ -253,19 +285,48 @@ fn read(path: &Path) -> Result<Option<Version>> {
     Ok(Some(Version { id, data }))
 }
 
-// Existing v1 manifests always include two slots, even for one-file profiles.
-// Desktop adds three slots under a new profile name. Never hash the added
-// absences into a legacy profile, or its existing backups become unreadable.
+// v1 hashes exactly two slots for every legacy CLI, including the unused
+// auth slot. Only a generation containing source data switches to v2.
 fn manifest(kind: Profile, files: Contents<'_>) -> String {
-    let mut hash = Sha256::new();
-    hash.update(MAGIC);
-    hash.update(kind.name().as_bytes());
-    let count = if kind == Profile::ClaudeDesktop {
+    let extended = kind.tracks_source() && files[OLD_METADATA..].iter().any(Option::is_some);
+    let count = if extended || kind == Profile::ClaudeDesktop {
         SLOTS
     } else {
         2
     };
-    for value in files.into_iter().take(count) {
+    let header = if extended {
+        "XM-TRIAL-BACKUP-2\n"
+    } else {
+        "XM-TRIAL-BACKUP-1\n"
+    };
+    digest_marker(kind, MAGIC, header, &files[..count])
+}
+
+fn source_marker(kind: Profile, main: Option<&[u8]>, auth: Option<&[u8]>) -> String {
+    const SOURCE: &str = "XM-TRIAL-SOURCE-1\n";
+    digest_marker(kind, SOURCE.as_bytes(), SOURCE, &[main, auth])
+}
+
+fn validate_source(kind: Profile, files: Contents<'_>) -> Result<()> {
+    if !kind.tracks_source() {
+        return Ok(());
+    }
+    let [_, _, main, auth, marker] = files;
+    if auth.is_some() && kind != Profile::Codex {
+        return Err(BAD_BACKUP);
+    }
+    match marker {
+        None if main.is_none() && auth.is_none() => Ok(()),
+        Some(bytes) if bytes == source_marker(kind, main, auth).as_bytes() => Ok(()),
+        _ => Err(BAD_BACKUP),
+    }
+}
+
+fn digest_marker(kind: Profile, domain: &[u8], header: &str, files: &[Option<&[u8]>]) -> String {
+    let mut hash = Sha256::new();
+    hash.update(domain);
+    hash.update(kind.name().as_bytes());
+    for value in files {
         match value {
             Some(bytes) => {
                 hash.update([1]);
@@ -276,7 +337,7 @@ fn manifest(kind: Profile, files: Contents<'_>) -> String {
         }
     }
     use std::fmt::Write;
-    let mut marker = String::from("XM-TRIAL-BACKUP-1\n");
+    let mut marker = String::from(header);
     for byte in hash.finalize() {
         write!(&mut marker, "{byte:02x}").expect("writing to String");
     }
@@ -347,7 +408,9 @@ impl ConfigStore {
         Ok(self.folder().join(DESKTOP_DIR))
     }
 
-    fn paths(&self) -> [Option<PathBuf>; COUNT] {
+    // Keep the pre-source layout intact, including its slot numbers. The
+    // original journal checksum binds each number and relative path.
+    fn legacy_paths(&self) -> [Option<PathBuf>; COUNT] {
         let folder = self.folder();
         let previous = folder.join(HISTORY);
         let mut paths = std::array::from_fn(|_| None);
@@ -367,6 +430,21 @@ impl ConfigStore {
                 if self.kind == Profile::Codex {
                     paths[first + OLD_AUTH] = Some(root.join("auth.json"));
                 }
+            }
+        }
+        paths
+    }
+
+    fn paths(&self) -> [Option<PathBuf>; COUNT] {
+        let mut paths = self.legacy_paths();
+        if self.kind.tracks_source() {
+            let folder = self.folder();
+            for (first, root) in [(OLD_MAIN, folder.join(HISTORY)), (MAIN, folder)] {
+                paths[first + OLD_METADATA] = Some(root.join(SOURCE_MAIN_FILE));
+                // Reserve the name for every CLI. An auth file for Claude
+                // or Grok is an invalid snapshot, never an ignored input.
+                paths[first + OLD_GATEWAY] = Some(root.join(SOURCE_AUTH_FILE));
+                paths[first + OLD_OWNER] = Some(root.join(SOURCE_MARKER_FILE));
             }
         }
         paths
@@ -440,6 +518,8 @@ impl ConfigStore {
             return Err(BAD_BACKUP);
         }
         let backup = snapshot.group(OLD_MAIN);
+        validate_source(self.kind, snapshot.group(MAIN))?;
+        validate_source(self.kind, backup)?;
         match snapshot.content(MANIFEST) {
             Some(bytes) if bytes == manifest(self.kind, backup).as_bytes() => {}
             None if backup.iter().all(Option::is_none) => {}
@@ -467,17 +547,47 @@ impl ConfigStore {
         if self.kind == Profile::ClaudeDesktop || auth.is_some() != (self.kind == Profile::Codex) {
             return Err("试用配置文件数量与所选工具不匹配。");
         }
-        self.transact(
-            expected,
-            [
-                Some(main.as_bytes()),
-                auth.map(str::as_bytes),
-                None,
-                None,
-                None,
-            ],
-            |_| if current() { Ok(()) } else { Err(CONFLICT) },
-        )
+        let mut next = expected.group(MAIN);
+        next[OLD_MAIN] = Some(main.as_bytes());
+        next[OLD_AUTH] = auth.map(str::as_bytes);
+        self.transact(expected, next, |_| {
+            if current() { Ok(()) } else { Err(CONFLICT) }
+        })
+    }
+
+    /// Explicitly enter a relay with a copy of the current originals, or
+    /// consume that copy while switching back. Regular edits use commit_if.
+    pub fn commit_source_if(
+        &self,
+        expected: &Snapshot,
+        main: Option<&str>,
+        auth: Option<&str>,
+        save_original: bool,
+        current: impl Fn() -> bool,
+    ) -> Result<()> {
+        if !current() || self != &expected.owner {
+            return Err(CONFLICT);
+        }
+        if !self.kind.tracks_source() || (auth.is_some() && self.kind != Profile::Codex) {
+            return Err("所选工具不支持此来源配置。");
+        }
+        let mut next = [
+            main.map(str::as_bytes),
+            auth.map(str::as_bytes),
+            None,
+            None,
+            None,
+        ];
+        let marker;
+        if save_original {
+            next[OLD_METADATA] = expected.content(MAIN);
+            next[OLD_GATEWAY] = expected.content(AUTH);
+            marker = source_marker(self.kind, next[OLD_METADATA], next[OLD_GATEWAY]);
+            next[OLD_OWNER] = Some(marker.as_bytes());
+        }
+        self.transact(expected, next, |_| {
+            if current() { Ok(()) } else { Err(CONFLICT) }
+        })
     }
 
     /// 五份预览文件必须一起提交，归属信息始终放在客户端目录外。
@@ -698,6 +808,244 @@ mod tests {
         assert_eq!(state.main(), main);
         assert_eq!(state.auth(), auth);
         state
+    }
+
+    #[test]
+    fn saved_source_survives_normal_edits_and_round_trips_with_its_own_generation() {
+        for kind in [Profile::Claude, Profile::Codex, Profile::Grok] {
+            for original in [None, Some(""), Some("\u{feff}原始内容\r\n# retained\r\n")] {
+                let (base, cli) = store(kind);
+                let auth = if kind == Profile::Codex {
+                    match original {
+                        None => Some(""),
+                        Some("") => None,
+                        _ => Some("  { \"local\": true }\r\n"),
+                    }
+                } else {
+                    None
+                };
+                let relay_auth = (kind == Profile::Codex).then_some("managed");
+                cli.prepare_folders(true).unwrap();
+                if let Some(value) = original {
+                    fs::write(cli.folder().join(kind.main()), value).unwrap();
+                }
+                if let Some(value) = auth {
+                    fs::write(cli.folder().join("auth.json"), value).unwrap();
+                }
+                let before = assert_pair(&cli, original, auth);
+                assert!(before.saved_source().is_none());
+                assert!(!cli.folder().join(HISTORY).exists());
+                cli.commit_source_if(&before, Some("one"), relay_auth, true, || true)
+                    .unwrap();
+                let saved = assert_pair(&cli, Some("one"), relay_auth);
+                assert_eq!(saved.saved_source(), Some((original, auth)));
+                assert!(saved.metadata().is_none());
+                assert!(saved.gateway().is_none());
+                assert!(saved.owner().is_none());
+                assert_eq!(
+                    cli.folder().join(SOURCE_MAIN_FILE).exists(),
+                    original.is_some()
+                );
+                assert_eq!(cli.folder().join(SOURCE_AUTH_FILE).exists(), auth.is_some());
+                cli.commit(&saved, "two", relay_auth).unwrap();
+                let edited = cli.snapshot().unwrap();
+                cli.commit_if(&edited, "three", relay_auth, || true)
+                    .unwrap();
+                let reopened = ConfigStore::new(base.path().to_owned(), kind);
+                let latest = assert_pair(&reopened, Some("three"), relay_auth);
+                assert_eq!(latest.saved_source(), Some((original, auth)));
+                assert_eq!(latest.text(OLD_MAIN), Some("two"));
+                let (main, secret) = latest.saved_source().unwrap();
+                reopened
+                    .commit_source_if(&latest, main, secret, false, || true)
+                    .unwrap();
+                let official = assert_pair(&cli, original, auth);
+                assert!(official.saved_source().is_none());
+                for name in [SOURCE_MAIN_FILE, SOURCE_AUTH_FILE, SOURCE_MARKER_FILE] {
+                    assert!(!cli.folder().join(name).exists());
+                }
+                cli.restore(&official).unwrap();
+                let relay = assert_pair(&cli, Some("three"), relay_auth);
+                assert_eq!(relay.saved_source(), Some((original, auth)));
+                cli.restore(&relay).unwrap();
+                assert!(assert_pair(&cli, original, auth).saved_source().is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn a_marker_alone_records_two_absent_files_and_can_be_consumed_without_placeholders() {
+        let (_base, cli) = store(Profile::Codex);
+        let empty = cli.snapshot().unwrap();
+        cli.commit_source_if(&empty, None, None, false, || true)
+            .unwrap();
+        assert!(!cli.folder().exists());
+        cli.commit_source_if(&empty, Some("relay"), Some("new"), true, || true)
+            .unwrap();
+        let saved = cli.snapshot().unwrap();
+        assert_eq!(saved.saved_source(), Some((None, None)));
+        assert!(cli.folder().join(SOURCE_MARKER_FILE).is_file());
+        assert!(!cli.folder().join(SOURCE_MAIN_FILE).exists());
+        assert!(!cli.folder().join(SOURCE_AUTH_FILE).exists());
+        cli.commit_source_if(&saved, None, None, false, || true)
+            .unwrap();
+        let reverted = assert_pair(&cli, None, None);
+        assert!(reverted.saved_source().is_none());
+        assert!(!cli.folder().join("config.toml").exists());
+        assert!(!cli.folder().join("auth.json").exists());
+        cli.restore(&reverted).unwrap();
+        assert_eq!(cli.snapshot().unwrap().saved_source(), Some((None, None)));
+    }
+
+    #[test]
+    fn unsupported_or_revoked_source_changes_leave_no_files() {
+        for kind in [
+            Profile::ClaudeDesktop,
+            Profile::Antigravity,
+            Profile::WorkBuddy,
+            Profile::WorkBuddyInternational,
+        ] {
+            let (base, store) = store(kind);
+            let before = store.snapshot().unwrap();
+            assert!(before.saved_source().is_none());
+            for save in [true, false] {
+                assert!(
+                    store
+                        .commit_source_if(&before, Some("x"), None, save, || true)
+                        .is_err()
+                );
+            }
+            assert_eq!(fs::read_dir(base.path()).unwrap().count(), 0);
+        }
+        for kind in [Profile::Claude, Profile::Grok] {
+            let (base, cli) = store(kind);
+            let before = cli.snapshot().unwrap();
+            for save in [true, false] {
+                assert!(
+                    cli.commit_source_if(&before, None, Some(""), save, || true)
+                        .is_err()
+                );
+            }
+            assert_eq!(fs::read_dir(base.path()).unwrap().count(), 0);
+        }
+        let (base, cli) = store(Profile::Codex);
+        let before = cli.snapshot().unwrap();
+        let large = "x".repeat(LIMIT + 1);
+        for (main, auth) in [(Some(large.as_str()), None), (None, Some(large.as_str()))] {
+            assert_eq!(
+                cli.commit_source_if(&before, main, auth, false, || true),
+                Err(SIZE)
+            );
+        }
+        assert_eq!(
+            cli.commit_source_if(&before, Some("x"), None, true, || false),
+            Err(CONFLICT)
+        );
+        assert_eq!(fs::read_dir(base.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn revocation_before_the_last_source_write_reverts_both_generations() {
+        let (_base, cli) = store(Profile::Codex);
+        cli.commit(&cli.snapshot().unwrap(), "previous", Some("previous-auth"))
+            .unwrap();
+        cli.commit(&cli.snapshot().unwrap(), "original", Some("original-auth"))
+            .unwrap();
+        let before = cli.snapshot().unwrap();
+        let dir = cli.folder();
+        let result = cli.commit_source_if(&before, Some("new"), Some("new-auth"), true, || {
+            !dir.join(SOURCE_AUTH_FILE).exists()
+        });
+        assert_eq!(result, Err(CONFLICT));
+        let restored = assert_pair(&cli, Some("original"), Some("original-auth"));
+        for index in 0..COUNT {
+            assert_eq!(restored.content(index), before.content(index));
+        }
+        assert!(!dir.join(HISTORY).join(".profile.pending").exists());
+        cli.restore(&restored).unwrap();
+        assert_pair(&cli, Some("previous"), Some("previous-auth"));
+    }
+
+    #[test]
+    fn missing_changed_and_unsafe_source_files_block_both_generations() {
+        let (base, cli) = store(Profile::Codex);
+        cli.commit(&cli.snapshot().unwrap(), "origin", Some("origin-auth"))
+            .unwrap();
+        cli.commit_source_if(
+            &cli.snapshot().unwrap(),
+            Some("relay"),
+            Some("relay-auth"),
+            true,
+            || true,
+        )
+        .unwrap();
+        cli.commit(&cli.snapshot().unwrap(), "edited", Some("edited-auth"))
+            .unwrap();
+        let saved = cli.snapshot().unwrap();
+        for root in [cli.folder(), cli.folder().join(HISTORY)] {
+            for name in [SOURCE_MAIN_FILE, SOURCE_AUTH_FILE, SOURCE_MARKER_FILE] {
+                let path = root.join(name);
+                let bytes = fs::read(&path).unwrap();
+                fs::write(&path, b"tampered").unwrap();
+                assert!(matches!(cli.snapshot(), Err(BAD_BACKUP)));
+                assert_eq!(cli.restore(&saved), Err(BAD_BACKUP));
+                fs::remove_file(&path).unwrap();
+                assert!(matches!(cli.snapshot(), Err(BAD_BACKUP)));
+                fs::create_dir(&path).unwrap();
+                assert!(cli.snapshot().is_err());
+                fs::remove_dir(&path).unwrap();
+                fs::write(&path, &bytes).unwrap();
+                let alias = base.path().join("alias");
+                fs::hard_link(&path, &alias).unwrap();
+                assert!(cli.snapshot().is_err());
+                fs::remove_file(alias).unwrap();
+            }
+        }
+        let fresh = assert_pair(&cli, Some("edited"), Some("edited-auth"));
+        assert_eq!(
+            fresh.saved_source(),
+            Some((Some("origin"), Some("origin-auth")))
+        );
+        let file = cli.folder().join(SOURCE_MAIN_FILE);
+        install(stage(&file, b"origin").unwrap(), &file, true).unwrap();
+        assert_eq!(
+            cli.commit_source_if(&fresh, None, None, false, || true),
+            Err(CONFLICT)
+        );
+        fs::write(&file, vec![b'x'; LIMIT + 1]).unwrap();
+        assert!(matches!(cli.snapshot(), Err(SIZE)));
+        fs::write(&file, [0xff]).unwrap();
+        assert!(cli.snapshot().is_err());
+    }
+
+    #[test]
+    fn non_codex_source_auth_and_unsealed_history_are_never_adopted() {
+        for kind in [Profile::Claude, Profile::Grok] {
+            let (_base, cli) = store(kind);
+            cli.commit(&cli.snapshot().unwrap(), "original", None)
+                .unwrap();
+            cli.commit_source_if(
+                &cli.snapshot().unwrap(),
+                Some("managed"),
+                None,
+                true,
+                || true,
+            )
+            .unwrap();
+            let dir = cli.folder();
+            let marker = source_marker(kind, Some(b"original"), Some(b"unexpected"));
+            fs::write(dir.join(SOURCE_AUTH_FILE), b"unexpected").unwrap();
+            fs::write(dir.join(SOURCE_MARKER_FILE), marker).unwrap();
+            assert!(matches!(cli.snapshot(), Err(BAD_BACKUP)));
+            fs::remove_file(dir.join(SOURCE_AUTH_FILE)).unwrap();
+            let marker = source_marker(kind, Some(b"original"), None);
+            fs::write(dir.join(SOURCE_MARKER_FILE), &marker).unwrap();
+            let backup = dir.join(HISTORY);
+            fs::write(backup.join(SOURCE_MAIN_FILE), b"original").unwrap();
+            fs::write(backup.join(SOURCE_MARKER_FILE), marker).unwrap();
+            // A correct inner marker cannot extend the legacy two-slot manifest.
+            assert!(matches!(cli.snapshot(), Err(BAD_BACKUP)));
+        }
     }
 
     #[test]
@@ -1156,7 +1504,7 @@ mod tests {
             );
         }
         for path in codex
-            .paths()
+            .legacy_paths()
             .into_iter()
             .flatten()
             .chain([previous.join(LOCK)])

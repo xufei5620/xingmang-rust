@@ -146,6 +146,16 @@ impl ModelChoices {
         self.tool
     }
 
+    /// Interactive model menu. Keep third-party names, but exclude automatic
+    /// review, image and media models that cannot answer a CLI chat.
+    pub fn interactive_ids(&self) -> Vec<String> {
+        self.ids
+            .iter()
+            .filter(|id| interactive(id) && !self.retired.contains(*id))
+            .cloned()
+            .collect()
+    }
+
     /// 手动选择允许当前列表中所有合法型号，包括第三方型号。
     pub fn ids(&self) -> &[String] {
         &self.ids

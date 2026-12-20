@@ -119,6 +119,9 @@ pub(super) struct Response {
 }
 
 pub(super) trait Exchange: Send + Sync {
+    fn deepseek_models(&self, _key: &str) -> Result<Response, Failure> {
+        Err(Failure::Offline)
+    }
     fn ticket(&self, _auth: &Bearer, _key: &str) -> Result<crate::installation::Answer, Failure> {
         Err(Failure::Offline)
     }
@@ -228,6 +231,9 @@ mod tls {
     }
 
     impl Exchange for Https {
+        fn deepseek_models(&self, key: &str) -> Result<Response, Failure> {
+            crate::deepseek::request(key)
+        }
         fn ticket(&self, auth: &Bearer, key: &str) -> Result<crate::installation::Answer, Failure> {
             Self::download_ticket(auth, key)
         }

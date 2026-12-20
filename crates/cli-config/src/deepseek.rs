@@ -128,7 +128,7 @@ fn managed(entry: &dyn TableLike) -> bool {
         && entry.get("supports_websockets").is_some_and(Item::is_bool)
 }
 
-fn declared_model(doc: &DocumentMut) -> Option<&'static str> {
+pub(crate) fn declared_model(doc: &DocumentMut) -> Option<&'static str> {
     let (id, entry) = active(doc)?;
     let root = doc.as_table();
     if reserved(id)
@@ -405,7 +405,11 @@ pub fn prepare(base: &Path, key: &str, model: Option<&str>) -> Result<Prepared> 
     if !MODELS.contains(&model) {
         return Err("请选择默认模型。");
     }
+    let explicitly_typed = !key.trim().is_empty();
     let mut key = pasted_key(key)?;
+    if explicitly_typed && key.is_empty() {
+        return Err(FORMAT);
+    }
     let store = store(base, Tool::Codex)?;
     let expected = store.snapshot()?;
     let mut doc = parse_config(expected.main())?;
@@ -436,6 +440,7 @@ pub fn prepare(base: &Path, key: &str, model: Option<&str>) -> Result<Prepared> 
         return Err(CONFIG_ERROR);
     }
     Ok(Prepared {
+        tool: Tool::Codex,
         store,
         expected,
         files: PreparedFiles::Settings {
@@ -444,6 +449,52 @@ pub fn prepare(base: &Path, key: &str, model: Option<&str>) -> Result<Prepared> 
         },
         model_label: model.to_owned(),
     })
+}
+
+/// Invoke the host's isolated platform transport. Never reuse a relay
+/// credential, never resolve the endpoint from a configuration file and
+/// never accept a plan prepared for a different tool.
+pub fn verify_target<T>(plan: &Prepared, verify: impl FnOnce(&str) -> Result<T>) -> Result<T> {
+    let PreparedFiles::Settings {
+        main,
+        auth: Some(auth),
+    } = &plan.files
+    else {
+        return Err(CONFIG_ERROR);
+    };
+    if plan.tool != Tool::Codex
+        || declared_model(&parse_config(Some(main))?) != Some(plan.model_label())
+    {
+        return Err(CONFIG_ERROR);
+    }
+    let secret = saved_key(Some(auth))?.ok_or(EMPTY)?;
+    if plan.store.snapshot()? != plan.expected {
+        return Err("工具配置已变化，请重新预览。");
+    }
+    verify(&secret)
+}
+
+/// Checking a typed key should still work when the existing user file is
+/// unreadable. Empty input may only reuse a known DeepSeek configuration.
+pub fn verify_input<T>(
+    base: &Path,
+    raw: &str,
+    verify: impl FnOnce(&str) -> Result<T>,
+) -> Result<T> {
+    let key = pasted_key(raw)?;
+    if !raw.trim().is_empty() {
+        if key.is_empty() {
+            return Err(FORMAT);
+        }
+        return verify(&key);
+    }
+    let snapshot = store(base, Tool::Codex)?.snapshot()?;
+    let doc = parse_config(snapshot.main())?;
+    if declared_model(&doc).is_none() {
+        return Err(EMPTY);
+    }
+    let saved = saved_key(snapshot.auth())?.ok_or(EMPTY)?;
+    verify(&saved)
 }
 
 #[cfg(test)]

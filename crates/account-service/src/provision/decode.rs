@@ -47,6 +47,7 @@ pub(super) struct Row {
     pub(super) account: AccountId,
     pub(super) id: u64,
     pub(super) name: String,
+    pub(super) suffix: String,
     pub(super) group: String,
     pub(super) group_id: Option<u64>,
     pub(super) status: KeyStatus,
@@ -392,9 +393,29 @@ pub(super) fn subscriptions(
     Ok(subscriptions)
 }
 
+// The upstream list normally includes a masked key. Never forward a whole
+// or unmasked value if a service sends a different shape.
+fn masked_suffix(raw: Option<&RawValue>) -> String {
+    let Some(mask) = raw.and_then(|value| serde_json::from_str::<&str>(value.get()).ok()) else {
+        return String::new();
+    };
+    let Some((_, suffix)) = mask.rsplit_once("****") else {
+        return String::new();
+    };
+    if suffix.len() > 4
+        || !suffix
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+    {
+        return String::new();
+    }
+    suffix.to_owned()
+}
 fn current_row(account: AccountId, raw: &RawValue) -> Result<Row, Failure> {
     #[derive(Deserialize)]
-    struct CurrentRow {
+    struct CurrentRow<'a> {
+        #[serde(borrow)]
+        key: Option<&'a RawValue>,
         id: u64,
         #[serde(default, deserialize_with = "present")]
         user_id: Option<u64>,
@@ -411,7 +432,7 @@ fn current_row(account: AccountId, raw: &RawValue) -> Result<Row, Failure> {
         model_limits_enabled: bool,
         allow_ips: Option<String>,
     }
-    let row: CurrentRow = object(raw)?;
+    let row: CurrentRow<'_> = object(raw)?;
     if let Some(uid) = row.user_id {
         owner(account, uid)?;
     }
@@ -444,6 +465,7 @@ fn current_row(account: AccountId, raw: &RawValue) -> Result<Row, Failure> {
         account,
         id: id(row.id)?,
         name: row.name,
+        suffix: masked_suffix(row.key),
         group: row.group,
         group_id: None,
         status,
@@ -503,6 +525,8 @@ pub(super) fn legacy_row(
 ) -> Result<Row, Failure> {
     #[derive(Deserialize)]
     struct LegacyRow<'a> {
+        #[serde(borrow)]
+        key: Option<&'a RawValue>,
         id: u64,
         user_id: u64,
         name: String,
@@ -547,6 +571,7 @@ pub(super) fn legacy_row(
         account,
         id: id(row.id)?,
         name: row.name,
+        suffix: masked_suffix(row.key),
         restricted: group.is_empty()
             || row.ip_whitelist.is_some_and(|v| !v.is_empty())
             || row.ip_blacklist.is_some_and(|v| !v.is_empty()),

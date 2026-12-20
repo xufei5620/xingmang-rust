@@ -8,6 +8,19 @@ pub(super) struct Offline;
 const HISTORY: &str = r#"{"id":71,"username":"归航计划","email":"preview@example.test","status":"active","balance":12.5}"#;
 
 impl Exchange for Offline {
+    fn deepseek_models(&self, key: &str) -> Result<Response, Failure> {
+        // Synthetic demo only. No real platform key can appear to have been
+        // authenticated by the offline client.
+        if key != format!("sk-{}", "trial-only-".repeat(3)) {
+            return Err(Failure::Offline);
+        }
+        Ok(Response {
+            status: 200,
+            body: Body::new(
+                br#"{"data":[{"id":"deepseek-flash"},{"id":"deepseek-v4-pro"}]}"#.to_vec(),
+            ),
+        })
+    }
     fn send(&self, route: Route, call: Call<'_>) -> Result<Response, Failure> {
         use Realm::*;
         let user = super::reports::sample_profile();
@@ -74,6 +87,9 @@ fn tool_reply(site: Realm, op: crate::provision::Op) -> Result<String, Failure> 
                 "unlimited_quota":true,"expired_time":-1,"model_limits_enabled":false,"allow_ips":null})
         });
     }
+    for (index, entry) in entries.iter_mut().enumerate() {
+        entry["key"] = json!(format!("****0{}", 100 + index));
+    }
     let data = match op {
         Op::Groups if legacy => Value::Array(groups),
         Op::Groups => Value::Object(current),
@@ -102,6 +118,9 @@ fn sample_models(site: Realm, key: &str) -> Result<String, Failure> {
     } else {
         "sk-sample-xm-local-"
     };
+    if key == "preview-manual" {
+        return Ok(serde_json::json!({"data":["claude-opus-5-5","claude-sonnet-5","gpt-6.3-astra","gpt-6-astra","grok-4.6","gemini-4-neon","gemini-4-hydrogen"]}).to_string());
+    }
     let ids = match key.strip_prefix(prefix) {
         Some("100") => vec!["claude-opus-5-5", "claude-sonnet-5"],
         Some("101") => vec!["gpt-6.3-astra", "gpt-6-astra"],

@@ -18,6 +18,7 @@ mod sample;
 mod transport;
 use zeroize::Zeroizing;
 
+mod deepseek;
 pub mod details;
 pub mod filters;
 pub mod installation;

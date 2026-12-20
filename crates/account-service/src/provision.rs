@@ -28,7 +28,9 @@ use xingmang_cli_config::{
 use xingmang_install_core::Tool;
 
 mod decode;
+mod picker;
 mod protocol;
+pub use picker::{KeyMenu, ModelMenu};
 pub(crate) use protocol::Op;
 #[cfg(test)]
 mod tests;
@@ -441,6 +443,7 @@ impl Attempt<'_> {
         }
         self.check()?;
         Ok(Material {
+            key_id: Some(id),
             key,
             model: Some(model),
             menu,

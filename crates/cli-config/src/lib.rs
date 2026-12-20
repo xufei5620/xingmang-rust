@@ -10,12 +10,18 @@ mod codex;
 pub mod deepseek;
 mod grok;
 pub mod groups;
+pub mod instructions;
 pub mod key_options;
 pub mod managed;
 pub mod model_choices;
+pub mod official;
+mod official_codex;
+mod official_profiles;
 pub mod post_install;
 pub mod project;
 mod route_change;
+pub mod standing;
+pub mod standing_store;
 mod workbuddy;
 
 use std::path::Path;
@@ -130,6 +136,7 @@ fn clean(value: Option<&str>) -> Option<&str> {
 /// Keep both the original bytes and the replacement private until the user
 /// confirms. The move-only value cannot be logged, reused or sent to another tool.
 pub struct Prepared {
+    tool: Tool,
     store: ConfigStore,
     expected: Snapshot,
     files: PreparedFiles,
@@ -154,14 +161,14 @@ impl PreparedFiles {
             Self::ClaudeDesktop(files) => files.matches(snapshot),
         }
     }
+}
 
-    fn commit(&self, store: &ConfigStore, expected: &Snapshot) -> Result<()> {
-        match self {
-            Self::Settings { main, auth } => {
-                store.commit(expected, main, auth.as_ref().map(|s| s.as_str()))
-            }
-            Self::ClaudeDesktop(files) => store.commit_desktop(
-                expected,
+impl Prepared {
+    fn commit(&self) -> Result<()> {
+        match &self.files {
+            PreparedFiles::Settings { .. } => self.save_settings(|| true),
+            PreparedFiles::ClaudeDesktop(files) => self.store.commit_desktop(
+                &self.expected,
                 &files.desktop,
                 &files.developer,
                 &files.metadata,
@@ -239,7 +246,7 @@ fn previous_model(tool: Tool, original: Option<&str>) -> Result<Option<String>> 
     Ok(selected.filter(|s| !s.trim().is_empty()))
 }
 
-fn normalized_key(key: &str) -> Result<Zeroizing<String>> {
+pub fn normalized_key(key: &str) -> Result<Zeroizing<String>> {
     let trim = |c: char| {
         c.is_whitespace()
             || matches!(
@@ -368,6 +375,7 @@ fn prepare_checked(
         selected.to_owned()
     };
     Ok(Prepared {
+        tool,
         store,
         expected,
         files,
@@ -395,7 +403,7 @@ impl Prepared {
             }
             return Ok(self.before());
         }
-        self.files.commit(&self.store, &self.expected)?;
+        self.commit()?;
         let actual = self.store.snapshot().map_err(|_| MISMATCH)?;
         // Compare the complete file set, including non-credential settings and
         // the Desktop library pointer and ownership marker.

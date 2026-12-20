@@ -167,6 +167,19 @@ impl Desk {
                     .child(heading("命令行工具"))
                     .child(badge("独立预览区", MINT))
                     .child(gap())
+                    .when(!m.busy() && !m.confirming(), |r| {
+                        r.child(
+                            interactive(
+                                "tool-notes",
+                                |s, w, c| s.work_on_tool(Work::OpenNotes, w, c),
+                                cx,
+                            )
+                            .px(px(8.))
+                            .h(px(28.))
+                            .text_color(rgb(BLUE))
+                            .child("长期嘱咐"),
+                        )
+                    })
                     .child(
                         interactive(
                             "tool-path",
@@ -581,6 +594,8 @@ impl Desk {
         let t = m.tool;
         let online = self.account.connected() && TOOLS_MANAGED.contains(&t);
         let from_account = online && !m.mode.manual();
+        let verify_manual =
+            self.account.connected() && picker::supported(t) && m.mode == ProfileMode::Manual;
         let deep = m.mode.platform();
         let standard = profiles::default_model(t).unwrap_or("按工具默认");
         let site = if deep.is_some() {
@@ -743,9 +758,58 @@ impl Desk {
                             }),
                     ),
                 )
-                .child(small(
-                    "与星芒账号分开，保存前会预览。未连接 DeepSeek 验证密钥。",
-                ));
+                .child(small(if self.account.connected() {
+                    "由 DeepSeek 单独计费。验证和确认保存时会向 api.deepseek.com 查询型号。"
+                } else {
+                    "由 DeepSeek 单独计费。这里是离线演练，保存时不联系平台。"
+                }))
+                .child(
+                    row()
+                        .gap(px(9.))
+                        .flex_wrap()
+                        .child(
+                            interactive("verify-platform", Self::check_platform, cx)
+                                .text_color(rgb(BLUE))
+                                .h(px(25.))
+                                .child(if self.account.connected() {
+                                    "验证密钥"
+                                } else {
+                                    "演练验证"
+                                }),
+                        )
+                        .when(!self.account.connected(), |r| {
+                            r.child(
+                                interactive(
+                                    "platform-example",
+                                    |s, w, c| {
+                                        if !s.manager.composing(c)
+                                            && s.manager.mode.platform().is_some()
+                                            && !s.account.connected()
+                                        {
+                                            s.manager.fields.key.update(c, |f, c| {
+                                                f.set_value(
+                                                    format!("sk-{}", "trial-only-".repeat(3)),
+                                                    w,
+                                                    c,
+                                                )
+                                            });
+                                            s.manager.status = None;
+                                            c.notify();
+                                        }
+                                    },
+                                    cx,
+                                )
+                                .text_color(rgb(BLUE))
+                                .h(px(25.))
+                                .child("填入示例"),
+                            )
+                        })
+                        .when(self.account.connected(), |r| {
+                            r.child(small("已配置此来源时可留空沿用原密钥"))
+                        }),
+                );
+        } else if verify_manual {
+            card = card.child(small("先向上方站点查询可用型号。确认写入时会重新检查。"));
         } else if from_account {
             card = card.child(small(
                 "仅更新空白配置或本次登录已核对的配置，明文保存在预览目录。",
@@ -772,13 +836,36 @@ impl Desk {
                     },
                 ));
         }
+        if picker::supported(t) && deep.is_none() && !verify_manual {
+            card = card.child(
+                row()
+                    .gap(px(8.))
+                    .flex_wrap()
+                    .child(
+                        interactive("picker-start", Self::open_choices, cx)
+                            .h(px(27.))
+                            .text_color(rgb(BLUE))
+                            .text_size(px(13.))
+                            .child(if m.mode.manual() {
+                                "检测可用型号"
+                            } else {
+                                "选择已有密钥和型号"
+                            }),
+                    )
+                    .when(m.mode.manual() && !self.account.connected(), |d| {
+                        d.child(small("练习请填 preview-manual"))
+                    }),
+            );
+        }
         card.child(
             row()
                 .gap(px(9.))
                 .child(control(
                     interactive("profile-review", Self::preview_profile, cx),
                     I::Settings2,
-                    if from_account {
+                    if verify_manual {
+                        "检测可用型号"
+                    } else if from_account {
                         "关联当前账号"
                     } else {
                         "预览变更"
@@ -826,12 +913,72 @@ impl Desk {
                     .child("检查"),
                 ),
         )
+        .when(profiles::official::supported(t), |d| {
+            d.child(
+                row()
+                    .gap(px(8.))
+                    .child(
+                        interactive(
+                            "source-official",
+                            |s, w, c| s.work_on_tool(Work::PreviewOfficial, w, c),
+                            cx,
+                        )
+                        .text_size(px(13.))
+                        .text_color(rgb(BLUE))
+                        .h(px(26.))
+                        .child("切回官方或原配置"),
+                    )
+                    .child(small("先检查，再确认")),
+            )
+        })
     }
 
     fn tool_confirmation(&self, choice: &Pending, cx: &Context<Self>) -> Div {
         let m = &self.manager;
         let t = m.tool;
         let (label, detail, note, button) = match choice {
+            Pending::Notes(form) => return form.render(cx),
+            Pending::NoteReview(plan) => return instructions::preview(plan, cx),
+            Pending::NoteResults(results) => return instructions::results(results, cx),
+            Pending::Picker(dialog) => return dialog.render(t, cx),
+            Pending::Return(plan) => {
+                let detail = if plan.restores_login() {
+                    "恢复保存的官方登录文件，登录是否仍有效需在工具中确认。"
+                } else if plan.has_snapshot() {
+                    "还原接入前保存的配置。当时使用的是其他服务时，也会恢复为当时的来源。"
+                } else {
+                    "没有接入前的快照。将撤回已识别的中转设置，保留其他可兼容内容。"
+                };
+                (
+                    "切回官方或原配置",
+                    format!("{}   ·   {detail}", t.title()),
+                    "当前配置会保存为上一份备份，包含密钥的文件以明文存放。不会向中转发送请求，也不会替你登录官方账号。",
+                    "确认切换",
+                )
+            }
+            Pending::Choose(item) => {
+                let label = if item.menu.before().has_main {
+                    "更新预览配置"
+                } else {
+                    "新建预览配置"
+                };
+                let site = profiles::endpoint(t, realm(), item.menu.line()).unwrap_or_default();
+                let source = item
+                    .menu
+                    .chosen()
+                    .map(|s| format!("{} · {} · {}", s.name(), s.group(), s.masked()))
+                    .unwrap_or_else(|| "手动密钥".to_string());
+                (
+                    label,
+                    format!(
+                        "{}   ·   {}   ·   {site}   ·   {source}",
+                        t.title(),
+                        item.id
+                    ),
+                    "再次核对型号后，原文件将成为上一份备份。配置和备份含明文。切换工具的密钥不会新建或删除账号密钥。",
+                    "确认写入",
+                )
+            }
             Pending::Install(source) => {
                 let Ok(pkg) = distribution::package_for(t, self.manager.channel) else {
                     return home::frame().child("未找到对应的安装包。");
@@ -947,7 +1094,11 @@ impl Desk {
                         item.model_label()
                     ),
                     "当前状态会保存为一份备份。配置和备份使用工具要求的明文格式，已有的上一份备份会被替换。",
-                    "确认写入",
+                    if m.mode.platform().is_some() && self.account.connected() {
+                        "验证并写入"
+                    } else {
+                        "确认写入"
+                    },
                 )
             }
             Pending::Restore(_) => (
@@ -962,7 +1113,13 @@ impl Desk {
             .child(heading(label))
             .child(div().child(detail))
             .when(
-                matches!(choice, Pending::Write(_) | Pending::Restore(_)),
+                matches!(
+                    choice,
+                    Pending::Return(_)
+                        | Pending::Choose(_)
+                        | Pending::Write(_)
+                        | Pending::Restore(_)
+                ),
                 |d| d.child(small(profile_file(t, m.international)).text_color(rgb(BLUE))),
             )
             .child(small(note))
@@ -988,6 +1145,7 @@ impl Desk {
     fn tool_progress(&self, job: &Active, cx: &Context<Self>) -> Div {
         let stage = job.progress.lock().map(|s| *s).unwrap_or(Stage::Preparing);
         let caption = match job.status {
+            Activity::Query => "核对密钥和可用型号",
             Activity::Pick => "等待选择本地文件",
             Activity::Associate => "复检程序、核对分组与可用型号",
             Activity::Install => stage_label(stage, job.local),
@@ -1033,7 +1191,11 @@ impl Desk {
         }
         if matches!(
             job.status,
-            Activity::Install | Activity::Check | Activity::RemovePreview | Activity::Associate
+            Activity::Query
+                | Activity::Install
+                | Activity::Check
+                | Activity::RemovePreview
+                | Activity::Associate
         ) && !cancelling
             && !matches!(stage, Stage::Activating | Stage::Testing | Stage::Reverting)
         {

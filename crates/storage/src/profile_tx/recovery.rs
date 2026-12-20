@@ -8,6 +8,7 @@ use std::io::Write;
 
 const LOG: &str = ".profile.pending";
 const HEADER: &[u8] = b"XM-PROFILE-TX-1\n";
+const SOURCE_HEADER: &[u8] = b"XM-PROFILE-TX-2\n";
 const PREFIX: &str = ".xm-profile-stage-";
 const NONCE: usize = 16;
 const CHECKSUM: usize = 32;
@@ -94,14 +95,20 @@ fn read_stamp(input: &mut &[u8]) -> Result<Option<Stamp>> {
     }
 }
 
-fn seal(store: &ConfigStore, guard: &Guard, id: Identity, body: &[u8]) -> Result<[u8; CHECKSUM]> {
+fn seal(
+    store: &ConfigStore,
+    guard: &Guard,
+    id: Identity,
+    body: &[u8],
+    paths: &[Option<PathBuf>; COUNT],
+) -> Result<[u8; CHECKSUM]> {
     let mut hash = Sha256::new();
     hash.update(store.kind.name().as_bytes());
     for (volume, number) in [local::identity(&guard.file).map_err(storage)?, id] {
         hash.update(volume.to_le_bytes());
         hash.update(number.to_le_bytes());
     }
-    for (index, path) in store.paths().into_iter().enumerate() {
+    for (index, path) in paths.iter().enumerate() {
         if let Some(path) = path {
             hash.update((index as u64).to_le_bytes());
             let relative = path.strip_prefix(store.folder()).map_err(|_| INVALID)?;
@@ -180,13 +187,28 @@ impl Journal {
 pub(super) fn begin(store: &ConfigStore, guard: &Guard, changes: &[Change<'_>]) -> Result<Journal> {
     guard.check()?;
     let path = log_path(store);
-    let mut data = Zeroizing::new(HEADER.to_vec());
+    // A source snapshot in either generation must participate even when
+    // unchanged. With six empty source slots, emit the original v1 record.
+    let legacy = store.legacy_paths();
+    let extended = changes.iter().any(|change| {
+        legacy.get(change.index).is_some_and(Option::is_none)
+            && (change.from.is_some() || change.to.is_some())
+    });
+    let (header, paths) = if extended {
+        (SOURCE_HEADER, store.paths())
+    } else {
+        (HEADER, legacy)
+    };
+    let mut data = Zeroizing::new(header.to_vec());
     let mut steps = changes.iter();
     for (index, target) in store.paths().into_iter().enumerate() {
         let Some(target) = target else { continue };
         let change = steps.next().ok_or(INVALID)?;
         if change.index != index || change.path != target {
             return Err(INVALID);
+        }
+        if paths[index].is_none() {
+            continue;
         }
         write_stamp(&mut data, change.from);
         write_stamp(&mut data, change.to);
@@ -205,7 +227,7 @@ pub(super) fn begin(store: &ConfigStore, guard: &Guard, changes: &[Change<'_>]) 
     let mut file = NamedTempFile::new_in(local::parent(&path).map_err(storage)?)
         .map_err(|e| storage(e.into()))?;
     let id = local::identity(file.as_file()).map_err(storage)?;
-    let sum = seal(store, guard, id, &data)?;
+    let sum = seal(store, guard, id, &data, &paths)?;
     data.extend(sum);
     file.write_all(&data)
         .and_then(|()| file.as_file().sync_all())
@@ -324,14 +346,32 @@ impl Entry {
 
 fn decode(store: &ConfigStore, guard: &Guard, journal: &Journal) -> Result<Vec<Entry>> {
     let (body, checksum) = journal.data.split_last_chunk::<CHECKSUM>().ok_or(DAMAGED)?;
-    if &seal(store, guard, journal.id, body)? != checksum {
+    let (mut input, paths) = if let Some(input) = body.strip_prefix(HEADER) {
+        (input, store.legacy_paths())
+    } else if store.kind.tracks_source() {
+        (
+            body.strip_prefix(SOURCE_HEADER).ok_or(DAMAGED)?,
+            store.paths(),
+        )
+    } else {
+        return Err(DAMAGED);
+    };
+    if &seal(store, guard, journal.id, body, &paths)? != checksum {
         return Err(DAMAGED);
     }
-    let mut input = body.strip_prefix(HEADER).ok_or(DAMAGED)?;
     let mut entries = Vec::new();
     let mut ids = std::collections::HashSet::new();
     let mut names = std::collections::HashSet::new();
-    for path in store.paths().into_iter().flatten() {
+    for (index, path) in store.paths().into_iter().enumerate() {
+        let Some(path) = path else { continue };
+        if paths[index].is_none() {
+            // A v1 journal cannot account for any source file. Refuse a
+            // mixed installation before touching a destination or stage.
+            if read(&path).map_err(|_| CHANGED)?.is_some() {
+                return Err(CHANGED);
+            }
+            continue;
+        }
         let entry = Entry::decode(path, &mut input)?;
         // Every changed slot has distinct single-link originals and stages.
         if let Some(old) = entry.before
@@ -533,11 +573,134 @@ mod tests {
         assert!(store.snapshot().unwrap() == actual);
     }
 
+    fn switched(store: &ConfigStore, official: bool) -> Snapshot {
+        store
+            .commit(&store.snapshot().unwrap(), "original", Some(KEY))
+            .unwrap();
+        store
+            .commit_source_if(
+                &store.snapshot().unwrap(),
+                Some("relay"),
+                Some("relay-auth"),
+                true,
+                || true,
+            )
+            .unwrap();
+        if official {
+            let current = store.snapshot().unwrap();
+            let (main, auth) = current.saved_source().unwrap();
+            store
+                .commit_source_if(&current, main, auth, false, || true)
+                .unwrap();
+        }
+        store.snapshot().unwrap()
+    }
+
+    #[test]
+    fn source_switch_and_restore_recover_every_boundary_in_both_directions() {
+        for official in [true, false] {
+            let (_reference, other) = profile();
+            let target = switched(&other, official);
+            for (writes, undos) in (0..=COUNT).map(|index| (index, 0)).chain([
+                (COUNT, 1),
+                (COUNT, SLOTS),
+                (COUNT, MAIN + 1),
+                (COUNT, COUNT),
+            ]) {
+                let (_root, store) = profile();
+                let original = switched(&store, !official);
+                assert!((0..COUNT).all(|i| original.content(i) != target.content(i)));
+                let entries = crash(&store, &target, writes, undos);
+                assert_eq!(entries.len(), COUNT);
+                assert!(
+                    fs::read(log_path(&store))
+                        .unwrap()
+                        .starts_with(SOURCE_HEADER)
+                );
+                let committed = writes == COUNT && undos == 0;
+                let expected = if committed { &target } else { &original };
+                assert_reopened(&store, expected, &entries);
+                let reopened = store.snapshot().unwrap();
+                assert_eq!(reopened.saved_source(), expected.saved_source());
+                store.restore(&reopened).unwrap();
+                let restored = store.snapshot().unwrap();
+                assert_eq!(restored.group(MAIN), expected.group(OLD_MAIN));
+                assert_eq!(restored.group(OLD_MAIN), expected.group(MAIN));
+            }
+        }
+    }
+
+    #[test]
+    fn interrupted_legacy_journal_keeps_the_pre_source_path_order_and_checksum() {
+        let (_reference, other) = profile();
+        let target = pair(&other, true);
+        let (_root, store) = profile();
+        let before = pair(&store, false);
+        let entries = crash(&store, &target, 4, 0);
+        assert_eq!(entries.len(), 5);
+        let journal = Journal::load(log_path(&store)).unwrap();
+        let (body, checksum) = journal.data.split_last_chunk::<CHECKSUM>().unwrap();
+        assert!(body.starts_with(b"XM-PROFILE-TX-1\n"));
+        // Bind the original indices and relative names independently of
+        // legacy_paths(). The file and lock IDs are machine-specific.
+        let guard = Guard::acquire(store.folder().join(".previous/.profile.lock"), false)
+            .unwrap()
+            .unwrap();
+        let mut hash = Sha256::new();
+        hash.update(b"codex");
+        for (volume, number) in [local::identity(&guard.file).unwrap(), journal.id] {
+            hash.update(volume.to_le_bytes());
+            hash.update(number.to_le_bytes());
+        }
+        for (slot, path) in [
+            (0u64, Path::new(".previous").join("config.toml")),
+            (1, Path::new(".previous").join("auth.json")),
+            (5, Path::new(".previous").join("manifest")),
+            (6, PathBuf::from("config.toml")),
+            (7, PathBuf::from("auth.json")),
+        ] {
+            hash.update(slot.to_le_bytes());
+            hash.update(path.as_os_str().as_encoded_bytes());
+            hash.update([0]);
+        }
+        hash.update(body);
+        let calculated: [u8; CHECKSUM] = hash.finalize().into();
+        assert_eq!(&calculated, checksum);
+        drop(guard);
+        let unexpected = store.folder().join(SOURCE_MAIN_FILE);
+        fs::write(&unexpected, b"outside legacy journal").unwrap();
+        assert!(matches!(store.snapshot(), Err(CHANGED)));
+        assert_eq!(
+            fs::read(store.folder().join("config.toml")).unwrap(),
+            b"third"
+        );
+        assert!(log_path(&store).exists());
+        fs::remove_file(unexpected).unwrap();
+        assert_reopened(&store, &before, &entries);
+    }
+
+    #[test]
+    fn unchanged_saved_original_is_still_bound_to_the_journal() {
+        let (_reference, other) = profile();
+        let prior = switched(&other, false);
+        other.commit(&prior, "new", Some("new-auth")).unwrap();
+        let target = other.snapshot().unwrap();
+        let (_root, store) = profile();
+        let before = switched(&store, false);
+        let entries = crash(&store, &target, 1, 0);
+        let path = store.folder().join(SOURCE_AUTH_FILE);
+        fs::write(&path, b"changed").unwrap();
+        assert!(matches!(store.snapshot(), Err(CHANGED)));
+        assert!(log_path(&store).exists());
+        fs::write(&path, KEY).unwrap();
+        assert_reopened(&store, &before, &entries);
+    }
+
     #[test]
     fn every_save_boundary_and_interrupted_rollback_preserve_a_complete_pair() {
         let (_reference, other) = profile();
         let target = pair(&other, true);
-        let count = other.paths().iter().flatten().count();
+        let count = other.legacy_paths().iter().flatten().count();
         for writes in 0..=count {
             let (_root, store) = profile();
             let original = pair(&store, false);
@@ -640,7 +803,7 @@ mod tests {
         for missing in [false, true] {
             let (_root, store) = profile();
             let _ = pair(&store, false);
-            let count = store.paths().iter().flatten().count();
+            let count = store.legacy_paths().iter().flatten().count();
             let entries = crash(&store, &target, count - 1, 0);
             let inverse = &entries.first().unwrap().reverse.as_ref().unwrap().path;
             if missing {

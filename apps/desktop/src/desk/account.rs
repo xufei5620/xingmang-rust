@@ -185,6 +185,7 @@ pub(super) struct Panel {
     login_rev: u64,
     email_rev: u64,
     generation: u64,
+    profile_stamp: Arc<()>,
     billing: billing::Billing,
 }
 
@@ -234,6 +235,7 @@ impl Panel {
             login_rev: 0,
             email_rev: 0,
             generation: 0,
+            profile_stamp: Arc::new(()),
             billing: billing::Billing::default(),
         }
     }
@@ -286,6 +288,13 @@ impl Panel {
         Some((session.installation().ok()?, self.generation, self.online))
     }
 
+    pub(super) fn profile_stamp(&self) -> std::sync::Weak<()> {
+        Arc::downgrade(&self.profile_stamp)
+    }
+    pub(super) fn tool_client(&self) -> Client {
+        self.client.clone()
+    }
+
     pub(super) fn connected(&self) -> bool {
         self.online
     }
@@ -313,6 +322,7 @@ impl Panel {
         self.fields = Fields::new(w, cx);
         self.page = page;
         self.generation = self.generation.wrapping_add(1);
+        self.profile_stamp = Arc::new(());
         self.expiry_timer = None;
         self.billing = billing::Billing::default();
         self.step = None;

@@ -429,3 +429,253 @@ fn legacy_limits_preserve_exact_dollars_and_correct_the_initial_day_range() {
     assert_eq!(actual["quota"], 12.654321);
     assert!(protocol::create(Legacy, &groups, &request, now + 86401).is_err());
 }
+
+#[test]
+fn picking_keeps_the_exact_record_and_model_separate_from_automatic_installation() {
+    let stop = AtomicBool::new(false);
+    for site in [Xingmang, Legacy] {
+        let session = sample(site);
+        for (tool, id, model) in [
+            (Tool::Claude, 100, "claude-sonnet-5"),
+            (Tool::CodexDesktop, 101, "gpt-6-astra"),
+            (Tool::Grok, 102, "grok-4.6"),
+            (Tool::AntigravityDesktop, 103, "gemini-4-neon"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let menu = || {
+                session
+                    .installation()
+                    .unwrap()
+                    .key_menu(dir.path(), tool, 1, Line::Primary, &stop)
+                    .unwrap()
+            };
+            assert_eq!(menu().current(), None);
+            let keys = menu();
+            assert!(
+                keys.keys()
+                    .iter()
+                    .all(|k| k.masked().starts_with("••••••••") && !k.masked().contains("sample"))
+            );
+            let selected = keys.choose(id, &stop).unwrap();
+            assert_eq!(selected.chosen().unwrap().id(), id);
+            assert!(selected.ids().iter().any(|s| s == model));
+            assert_eq!(selected.before(), Default::default());
+            let actual = selected.confirm(model, &stop).unwrap();
+            assert!(actual.has_main && actual.has_backup);
+            // The initial backup records the absence of files. No automatic
+            // change may replace that recovery point.
+            let before = xingmang_cli_config::auto_apply::Selection::start(
+                dir.path(),
+                match tool {
+                    Tool::CodexDesktop => Tool::Codex,
+                    Tool::AntigravityDesktop => Tool::AntigravityCli,
+                    other => other,
+                },
+            )
+            .unwrap();
+            assert_eq!(menu().current(), Some(id));
+            let canonical = match tool {
+                Tool::CodexDesktop => Tool::Codex,
+                Tool::AntigravityDesktop => Tool::AntigravityCli,
+                t => t,
+            };
+            let permit = session.installation().unwrap();
+            let report = permit.link(
+                dir.path(),
+                request(&permit, canonical),
+                Line::Primary,
+                &stop,
+            );
+            assert!(matches!(
+                report.outcome.report.link,
+                xingmang_cli_config::post_install::Link::Skipped(_)
+            ));
+            before.current().unwrap();
+            if site == Xingmang {
+                let changed = permit
+                    .follow_profile(
+                        dir.path(),
+                        canonical,
+                        request(&permit, canonical).scope.unwrap(),
+                        Line::Direct,
+                        &stop,
+                    )
+                    .unwrap()
+                    .unwrap();
+                assert!(changed.has_backup);
+                assert_eq!(menu().current(), Some(id));
+            }
+            assert_eq!(
+                sample(site)
+                    .installation()
+                    .unwrap()
+                    .key_menu(dir.path(), tool, 1, Line::Primary, &stop)
+                    .unwrap()
+                    .current(),
+                None
+            );
+        }
+    }
+}
+
+#[test]
+fn automatic_installation_is_identified_only_for_the_same_files_and_login() {
+    let stop = AtomicBool::new(false);
+    let dir = tempfile::tempdir().unwrap();
+    let session = sample(Xingmang);
+    let permit = session.installation().unwrap();
+    let tool = Tool::Claude;
+    let report = permit.link(dir.path(), request(&permit, tool), Line::Direct, &stop);
+    assert!(report.outcome.report.linked());
+    let menu = |rev| {
+        session
+            .installation()
+            .unwrap()
+            .key_menu(dir.path(), tool, rev, Line::Direct, &stop)
+            .unwrap()
+    };
+    assert_eq!(menu(1).current(), Some(100));
+    assert_eq!(menu(2).current(), None);
+    let pending = menu(1).choose(100, &stop).unwrap();
+    xingmang_cli_config::prepare(
+        dir.path(),
+        tool,
+        Xingmang,
+        Line::Direct,
+        "test-manual-only",
+        None,
+    )
+    .unwrap()
+    .apply()
+    .unwrap();
+    assert_eq!(menu(1).current(), None);
+    assert!(pending.confirm("claude-sonnet-5", &stop).is_err());
+    assert_eq!(menu(1).current(), None);
+}
+
+#[test]
+fn explicit_lookup_uses_a_live_account_and_never_creates_a_replacement_key() {
+    let stop = AtomicBool::new(false);
+    let dir = tempfile::tempdir().unwrap();
+    let session = sample(Xingmang);
+    let menu = || {
+        session
+            .installation()
+            .unwrap()
+            .key_menu(dir.path(), Tool::Codex, 1, Line::Direct, &stop)
+            .unwrap()
+    };
+    assert!(menu().choose(9999, &stop).is_err());
+    let lookup = menu();
+    let pending = menu().choose(101, &stop).unwrap();
+    let also = menu().choose(101, &stop).unwrap();
+    assert!(also.confirm("not-listed", &stop).is_err());
+    let _ = session.sign_out();
+    let _fresh = sample(Xingmang);
+    assert!(!lookup.active() && !pending.active());
+    assert!(lookup.choose(101, &stop).is_err());
+    assert!(pending.confirm("gpt-6-astra", &stop).is_err());
+    assert_eq!(
+        xingmang_cli_config::inspect(dir.path(), Tool::Codex).unwrap(),
+        Default::default()
+    );
+}
+
+struct ChangedMenu {
+    state: AtomicUsize,
+    details: AtomicUsize,
+    lookups: AtomicUsize,
+}
+impl Exchange for ChangedMenu {
+    fn send(&self, route: Route, call: Call<'_>) -> std::result::Result<Response, Failure> {
+        let change = self.state.load(Ordering::Acquire);
+        let page = matches!(call, Call::Tool(_, Op::Page(_)));
+        assert!(!matches!(
+            call,
+            Call::Tool(_, Op::Create(..) | Op::EndTime(..))
+        ));
+        if matches!(call, Call::Tool(_, Op::Detail(_))) {
+            self.details.fetch_add(1, Ordering::Relaxed);
+        }
+        let models = matches!(call, Call::Models(..));
+        if models {
+            self.lookups.fetch_add(1, Ordering::Relaxed);
+        }
+        let mut result = crate::sample::Offline.send(route, call)?;
+        if page && change == 1 {
+            let mut body: Value = serde_json::from_slice(&result.body).unwrap();
+            body["data"]["items"][1]["group"] = json!("new-group");
+            result.body = Body::new(serde_json::to_vec(&body).unwrap());
+        }
+        if models && change == 2 {
+            result.body = Body::new(br#"{"data":["gpt-6.3-astra"]}"#.to_vec());
+        }
+        if models && change == 3 {
+            result.body = Body::new(br#"{"data":["sample-xm-local-101"]}"#.to_vec());
+        }
+        if models && change == 4 {
+            result.body = Body::new(br#"{"data":["codex-auto-review","image-1"]}"#.to_vec());
+        }
+        Ok(result)
+    }
+}
+#[test]
+fn confirm_rechecks_the_selected_group_and_fresh_model_list_before_any_file_write() {
+    let stop = AtomicBool::new(false);
+    for state in 1..=4 {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = sample(Xingmang);
+        let wire = Arc::new(ChangedMenu {
+            state: 0.into(),
+            details: 0.into(),
+            lookups: 0.into(),
+        });
+        session.owner.wire = wire.clone();
+        let menu = session
+            .installation()
+            .unwrap()
+            .key_menu(dir.path(), Tool::Codex, 1, Line::Direct, &stop)
+            .unwrap();
+        assert_eq!(wire.details.load(Ordering::Relaxed), 0);
+        let pending = menu.choose(101, &stop).unwrap();
+        wire.state.store(state, Ordering::Release);
+        assert!(pending.confirm("gpt-6-astra", &stop).is_err());
+        let n = if state == 1 { 1 } else { 2 };
+        assert_eq!(wire.lookups.load(Ordering::Relaxed), n);
+        assert_eq!(wire.details.load(Ordering::Relaxed), n);
+        assert_eq!(
+            xingmang_cli_config::inspect(dir.path(), Tool::Codex).unwrap(),
+            Default::default()
+        );
+    }
+}
+
+#[test]
+fn manual_model_check_has_no_account_key_operations_and_cannot_be_reused_after_cancel() {
+    let stop = AtomicBool::new(false);
+    let dir = tempfile::tempdir().unwrap();
+    let client = Client::sample(Xingmang);
+    let preview =
+        |key: &str| client.manual_models(dir.path(), Tool::Codex, Line::Primary, key, &stop);
+    assert!(preview("****masked").is_err());
+    assert!(preview("wrong-local-key").is_err());
+    let menu = preview(" preview-manual ").unwrap();
+    assert!(menu.chosen().is_none());
+    stop.store(true, Ordering::Release);
+    assert!(menu.confirm("gpt-6-astra", &stop).is_err());
+    assert_eq!(
+        xingmang_cli_config::inspect(dir.path(), Tool::Codex).unwrap(),
+        Default::default()
+    );
+    stop.store(false, Ordering::Release);
+    let result = preview("preview-manual")
+        .unwrap()
+        .confirm("gpt-6-astra", &stop)
+        .unwrap();
+    assert!(result.has_main && result.has_auth && result.has_backup);
+    let restored = xingmang_cli_config::prepare_restore(dir.path(), Tool::Codex)
+        .unwrap()
+        .apply()
+        .unwrap();
+    assert!(!restored.has_main && !restored.has_auth);
+}

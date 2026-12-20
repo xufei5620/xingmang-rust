@@ -130,17 +130,17 @@
 | TLS-095 | 密钥选择 | src/renderer-v2/features/tools/key-selection.test.ts:18 | 当前账号可保留同站的现有密钥、自动准备或选择其他可用密钥。分页读全后按名称和分组去重，显示掩码和分组，失效选择需重选，刷新不全给出提示。 | 部分实现 |
 | TLS-096 | 自动配置 | src/renderer-v2/features/tools/ConfigDialog.tsx:390 | 选自动准备并点检测及保存，写入后用实际配置列出模型。若落盘成功但取模型失败，明确区分两步结果，避免重复写入。 | 部分实现 |
 | TLS-097 | 手填密钥 | electron/ipc/handlers/config.ts:77 | 粘贴带空白或零宽字符的密钥后规范化再检测，拒绝掩码及无有效内容的异常输入。仅明确留空且存在可复用的同站密钥时允许沿用。 | 部分实现 |
-| TLS-098 | 手动模型校验 | src/renderer-v2/features/tools/ConfigDialog.tsx:364 | 用手填密钥检测出模型后才能选可用项，改动密钥使旧结果失效。模型不在新列表或只剩不可用分组时阻止写入并引导更换。 | 待迁移 |
+| TLS-098 | 手动模型校验 | src/renderer-v2/features/tools/ConfigDialog.tsx:364 | 用手填密钥检测出模型后才能选可用项，改动密钥使旧结果失效。模型不在新列表或只剩不可用分组时阻止写入并引导更换。 | 部分实现 |
 | TLS-099 | 摘要和主动读取 | electron/config-files.merge.test.ts:1490 | 首页、检测及备份预览不返回明文密钥或官方登录令牌。仅在配置页主动点读取当前密钥时针对选定工具取值，预览模式不读取本机秘密。 | 部分实现 |
 | TLS-100 | 配置目录 | electron/config-directory.test.ts:21 | 高级面板展示实际路径、未创建标记并支持复制和打开目录。仅 Codex 跟随有效的 CODEX_HOME，缺失不自动创建，文件冒充目录或链接重定向时拒绝打开。 | 部分实现 |
 | TLS-101 | 配置来源归属 | electron/tool-config-ownership.test.ts:115 | 同站同工具且密钥确属当前账号才标记匹配。手动来源跨重启保留，即使密钥属于当前账号也不自动接管。账号变更或外部编辑后重新判断。 | 部分实现 |
 | TLS-102 | 外部修改 | src/renderer-v2/features/tools/Home.test.tsx:1230 | 外部修改密钥、切到别站或被 CC Switch 接管时分别提示，提供改回当前账号或保留现状的适用操作。保留后按手动配置处理，主动切换来源后清除此选择。 | 部分实现 |
 | TLS-103 | 配置冲突 | electron/config-files.conflict.test.ts:56 | Claude 已启用冲突的云服务、Codex 旧配置选择器妨碍启动或 Grok 自定义列表排除当前模型时说明冲突并给出处理入口，不静默覆盖。 | 部分实现 |
-| TLS-104 | 一键切换 | electron/ipc/handlers/config.ts:164 | 改用当前账号先核对登录，切回官方允许不登录星芒。相同工具同方向连点只切换一次，反方向同时点击须等本次结束，失败后可重试。 | 待迁移 |
+| TLS-104 | 一键切换 | electron/ipc/handlers/config.ts:164 | 改用当前账号先核对登录，切回官方允许不登录星芒。相同工具同方向连点只切换一次，反方向同时点击须等本次结束，失败后可重试。 | 部分实现 |
 | TLS-105 | 切换前备份 | electron/account-source-switch.test.ts:37 | 先创建可恢复备份，再切到当前账号并自检。优先沿用当前站点可用模型或上次切走前的选择，备份失败时不改配置或偏好。 | 部分实现 |
 | TLS-106 | 切换回滚 | electron/account-source-switch.ts#judgeSwitchCheck | 在切换后分别模拟未配置、配置、凭据、分组、模型和协议错误，恢复原文件及原有来源偏好。回滚本身失败时提示去备份页面恢复。 | 待迁移 |
 | TLS-107 | 切换未验证 | electron/account-source-switch.test.ts:66 | 遇网络故障、服务维护、限流或额度不足时保留已写配置并分别说明状态。429 不误报余额用完，服务不可用与分组无可用通道分开判断。 | 待迁移 |
-| TLS-108 | 切回官方 | electron/account-source-switch.test.ts:136 | 切回各工具官方来源时不向中转发自检。存在登录、未登录和无法判断分别提示，切换中途失败恢复备份，仅在确有需要时提醒重开相应工具。 | 待迁移 |
+| TLS-108 | 切回官方 | electron/account-source-switch.test.ts:136 | 切回各工具官方来源时不向中转发自检。存在登录、未登录和无法判断分别提示，切换中途失败恢复备份，仅在确有需要时提醒重开相应工具。 | 部分实现 |
 | TLS-109 | 手动保存提示 | src/renderer-v2/features/tools/useToolAccountActions.ts:198 | 通过配置框保存时报告文件写入结果，不将保存标为连接自检通过。刷新失败仍说明配置已保存并只建议重新检测。 | 部分实现 |
 | TLS-110 | 运行中实例 | electron/account-source-switch.test.ts:191 | 切换后按实际运行状态提示重开，Codex CLI 和桌面端分别列出。均关闭则不提示，运行状态无法读取时使用条件式提醒。 | 待迁移 |
 | TLS-111 | 官方额度 | electron/official-account-usage.test.ts:63 | Codex 使用 ChatGPT 登录时，两张卡可查看套餐和额度，并手动刷新。按实际窗口长度显示剩余百分比、重置时间及额外窗口，缺值不猜测、不展示原始凭据。 | 待迁移 |
@@ -155,14 +155,14 @@
 | --- | --- | --- | --- | --- |
 | TLS-116 | Claude Code 合并 | electron/config-files.merge.test.ts:47 | 保存 settings.json 后地址、密钥、模型和必要的拒绝项生效，重复保存不叠加。用户设定的语言、保留期、权限、状态行和无关设置保留。 | 部分实现 |
 | TLS-117 | Claude 官方凭据 | electron/system-service.test.ts:590 | 切到中转前移存 Claude Console 官方密钥，移存失败即停止。后续写入失败时恢复原密钥，切回官方时还原，恢复失败明确告知。 | 待迁移 |
-| TLS-118 | Claude 官方设置 | electron/config-files.official-switch.test.ts:91 | 由官方或其他中转切入当前账号再切回，恢复原有模型和其他来源配置，仅撤回星芒加入的字段和菜单，不把星芒凭据带到官方。 | 待迁移 |
+| TLS-118 | Claude 官方设置 | electron/config-files.official-switch.test.ts:91 | 由官方或其他中转切入当前账号再切回，恢复原有模型和其他来源配置，仅撤回星芒加入的字段和菜单，不把星芒凭据带到官方。 | 部分实现 |
 | TLS-119 | Claude 命令确认 | electron/official-credential-service.test.ts:270 | 切回官方后若仍有跳过确认设置，询问是否恢复逐条确认。选择保留不改配置，选择恢复先备份再改，已回答不反复询问，写入失败下次可重试。 | 待迁移 |
 | TLS-120 | Claude 写入边界与署名 | electron/config-save-service.test.ts:547 | 两个开关独立生效。当前账号下先备份再局部修改，其他来源仅记住偏好供下次使用。备份失败不改配置或开关，保留用户自定字段。 | 待迁移 |
 | TLS-121 | 编辑器登录提示 | electron/config-save-service.test.ts:274 | 向已使用过的 VS Code 和 Cursor 补入 Claude Code 登录页设置，预览模式不写。用户主动删除后再次保存或启动不强行补回。 | 待迁移 |
 | TLS-122 | Codex 合并 | electron/config-files.merge.test.ts:895 | 在实际 Codex 根目录成组保存 config.toml 和 auth.json，保留已有自定义提供方标识和无关设置，补齐连接字段。两张 Codex 卡重新读取同一份结果。 | 部分实现 |
 | TLS-123 | Codex 流式传输 | electron/config-files.merge.test.ts:1026 | 在 GPT 和其他厂商模型间切换，星芒管理的 WebSocket 开关随模型切换，其他模型用普通流式传输。切换线路不擅自改变传输选项。 | 部分实现 |
-| TLS-124 | Codex 官方登录 | electron/config-files.official-codex.test.ts:180 | 在 ChatGPT 和当前账号间往返，分别恢复保存过的登录和配置。中转期间只用相应密钥，官方期间去掉中转覆盖，缺少快照时回到干净的官方默认配置。 | 待迁移 |
-| TLS-125 | Codex 来源兼容 | electron/config-files.official-codex.test.ts:447 | 切回官方后按需给原中转表名保留兼容映射，用户自建同名表、注释和其他提供方不被覆盖。重新切入中转时不写官方别名。 | 待迁移 |
+| TLS-124 | Codex 官方登录 | electron/config-files.official-codex.test.ts:180 | 在 ChatGPT 和当前账号间往返，分别恢复保存过的登录和配置。中转期间只用相应密钥，官方期间去掉中转覆盖，缺少快照时回到干净的官方默认配置。 | 部分实现 |
+| TLS-125 | Codex 来源兼容 | electron/config-files.official-codex.test.ts:447 | 切回官方后按需给原中转表名保留兼容映射，用户自建同名表、注释和其他提供方不被覆盖。重新切入中转时不写官方别名。 | 部分实现 |
 | TLS-126 | Codex 旧配置修复 | electron/tool-config-ownership.test.ts:962 | 识别写进内置保留名而被忽略的中转配置，两张卡均提示修复。自动修复仅限可证明属于当前账号的配置，密钥不同则禁止自动接管。 | 待迁移 |
 | TLS-127 | Codex 默认设置 | electron/config-files.merge.test.ts:568 | 新建当前账号配置时应用防睡眠、后台服务、沙箱和更新检查默认值，保留已明确选择的自定义值，已不受推荐版本支持的旧设置仅撤回自身写入部分。 | 部分实现 |
 | TLS-128 | Codex 权限迁移 | electron/config-files.template.test.ts:173 | 仅对可识别为旧模板写入的特定权限组合执行一次完整访问迁移。用户已收窄或迁移后重新选择的值不再覆盖，官方及其他来源配置不扩权。 | 待迁移 |
@@ -171,11 +171,11 @@
 | TLS-131 | DeepSeek 验证 | electron/config-save-service.test.ts:186 | 单独验证不写盘，正式保存重新验证。仅原配置已是 DeepSeek 时留空可复用，密钥失效、余额不足或服务不可达分别提示且不改原配置。 | 部分实现 |
 | TLS-132 | DeepSeek 配置往返 | electron/config-files.deepseek.test.ts:53 | 保存后通过 Responses 接入并使用独立模型目录。在 DeepSeek、当前账号、ChatGPT 间往返恢复各自的推理强度、模型与登录，已有用户自定义提供方不被清除。 | 部分实现 |
 | TLS-133 | Grok 模型及路由 | electron/config-files.merge.test.ts:807 | 更新当前默认模型表和对话标题、图像等相关入口，保留其他 TOML 设置。补齐缺省视频工具选项，允许用户已有的选项继续生效。 | 部分实现 |
-| TLS-134 | Grok 官方模式 | electron/config-files.official-switch.test.ts:1135 | 切回 Grok 官方登录时撤回指向相应中转线路及旧别名的表，保留无关设置。再次切到当前账号恢复可用模型，检测官方登录仅用非敏感状态。 | 待迁移 |
+| TLS-134 | Grok 官方模式 | electron/config-files.official-switch.test.ts:1135 | 切回 Grok 官方登录时撤回指向相应中转线路及旧别名的表，保留无关设置。再次切到当前账号恢复可用模型，检测官方登录仅用非敏感状态。 | 部分实现 |
 | TLS-135 | 终端提醒和状态行 | electron/config-files.merge.test.ts:200 | 在具备条件的环境安装工具提醒和 Claude 状态行，保留用户已有钩子和 Codex 通知命令。切回官方只撤回自身项目，缺少必要运行环境不阻止保存主配置。 | 待迁移 |
 | TLS-136 | 提醒修复 | electron/system-service.test.ts:4467 | 程序迁移或 Grok 使用的终端改变后识别失效提醒，自动修复仅针对当前账号自己的配置。手动修复先备份再检查，缺少 Node 的 Windows Grok 仍能使用，补齐后可启用提醒。 | 待迁移 |
-| TLS-137 | 长期嘱咐 | electron/standing-instructions.test.ts:36 | 向Claude Code、Codex CLI 和 Grok CLI 保存同一段长期说明，重复保存只改标记区，清空恢复原文。Codex 优先已有 AGENTS.override.md，逐工具报告写入失败，全部失败保留上次偏好。 | 待迁移 |
-| TLS-138 | 中文回复偏好 | electron/config-files.template.test.ts:613 | 新建或补齐当前账号的 Codex、Grok 配置时按需放置中文回复说明。存在用户说明则不覆盖，主动删除后不重复生成，切回官方保留原有说明。 | 待迁移 |
+| TLS-137 | 长期嘱咐 | electron/standing-instructions.test.ts:36 | 向Claude Code、Codex CLI 和 Grok CLI 保存同一段长期说明，重复保存只改标记区，清空恢复原文。Codex 优先已有 AGENTS.override.md，逐工具报告写入失败，全部失败保留上次偏好。 | 部分实现 |
+| TLS-138 | 中文回复偏好 | electron/config-files.template.test.ts:613 | 新建或补齐当前账号的 Codex、Grok 配置时按需放置中文回复说明。存在用户说明则不覆盖，主动删除后不重复生成，切回官方保留原有说明。 | 部分实现 |
 
 ## 配置写入、备份与恢复
 
