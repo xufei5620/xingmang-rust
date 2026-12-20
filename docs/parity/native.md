@@ -29,3 +29,15 @@
 本地 Windows 复验读到的 Codex MSIX 版本为 `26.1215.2850.0`，同一轮[厂商清单](https://persistent.oaistatic.com/codex-app-prod/windows-store-update.json)要求至少 `26.1215.5372.0`。该文件的身份及 Windows 签名验证通过，版本未达到要求，保持拒绝。该清单和安装包会随时间改变。
 
 Apple 芯片安装包中除框架之外，还有指向包内的资源别名和 Node 工具链接。现已单独识别 Codex 的这些路径，写入前在压缩包目录中解析指向，解包后仍需验证应用身份、版本、架构、签名和系统评估。
+
+## 2026-12-20 桌面端复验
+
+[第二次独立运行](https://github.com/xufei5620/xingmang-rust/actions/runs/50666696024)先检查干净系统的三个应用，再从厂商官网下载。三个系统都未检出预装应用，仅验证了未装的情况。9 份安装包有 6 份通过，整次运行按失败记录。
+
+| 平台 | Antigravity | Claude Desktop | Codex |
+| --- | --- | --- | --- |
+| [Windows x64](https://github.com/xufei5620/xingmang-rust/actions/runs/50666696024/job/156341355196) | 2.42.0 通过 | 19.39161.4.0 通过 | 实际版本 26.1215.2850.0，清单要求 26.1215.5372.0 |
+| [macOS Apple 芯片](https://github.com/xufei5620/xingmang-rust/actions/runs/50666696024/job/156341355546) | 2.42.0 通过 | 19.39161.4 通过 | 解包时停止 |
+| [macOS Intel](https://github.com/xufei5620/xingmang-rust/actions/runs/50666696024/job/156341355579) | 2.42.0 通过 | 19.39161.4 通过 | 解包时停止 |
+
+对照 Apple 芯片版本 ZIP 的中央目录和数据条目，Spot.app 内有 OpenAIXPlat 和 Sentry 框架，Skydive.app 内有 LiveKitWebRTC 框架。三者的 Current、Resources 和框架同名入口都是包内链接。本次将这些具体位置和目录关系加入检查，仍拒绝指向缺失文件或跨出包的链接。平台签名检查保持不变。

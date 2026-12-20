@@ -13,14 +13,22 @@ const CHECK: &str = "恢复来源后复核未通过，请检查配置和备份�
 pub fn supported(tool: Tool) -> bool {
     matches!(
         tool,
-        Tool::Claude | Tool::Codex | Tool::CodexDesktop | Tool::Grok
+        Tool::Claude
+            | Tool::Codex
+            | Tool::CodexDesktop
+            | Tool::Grok
+            | Tool::AntigravityCli
+            | Tool::AntigravityDesktop
     )
 }
 
 /// Do not save a relay profile from an older preview as an official source.
 /// A recognized active relay without its original snapshot uses withdrawal.
 fn capture(tool: Tool, prior: &Snapshot) -> Result<bool> {
-    if !supported(tool) || prior.saved_source().is_some() {
+    if !supported(tool)
+        || matches!(tool, Tool::AntigravityCli | Tool::AntigravityDesktop)
+        || prior.saved_source().is_some()
+    {
         return Ok(false);
     }
     let Some(config) = clean(prior.main()) else {
@@ -75,6 +83,7 @@ impl Prepared {
 }
 
 pub struct Return {
+    shared_gateway: bool,
     store: ConfigStore,
     expected: Snapshot,
     main: Option<Zeroizing<String>>,
@@ -89,6 +98,9 @@ pub fn prepare(base: &Path, tool: Tool) -> Result<Return> {
     let (main, auth) = match tool {
         Tool::Claude => (official_profiles::claude(input, original)?, None),
         Tool::Grok => (official_profiles::grok(input, original)?, None),
+        Tool::AntigravityCli | Tool::AntigravityDesktop => {
+            (super::agy::google_return::restore(input)?, None)
+        }
         Tool::Codex | Tool::CodexDesktop => official_codex::restore(input, expected.auth(), prior)?,
         _ => return Err(super::UNSUPPORTED),
     };
@@ -96,6 +108,7 @@ pub fn prepare(base: &Path, tool: Tool) -> Result<Return> {
         return Err(OTHER);
     }
     Ok(Return {
+        shared_gateway: matches!(tool, Tool::AntigravityCli | Tool::AntigravityDesktop),
         store,
         expected,
         main: main.map(Zeroizing::new),
@@ -103,6 +116,9 @@ pub fn prepare(base: &Path, tool: Tool) -> Result<Return> {
     })
 }
 impl Return {
+    pub fn shared_gateway(&self) -> bool {
+        self.shared_gateway
+    }
     pub fn has_snapshot(&self) -> bool {
         self.expected.saved_source().is_some()
     }
@@ -112,8 +128,13 @@ impl Return {
     pub fn apply(self) -> Result<Summary> {
         let main = self.main.as_deref().map(String::as_str);
         let auth = self.auth.as_deref().map(String::as_str);
-        self.store
-            .commit_source_if(&self.expected, main, auth, false, || true)?;
+        if self.shared_gateway {
+            self.store
+                .commit_if(&self.expected, main.ok_or(CHECK)?, None, || true)?;
+        } else {
+            self.store
+                .commit_source_if(&self.expected, main, auth, false, || true)?;
+        }
         let actual = self.store.snapshot().map_err(|_| CHECK)?;
         if actual.main() != main
             || actual.auth() != auth
@@ -132,6 +153,62 @@ mod tests {
     use tempfile::tempdir;
     use xingmang_account_core::Realm;
     use xingmang_route_policy::Line;
+    fn put_gateway(dir: &Path, key: &str) {
+        super::super::prepare(
+            dir,
+            Tool::AntigravityCli,
+            Realm::Xingmang,
+            Line::Direct,
+            key,
+            Some("gemini-4-neon"),
+        )
+        .unwrap()
+        .apply()
+        .unwrap();
+    }
+
+    #[test]
+    fn google_withdrawal_is_one_reversible_transaction_for_both_cards() {
+        for tool in [Tool::AntigravityCli, Tool::AntigravityDesktop] {
+            let dir = tempdir().unwrap();
+            let path = dir.path();
+            let db = store(path, Tool::AntigravityCli).unwrap();
+            assert!(supported(tool) && prepare(path, tool).is_err());
+            put_gateway(path, "demo-relay-credential");
+            let original = db.snapshot().unwrap();
+            assert!(original.saved_source().is_none());
+            let review = prepare(path, tool).unwrap();
+            assert!(review.shared_gateway() && !review.restores_login() && !review.has_snapshot());
+            drop(review);
+            assert_eq!(db.snapshot().unwrap().main(), original.main());
+            let state = prepare(path, tool).unwrap().apply().unwrap();
+            assert!(state.has_backup && state.has_main && !state.has_auth);
+            let after = db.snapshot().unwrap();
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(after.main().unwrap()).unwrap(),
+                serde_json::json!({})
+            );
+            assert!(after.saved_source().is_none() && prepare(path, tool).is_err());
+            db.restore(&after).unwrap();
+            assert_eq!(db.snapshot().unwrap().main(), original.main());
+        }
+    }
+
+    #[test]
+    fn stale_desktop_preview_cannot_remove_a_newer_cli_link() {
+        let dir = tempdir().unwrap();
+        let path = dir.path();
+        put_gateway(path, "demo-relay-before");
+        let stale = prepare(path, Tool::AntigravityDesktop).unwrap();
+        put_gateway(path, "demo-relay-after");
+        assert!(stale.apply().is_err());
+        let latest = store(path, Tool::AntigravityCli)
+            .unwrap()
+            .snapshot()
+            .unwrap();
+        assert!(latest.main().unwrap().contains("demo-relay-after"));
+    }
+
     fn update(dir: &Path, tool: Tool, value: &str) {
         super::super::prepare(dir, tool, Realm::Xingmang, Line::Direct, value, None)
             .unwrap()

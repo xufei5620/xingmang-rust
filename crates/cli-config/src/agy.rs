@@ -1,6 +1,8 @@
 //! Antigravity CLI / Desktop 共用的 .gemini/config/config.json。
 //! 只处理已确认的 Gemini 分组与型号。调用方负责隔离旧的 AGY_LLM_GATEWAY_* 覆盖项。
 
+pub(crate) mod google_return;
+
 use std::collections::HashSet;
 
 use serde_json::{Value, json};

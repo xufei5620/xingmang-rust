@@ -197,6 +197,7 @@ impl Fields {
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum ProfileMode {
     Account,
+    Original,
     Manual,
     DeepSeek(&'static str),
 }
@@ -223,6 +224,7 @@ pub(super) struct Manager {
     last_source: Option<distribution::Origin>,
     reversion: Option<(Channel, Channel)>,
     mode: ProfileMode,
+    returned: Vec<profiles::Destination>,
     international: bool,
     finished: Vec<(Tool, Completion)>,
     sessions: Vec<(Tool, distribution::launch::Session)>,
@@ -249,6 +251,7 @@ impl Manager {
             last_source: None,
             reversion: None,
             mode: ProfileMode::Account,
+            returned: Vec::new(),
             international: false,
             finished: Vec::new(),
             sessions: Vec::new(),
@@ -261,6 +264,16 @@ impl Manager {
             status: None,
             serial: 0,
         }
+    }
+    fn default_mode(&self) -> ProfileMode {
+        if self.returned.contains(&self.tool.into()) {
+            ProfileMode::Original
+        } else {
+            ProfileMode::Account
+        }
+    }
+    fn associate_on_install(&self) -> bool {
+        self.mode == ProfileMode::Account && self.default_mode() == ProfileMode::Account
     }
     pub(super) fn busy(&self) -> bool {
         self.active.is_some()
@@ -280,7 +293,7 @@ impl Manager {
     }
     pub(super) fn leave(&mut self, w: &mut Window, cx: &mut Context<Desk>) {
         self.fields = Fields::new(w, cx);
-        self.mode = ProfileMode::Account;
+        self.mode = self.default_mode();
         self.desktop_version = None;
         self.verified = None;
         self.installed_desktop = None;
@@ -385,6 +398,7 @@ enum Receipt {
     Removed(distribution::RemovalOutcome),
     Pending(Pending),
     Status(Summary, &'static str),
+    Returned(Summary, &'static str),
 }
 
 impl Work {
@@ -520,12 +534,14 @@ impl Work {
                 .map(Box::new)
                 .map(Pending::Return)
                 .map(Receipt::Pending),
-            Work::Return(plan) => plan.apply().map(|s| {
-                Receipt::Status(
-                    s,
-                    "已恢复接入前的来源或默认设置。请重开工具，按需要完成官方登录。",
-                )
-            }),
+            Work::Return(plan) => {
+                let note = if plan.shared_gateway() {
+                    "已撤回 Antigravity 两张卡共用的预览网关和型号。请在工具内自行登录 Google。"
+                } else {
+                    "已恢复接入前的来源或默认设置。请重开工具，按需要完成官方登录。"
+                };
+                plan.apply().map(|s| Receipt::Returned(s, note))
+            }
             Work::PrepareStarter(item) => item.prepare_starter(root, tool, stop),
             Work::ConfirmStarter(item) => item.create(root, tool, stop),
             Work::ReviewLaunch(item) => item.review(root, tool, stop),
@@ -669,6 +685,7 @@ impl Desk {
         }
         self.manager.leave(w, cx);
         self.manager.tool = tool;
+        self.manager.mode = self.manager.default_mode();
         self.manager.channel = Channel::Recommended;
         self.manager.last_source = None;
         self.manager.international = false;
@@ -823,7 +840,23 @@ impl Desk {
                     false,
                 );
             }
+            Ok(Receipt::Returned(summary, note)) => {
+                let target = m.tool.into();
+                if !m.returned.contains(&target) {
+                    m.returned.push(target);
+                }
+                m.mode = ProfileMode::Original;
+                m.fields = Fields::new(w, cx);
+                m.summary = Some(summary);
+                m.mark(note, false);
+            }
             Ok(Receipt::Status(summary, note)) => {
+                if job.status == Activity::Commit {
+                    m.returned.retain(|t| *t != m.tool.into());
+                    if m.mode == ProfileMode::Original {
+                        m.mode = ProfileMode::Account;
+                    }
+                }
                 m.summary = Some(summary);
                 m.mark(note, false);
             }
@@ -931,6 +964,9 @@ impl Desk {
                 w,
                 cx,
             ),
+            Action::Official if self.manager.default_mode() == ProfileMode::Original => {
+                self.select_profile_mode(ProfileMode::Original, w, cx)
+            }
             Action::Official => self.work_on_tool(Work::PreviewOfficial, w, cx),
             Action::More => {
                 self.manager
@@ -1133,7 +1169,7 @@ impl Desk {
                     previous,
                     rollback,
                     line,
-                    auto: !rollback && !m.mode.manual(),
+                    auto: !rollback && m.associate_on_install(),
                 }))
             }
             Pending::Picker(dialog) => {

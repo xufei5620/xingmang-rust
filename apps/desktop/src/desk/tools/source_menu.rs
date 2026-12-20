@@ -29,6 +29,7 @@ struct MenuSpec {
 pub(super) fn chip(mode: ProfileMode) -> &'static str {
     match mode {
         ProfileMode::Account => "当前账号",
+        ProfileMode::Original => "已撤回",
         ProfileMode::Manual => "自己的密钥",
         ProfileMode::DeepSeek(_) => "DeepSeek",
     }
@@ -55,7 +56,8 @@ fn build(tool: Tool, mode: ProfileMode, connected: bool) -> MenuSpec {
         checked: !disabled
             && matches!(
                 (mode, action),
-                (ProfileMode::Account, Action::Account)
+                (ProfileMode::Original, Action::Official)
+                    | (ProfileMode::Account, Action::Account)
                     | (ProfileMode::Manual, Action::Manual)
                     | (ProfileMode::DeepSeek(_), Action::DeepSeek)
             ),
@@ -150,8 +152,8 @@ fn build(tool: Tool, mode: ProfileMode, connected: bool) -> MenuSpec {
                 item(
                     Action::Official,
                     "Google 账号",
-                    "暂未开放，暂不支持使用 Google 账号登录",
-                    true,
+                    "撤回共用的预览网关，再自行登录 Google",
+                    false,
                 ),
             ],
             ag_note,
@@ -170,8 +172,8 @@ fn build(tool: Tool, mode: ProfileMode, connected: bool) -> MenuSpec {
                 item(
                     Action::Official,
                     "Google 账号",
-                    "暂未开放，暂不支持使用 Google 账号登录",
-                    true,
+                    "撤回共用的预览网关，再自行登录 Google",
+                    false,
                 ),
             ],
             ag_note,
@@ -376,7 +378,8 @@ mod tests {
 
     #[test]
     fn inactive_sources_do_not_dispatch() {
-        assert!(!super::allowed(Tool::AntigravityCli, Action::Official));
+        assert!(super::allowed(Tool::AntigravityCli, Action::Official));
+        assert!(super::allowed(Tool::AntigravityDesktop, Action::Official));
         assert!(!super::allowed(Tool::AntigravityDesktop, Action::Account));
         assert!(!super::allowed(Tool::Grok, Action::DeepSeek));
         assert!(!super::allowed(Tool::ClaudeDesktop, Action::More));
@@ -455,11 +458,11 @@ mod tests {
             rows(&ag),
             [
                 (Action::Account, "当前账号", true, false),
-                (Action::Official, "Google 账号", false, true)
+                (Action::Official, "Google 账号", false, false)
             ]
         );
         assert!(
-            ag.choices[1].description.contains("未开放")
+            ag.choices[1].description.contains("共用")
                 && !ag.more
                 && ag.note == Some("Antigravity 与 Antigravity 命令行共用此设置")
         );
@@ -468,7 +471,7 @@ mod tests {
         assert!(
             agd.choices[0].disabled
                 && agd.choices[0].description.contains("Antigravity 命令行")
-                && agd.choices[1].disabled
+                && !agd.choices[1].disabled
                 && !agd.more
                 && agd.note == ag.note
         );
@@ -486,6 +489,14 @@ mod tests {
         let wb = build(Tool::WorkBuddy, ProfileMode::Manual, true);
         assert_eq!(rows(&wb), [(Action::Manual, "手动填写密钥", true, false)]);
         assert!(!wb.more && wb.note.is_none());
+    }
+
+    #[test]
+    fn shared_google_mode_checks_only_the_official_choice() {
+        for tool in [Tool::AntigravityCli, Tool::AntigravityDesktop] {
+            let menu = build(tool, ProfileMode::Original, true);
+            assert!(!menu.choices[0].checked && menu.choices[1].checked);
+        }
     }
 
     #[test]

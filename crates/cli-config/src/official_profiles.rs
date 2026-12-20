@@ -129,7 +129,7 @@ fn has_active_cloud_backend(env: &Json) -> bool {
     })
 }
 
-fn json_contains(value: &Json, secret: &str) -> bool {
+pub(crate) fn json_contains(value: &Json, secret: &str) -> bool {
     match value {
         Json::String(s) => s.contains(secret),
         Json::Array(items) => items.iter().any(|item| json_contains(item, secret)),

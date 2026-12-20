@@ -281,7 +281,7 @@
 | TLS-216 | 配置范围 | electron/antigravity-config-file.test.ts:144 | 命令行和桌面端同读用户目录下的 .gemini/config/config.json。只合并 gateway 和 models，保留其他字段及顺序，重复保存无变化时不写，损坏或重定向的文件不覆盖。 | 部分实现 |
 | TLS-217 | 原有网关恢复 | electron/antigravity-service.test.ts:1324 | 接管前备份用户自己的网关和模型区块，保存备份失败即停止。切回官方时恢复原区块，用户已另配则不覆盖，恢复失败保留备份和先前选择供重试。 | 部分实现 |
 | TLS-218 | 旧版设置迁移 | electron/antigravity-service.test.ts:1727 | 识别旧版 Windows 用户环境或 macOS gateway.sh 中星芒写入的配置，按需转入共享文件并撤回旧值。已有用户网关不覆盖，旧值未清除时不能宣告切回官方成功。 | 待迁移 |
-| TLS-219 | 切回 Google | electron/antigravity-service.test.ts:1897 | 切回官方后两张卡同步，打开前撤回自身设置并排除继承的星芒网关，保留用户自建网关。官方模式安装不签发新密钥，也不后台跟随账号或线路。 | 待迁移 |
+| TLS-219 | 切回 Google | electron/antigravity-service.test.ts:1897 | 切回官方后两张卡同步，打开前撤回自身设置并排除继承的星芒网关，保留用户自建网关。官方模式安装不签发新密钥，也不后台跟随账号或线路。 | 部分实现 |
 | TLS-220 | 当前账号与线路 | electron/antigravity-service.test.ts:1548 | 当前账号模式仅对可识别的受管网关跟随变化。换账号后更新对应密钥，同一账号换已确定的线路只改地址。期间切账号或切回官方时放弃过期写入。 | 部分实现 |
 | TLS-221 | 命令行工作目录 | src/renderer-v2/features/tools/antigravity.test.ts:102 | 启动 agy 复用已选目录或另选，原目录已消失则重新选择。敏感目录需确认，取消选取或期间换账号时不启动、不写配置。 | 待迁移 |
 | TLS-222 | 命令行启动 | electron/antigravity-service.test.ts:1398 | 打开前确认 agy 存在且通过签名检查。Windows 在目标目录打开 PowerShell，macOS 由程序读取共享文件，启动文件不包含密钥。签名异常不得配置或启动。 | 待迁移 |

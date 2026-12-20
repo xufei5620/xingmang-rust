@@ -288,6 +288,46 @@ pub(in crate::desk) async fn exercise(
         )?;
     }
 
+    if cx.update(|c| desk.read(c).tools.contains(&Tool::AntigravityCli)) {
+        let source = if cx.update(|c| desk.read(c).tools.contains(&Tool::AntigravityDesktop)) {
+            Tool::AntigravityDesktop
+        } else {
+            Tool::AntigravityCli
+        };
+        main.update(cx, |_, w, c| {
+            desk.update(c, |s, c| {
+                s.choose_manager_tool(source, w, c);
+                s.open_sources(w, c);
+                s.source_action(source_menu::Action::Official, w, c);
+            })
+        })?;
+        settled(desk, cx).await?;
+        main.update(cx,|_,w,c|->gpui::Result<()>{
+            report.test(matches!(&desk.read(c).manager.pending,Some(Pending::Return(plan)) if plan.shared_gateway()),"google choice requires shared gateway confirmation")?;
+            report.capture("tools-google-withdraw",w,c)?;
+            desk.update(c,|s,c| s.approve_tool(w,c));
+            Ok(())
+        })??;
+        settled(desk, cx).await?;
+        main.update(cx, |_, w, c| -> gpui::Result<()> {
+            desk.update(c, |s, c| s.choose_manager_tool(Tool::AntigravityCli, w, c));
+            let state = &desk.read(c).manager;
+            report.test(
+                state.mode == ProfileMode::Original && !state.associate_on_install(),
+                "both Google cards preserve official choice without reinstall association",
+            )?;
+            report.capture("tools-google-selected", w, c)?;
+            desk.update(c, |s, c| s.work_on_tool(Work::Undo, w, c));
+            Ok(())
+        })??;
+        settled(desk, cx).await?;
+        main.update(cx, |_, w, c| desk.update(c, |s, c| s.approve_tool(w, c)))?;
+        settled(desk, cx).await?;
+        report.test(
+            cx.update(|c| desk.read(c).manager.associate_on_install()),
+            "undoing withdrawal restores previous source selection",
+        )?;
+    }
     if cx.update(|c| desk.read(c).tools.contains(&Tool::CodexDesktop)) {
         main.update(cx, |_, w, c| -> gpui::Result<()> {
             let tag = desk.update(c, |s, c| {

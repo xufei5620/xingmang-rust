@@ -189,6 +189,25 @@ fn valid_alias(app: &str, path: &str, target: &str) -> bool {
     if app != "ChatGPT.app" {
         return false;
     }
+    // Only these two signed helper bundles have their own frameworks.
+    // Every target still resolves from its own parent in the immutable tree.
+    for base in [
+        "Contents/Resources/Spot.app/Contents/Frameworks/OpenAIXPlat.framework/",
+        "Contents/Resources/Spot.app/Contents/Frameworks/Sentry.framework/",
+        "Contents/Resources/Skydive.app/Contents/Frameworks/LiveKitWebRTC.framework/",
+    ] {
+        if let Some(leaf) = path.strip_prefix(base) {
+            return match leaf {
+                "Versions/Current" => target == "A",
+                "Resources" => target == "Versions/Current/Resources",
+                _ => {
+                    base.ends_with(&format!("/{leaf}.framework/"))
+                        && !leaf.contains('/')
+                        && target == format!("Versions/Current/{leaf}")
+                }
+            };
+        }
+    }
     if path
         .rsplit_once('/')
         .is_some_and(|(base, _)| base == CODEX_BIN)
@@ -615,6 +634,62 @@ mod tests {
                 Path::new("A")
             );
             assert_eq!(fs::read(framework.join("Resources/test")).unwrap(), b"real");
+        }
+    }
+
+    #[test]
+    fn codex_helper_links_require_matching_framework_and_in_tree_targets() {
+        let mut tree = Tree::new();
+        for (helper, framework) in [
+            ("Spot", "Sentry"),
+            ("Spot", "OpenAIXPlat"),
+            ("Skydive", "LiveKitWebRTC"),
+        ] {
+            let base = format!(
+                "Contents/Resources/{helper}.app/Contents/Frameworks/{framework}.framework"
+            );
+            let real = format!("{base}/Versions/A/{framework}");
+            insert(
+                &mut tree,
+                &real,
+                Node::File {
+                    index: 0,
+                    executable: true,
+                },
+            )
+            .unwrap();
+            insert(
+                &mut tree,
+                &format!("{base}/Versions/A/Resources"),
+                Node::Dir,
+            )
+            .unwrap();
+            for (leaf, dest) in [
+                ("Versions/Current", "A"),
+                ("Resources", "Versions/Current/Resources"),
+                (framework, &format!("Versions/Current/{framework}")),
+            ] {
+                let path = format!("{base}/{leaf}");
+                assert!(valid_alias("ChatGPT.app", &path, dest));
+                assert!(!valid_alias("Claude.app", &path, dest));
+                for other in ["../A", "Versions/Current/../bin", "/Applications", ""] {
+                    assert!(!valid_alias("ChatGPT.app", &path, other));
+                }
+                insert(&mut tree, &path, Node::Link(dest.into())).unwrap();
+            }
+            assert_eq!(resolve(&tree, &base, framework, &mut 24).unwrap(), real);
+            assert_eq!(
+                resolve(&tree, &base, "Resources", &mut 24).unwrap(),
+                format!("{base}/Versions/A/Resources")
+            );
+            assert!(!valid_alias(
+                "ChatGPT.app",
+                &format!("{base}/Other"),
+                "Versions/Current/Other"
+            ));
+            let path = format!("{base}/Versions/Current");
+            tree.insert(path, Node::Link("Missing".into()));
+            assert!(resolve(&tree, &base, framework, &mut 24).is_err());
         }
     }
 

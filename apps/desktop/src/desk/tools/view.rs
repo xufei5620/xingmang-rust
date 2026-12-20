@@ -639,6 +639,21 @@ impl Desk {
     fn profile_card(&self, cx: &Context<Self>) -> Div {
         let m = &self.manager;
         let t = m.tool;
+        if m.mode == ProfileMode::Original {
+            let message = if matches!(t, Tool::AntigravityCli | Tool::AntigravityDesktop) {
+                "上次操作已撤回 Antigravity 共用的预览网关。请在工具内自行登录 Google。"
+            } else {
+                "上次操作已恢复原配置或默认设置。是否已登录，请到对应工具中查看。"
+            };
+            return home::frame().gap(px(12.))
+                .child(card_header(I::SlidersHorizontal,"配置来源","已撤回"))
+                .child(small(message))
+                .child(small("本次使用期间，重新安装不会自动关联。要接回中转，请先选择来源，再预览并确认新的设置。"))
+                .child(row().flex_wrap().gap(px(8.))
+                    .child(control(interactive("profile-source",Self::open_sources,cx),I::SlidersHorizontal,"切换来源",true))
+                    .child(control(interactive("profile-restore",|s,w,c|s.work_on_tool(Work::Undo,w,c),cx),I::RotateCcw,"恢复配置",false)))
+                .child(small(profile_file(t,m.international)));
+        }
         let online = self.account.connected() && TOOLS_MANAGED.contains(&t);
         let from_account = online && !m.mode.manual();
         let verify_manual =
@@ -1012,7 +1027,9 @@ impl Desk {
             Pending::NoteResults(results) => return instructions::results(results, cx),
             Pending::Picker(dialog) => return dialog.render(t, cx),
             Pending::Return(plan) => {
-                let detail = if plan.restores_login() {
+                let detail = if plan.shared_gateway() {
+                    "只撤回两张卡共用的预览网关和型号。不会改动系统环境或登录 Google。"
+                } else if plan.restores_login() {
                     "恢复保存的官方登录文件，登录是否仍有效需在工具中确认。"
                 } else if plan.has_snapshot() {
                     "还原接入前保存的配置。当时使用的是其他服务时，也会恢复为当时的来源。"
