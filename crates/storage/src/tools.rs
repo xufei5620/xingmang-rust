@@ -24,11 +24,15 @@ pub fn open_source(path: &Path) -> Result<File> {
     local::open(path, false).map_err(|_| INVALID)
 }
 
+/// Compare the volume and file ID without keeping a Windows marker open
+/// across the atomic replacement of that marker.
+pub fn identity(file: &File) -> Result<(u64, u64)> {
+    local::identity(file).map_err(|_| INVALID)
+}
+
 pub fn same_file(path: &Path, file: &File) -> Result<()> {
     let current = open_source(path)?;
-    if local::identity(&current).map_err(|_| INVALID)?
-        != local::identity(file).map_err(|_| INVALID)?
-    {
+    if identity(&current)? != identity(file)? {
         return Err(CHANGED);
     }
     Ok(())

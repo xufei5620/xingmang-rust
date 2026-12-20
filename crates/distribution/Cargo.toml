@@ -15,6 +15,7 @@ serde_json.workspace = true
 tempfile.workspace = true
 reqwest = { version = "=0.12.28", default-features = false, features = ["rustls-tls-webpki-roots"] }
 tokio = { version = "1", features = ["rt","time","net"] }
+jiff = "0.2"
 flate2 = "1"
 brotli = "8"
 tar = { version = "0.4", default-features = false }

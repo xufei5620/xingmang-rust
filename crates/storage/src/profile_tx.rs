@@ -3,7 +3,10 @@
 //!
 //! Cooperating readers and writers take the same per-profile lock. Individual
 //! replacements are atomic. An editor ignoring the lock can still race the last
-//! comparison and rename. This is not a crash-atomic multi-file filesystem.
+//! comparison and rename. A journal reconciles interrupted replacements on
+//! reopen. The operating system still exposes each individual rename.
+
+mod recovery;
 
 use super::{StorageError, install, local, stage};
 use sha2::{Digest, Sha256};
@@ -19,6 +22,10 @@ type Identity = (u64, u64);
 const LIMIT: usize = 2 * 1024 * 1024;
 const HISTORY: &str = ".previous";
 const LOCK: &str = ".profile.lock";
+const DESKTOP_DIR: &str = "Claude-3p";
+const LIBRARY_DIR: &str = "configLibrary";
+/// 隔离预览专用。配置库中的文件名和外部归属记录须引用同一个固定标识。
+pub const CLAUDE_DESKTOP_ID: &str = "87a36e3b-99fb-4fc6-9ae3-4876e28b45c1";
 const MAGIC: &[u8] = b"XM-TRIAL-PROFILE-1\n";
 const INVALID: &str = "试用配置路径不安全或文件类型不受支持。";
 const CONFLICT: &str = "试用配置或备份已变化，请重新读取后再操作。";
@@ -35,14 +42,23 @@ const PERMISSION: &str = "没有权限修改试用配置，请检查文件所有
 // Install the complete recovery set first. Roll back in reverse order.
 const OLD_MAIN: usize = 0;
 const OLD_AUTH: usize = 1;
-const MANIFEST: usize = 2;
-const MAIN: usize = 3;
-const AUTH: usize = 4;
-const COUNT: usize = 5;
+const OLD_METADATA: usize = 2;
+const OLD_GATEWAY: usize = 3;
+const OLD_OWNER: usize = 4;
+const SLOTS: usize = 5;
+const MANIFEST: usize = SLOTS;
+const MAIN: usize = MANIFEST + 1;
+const AUTH: usize = MAIN + OLD_AUTH;
+const METADATA: usize = MAIN + OLD_METADATA;
+const GATEWAY: usize = MAIN + OLD_GATEWAY;
+const OWNER: usize = MAIN + OLD_OWNER;
+const COUNT: usize = MAIN + SLOTS;
+type Contents<'a> = [Option<&'a [u8]>; SLOTS];
 
 #[derive(Copy, Clone, Eq, PartialEq)]
 pub enum Profile {
     Claude,
+    ClaudeDesktop,
     Codex,
     Grok,
     Antigravity,
@@ -54,6 +70,7 @@ impl Profile {
     fn name(self) -> &'static str {
         match self {
             Self::Claude => "claude",
+            Self::ClaudeDesktop => "claude-desktop",
             Self::Codex => "codex",
             Self::Grok => "grok",
             Self::Antigravity => "antigravity",
@@ -65,6 +82,7 @@ impl Profile {
     fn main(self) -> &'static str {
         match self {
             Self::Claude => "settings.json",
+            Self::ClaudeDesktop => "claude_desktop_config.json",
             Self::Codex | Self::Grok => "config.toml",
             Self::Antigravity => "config.json",
             Self::WorkBuddy | Self::WorkBuddyInternational => "models.json",
@@ -96,12 +114,49 @@ impl Snapshot {
         self.files[index].as_ref().map(|v| v.data.as_slice())
     }
 
+    fn group(&self, first: usize) -> Contents<'_> {
+        std::array::from_fn(|slot| self.content(first + slot))
+    }
+
+    fn text(&self, index: usize) -> Option<&str> {
+        self.content(index)
+            .and_then(|b| std::str::from_utf8(b).ok())
+    }
+
     pub fn main(&self) -> Option<&str> {
-        self.content(MAIN).and_then(|b| std::str::from_utf8(b).ok())
+        self.text(MAIN)
     }
 
     pub fn auth(&self) -> Option<&str> {
-        self.content(AUTH).and_then(|b| std::str::from_utf8(b).ok())
+        self.text(AUTH)
+    }
+
+    pub fn desktop(&self) -> Option<&str> {
+        if self.owner.kind == Profile::ClaudeDesktop {
+            self.main()
+        } else {
+            None
+        }
+    }
+
+    pub fn developer(&self) -> Option<&str> {
+        if self.owner.kind == Profile::ClaudeDesktop {
+            self.auth()
+        } else {
+            None
+        }
+    }
+
+    pub fn metadata(&self) -> Option<&str> {
+        self.text(METADATA)
+    }
+
+    pub fn gateway(&self) -> Option<&str> {
+        self.text(GATEWAY)
+    }
+
+    pub fn owner(&self) -> Option<&str> {
+        self.text(OWNER)
     }
 
     pub fn has_backup(&self) -> bool {
@@ -175,13 +230,19 @@ fn read(path: &Path) -> Result<Option<Version>> {
     Ok(Some(Version { id, data }))
 }
 
-// The manifest commits to both slots, including their order and absence. No
-// path read from disk is ever interpreted as a destination for a restore.
-fn manifest(kind: Profile, main: Option<&[u8]>, auth: Option<&[u8]>) -> String {
+// Existing v1 manifests always include two slots, even for one-file profiles.
+// Desktop adds three slots under a new profile name. Never hash the added
+// absences into a legacy profile, or its existing backups become unreadable.
+fn manifest(kind: Profile, files: Contents<'_>) -> String {
     let mut hash = Sha256::new();
     hash.update(MAGIC);
     hash.update(kind.name().as_bytes());
-    for value in [main, auth] {
+    let count = if kind == Profile::ClaudeDesktop {
+        SLOTS
+    } else {
+        2
+    };
+    for value in files.into_iter().take(count) {
         match value {
             Some(bytes) => {
                 hash.update([1]);
@@ -255,17 +316,62 @@ impl ConfigStore {
         self.base.join("profiles").join(self.kind.name())
     }
 
+    /// 仅供预览记录归属。此处不创建、读取或信任任何文件。
+    pub fn desktop_directory(&self) -> Result<PathBuf> {
+        if self.kind != Profile::ClaudeDesktop {
+            return Err("所选工具没有 Claude Desktop 试用配置目录。");
+        }
+        Ok(self.folder().join(DESKTOP_DIR))
+    }
+
     fn paths(&self) -> [Option<PathBuf>; COUNT] {
         let folder = self.folder();
         let previous = folder.join(HISTORY);
-        let codex = self.kind == Profile::Codex;
-        [
-            Some(previous.join(self.kind.main())),
-            codex.then(|| previous.join("auth.json")),
-            Some(previous.join("manifest")),
-            Some(folder.join(self.kind.main())),
-            codex.then(|| folder.join("auth.json")),
-        ]
+        let mut paths = std::array::from_fn(|_| None);
+        paths[MANIFEST] = Some(previous.join("manifest"));
+        for (first, root) in [(OLD_MAIN, previous), (MAIN, folder)] {
+            if self.kind == Profile::ClaudeDesktop {
+                let desktop = root.join(DESKTOP_DIR);
+                let library = desktop.join(LIBRARY_DIR);
+                paths[first] = Some(desktop.join(self.kind.main()));
+                paths[first + OLD_AUTH] = Some(desktop.join("developer_settings.json"));
+                paths[first + OLD_METADATA] = Some(library.join("_meta.json"));
+                paths[first + OLD_GATEWAY] =
+                    Some(library.join(format!("{CLAUDE_DESKTOP_ID}.json")));
+                paths[first + OLD_OWNER] = Some(root.join(".owner.json"));
+            } else {
+                paths[first] = Some(root.join(self.kind.main()));
+                if self.kind == Profile::Codex {
+                    paths[first + OLD_AUTH] = Some(root.join("auth.json"));
+                }
+            }
+        }
+        paths
+    }
+
+    // Missing subdirectories are a valid empty or partial profile. Validate
+    // each existing component before looking underneath it. Only a writer
+    // holding the per-profile lock may create the missing directories.
+    fn available_paths(&self, history: bool, create: bool) -> Result<[Option<PathBuf>; COUNT]> {
+        let mut paths = self.paths();
+        if !history {
+            paths[..MAIN].fill(None);
+        }
+        if self.kind == Profile::ClaudeDesktop {
+            let folder = self.folder();
+            for (first, root) in [(OLD_MAIN, folder.join(HISTORY)), (MAIN, folder)] {
+                if first == OLD_MAIN && !history {
+                    continue;
+                }
+                let desktop = root.join(DESKTOP_DIR);
+                if !directory(&desktop, create)? {
+                    paths[first..first + OLD_OWNER].fill(None);
+                } else if !directory(&desktop.join(LIBRARY_DIR), create)? {
+                    paths[first + OLD_METADATA..first + OLD_OWNER].fill(None);
+                }
+            }
+        }
+        Ok(paths)
     }
 
     fn prepare_folders(&self, create: bool) -> Result<bool> {
@@ -290,10 +396,15 @@ impl ConfigStore {
         } else {
             None
         };
-        for (index, path) in self.paths().into_iter().enumerate() {
-            if let Some(path) = path
-                && (history || index >= MAIN)
-            {
+        if history {
+            recovery::recover(self, guard.as_ref())?;
+        }
+        for (index, path) in self
+            .available_paths(history, false)?
+            .into_iter()
+            .enumerate()
+        {
+            if let Some(path) = path {
                 snapshot.files[index] = read(&path)?;
             }
         }
@@ -305,27 +416,64 @@ impl ConfigStore {
         } else if snapshot.has_backup() {
             return Err(BAD_BACKUP);
         }
-        let old_main = snapshot.content(OLD_MAIN);
-        let old_auth = snapshot.content(OLD_AUTH);
+        let backup = snapshot.group(OLD_MAIN);
         match snapshot.content(MANIFEST) {
-            Some(bytes) if bytes == manifest(self.kind, old_main, old_auth).as_bytes() => {}
-            None if old_main.is_none() && old_auth.is_none() => {}
+            Some(bytes) if bytes == manifest(self.kind, backup).as_bytes() => {}
+            None if backup.iter().all(Option::is_none) => {}
             _ => return Err(BAD_BACKUP),
         }
         Ok(snapshot)
     }
 
     pub fn commit(&self, expected: &Snapshot, main: &str, auth: Option<&str>) -> Result<()> {
-        if auth.is_some() != (self.kind == Profile::Codex) {
-            return Err("试用配置文件数量与所选工具不匹配。");
+        self.commit_if(expected, main, auth, || true)
+    }
+
+    /// A revoked installation may finish its download, but must not change
+    /// any profile. Recheck under the lock before publishing every file.
+    pub fn commit_if(
+        &self,
+        expected: &Snapshot,
+        main: &str,
+        auth: Option<&str>,
+        current: impl Fn() -> bool,
+    ) -> Result<()> {
+        if !current() {
+            return Err(CONFLICT);
         }
-        if main.len() > LIMIT || auth.is_some_and(|value| value.len() > LIMIT) {
-            return Err(SIZE);
+        if self.kind == Profile::ClaudeDesktop || auth.is_some() != (self.kind == Profile::Codex) {
+            return Err("试用配置文件数量与所选工具不匹配。");
         }
         self.transact(
             expected,
-            Some(main.as_bytes()),
-            auth.map(str::as_bytes),
+            [
+                Some(main.as_bytes()),
+                auth.map(str::as_bytes),
+                None,
+                None,
+                None,
+            ],
+            |_| if current() { Ok(()) } else { Err(CONFLICT) },
+        )
+    }
+
+    /// 五份预览文件必须一起提交，归属信息始终放在客户端目录外。
+    pub fn commit_desktop(
+        &self,
+        expected: &Snapshot,
+        desktop: &str,
+        developer: &str,
+        metadata: &str,
+        gateway: &str,
+        owner: &str,
+    ) -> Result<()> {
+        if self.kind != Profile::ClaudeDesktop {
+            return Err("只能在 Claude Desktop 试用配置中保存这五份文件。");
+        }
+        let files = [desktop, developer, metadata, gateway, owner];
+        self.transact(
+            expected,
+            files.map(|text| Some(text.as_bytes())),
             |_| Ok(()),
         )
     }
@@ -334,37 +482,37 @@ impl ConfigStore {
         if !expected.has_backup() {
             return Err("当前没有可恢复的试用配置备份。");
         }
-        self.transact(
-            expected,
-            expected.content(OLD_MAIN),
-            expected.content(OLD_AUTH),
-            |_| Ok(()),
-        )
+        self.transact(expected, expected.group(OLD_MAIN), |_| Ok(()))
     }
 
     fn transact(
         &self,
         expected: &Snapshot,
-        main: Option<&[u8]>,
-        auth: Option<&[u8]>,
+        next: Contents<'_>,
         mut before_write: impl FnMut(usize) -> Result<()>,
     ) -> Result<()> {
+        if next.iter().flatten().any(|value| value.len() > LIMIT) {
+            return Err(SIZE);
+        }
         if self != &expected.owner || &self.snapshot()? != expected {
             return Err(CONFLICT);
         }
-        let old_main = expected.content(MAIN);
-        let old_auth = expected.content(AUTH);
-        if (old_main, old_auth) == (main, auth) {
+        let current = expected.group(MAIN);
+        if current == next {
             return Ok(());
         }
         self.prepare_folders(true)?;
         let previous = self.folder().join(HISTORY);
         directory(&previous, true)?;
         let guard = Guard::acquire(previous.join(LOCK), true)?.ok_or(BUSY)?;
-        let record = manifest(self.kind, old_main, old_auth);
-        let target = [old_main, old_auth, Some(record.as_bytes()), main, auth];
+        recovery::recover(self, Some(&guard))?;
+        let record = manifest(self.kind, current);
+        let mut target = [None; COUNT];
+        target[..MANIFEST].copy_from_slice(&current);
+        target[MANIFEST] = Some(record.as_bytes());
+        target[MAIN..].copy_from_slice(&next);
         let mut changes = Vec::new();
-        for (index, path) in self.paths().into_iter().enumerate() {
+        for (index, path) in self.available_paths(true, true)?.into_iter().enumerate() {
             if let Some(path) = path {
                 let from = image(&expected.files[index]);
                 verify(&path, from)?;
@@ -377,6 +525,7 @@ impl ConfigStore {
         for change in &changes {
             verify(&change.path, change.from)?;
         }
+        let journal = recovery::begin(self, &guard, &changes)?;
         let result = (|| {
             for change in &mut changes {
                 if change.from != change.to {
@@ -393,22 +542,29 @@ impl ConfigStore {
             Ok(())
         })();
         if let Err(error) = result {
-            let mut failed = false;
             for change in changes.iter_mut().rev().filter(|step| step.applied) {
-                if failed && change.index < MAIN {
-                    // A current file could not be reverted. Keep the complete
-                    // pre-operation recovery set instead of rotating it away.
-                    break;
+                // Stop at the first failure so the applied changes still
+                // form a prefix. A failed rename must keep its inverse.
+                if let Some(file) = &mut change.reverse {
+                    file.disable_cleanup(true);
                 }
                 if guard.check().is_err()
                     || replace(&change.path, change.to, change.reverse.take()).is_err()
                 {
-                    failed = true;
+                    for step in &mut changes {
+                        for file in step.forward.iter_mut().chain(&mut step.reverse) {
+                            file.disable_cleanup(true);
+                        }
+                    }
+                    return Err(INCOMPLETE);
                 }
             }
-            return Err(if failed { INCOMPLETE } else { error });
+            drop(changes);
+            journal.finish(&guard)?;
+            return Err(error);
         }
-        Ok(())
+        drop(changes);
+        journal.finish(&guard)
     }
 }
 
@@ -456,10 +612,10 @@ impl<'a> Change<'a> {
         }
         if let Some((_, data)) = from {
             writable(&change.path)?;
-            change.reverse = Some(stage(&change.path, data).map_err(storage)?);
+            change.reverse = Some(recovery::stage_change(&change.path, data)?);
         }
         change.to = if let Some(data) = bytes {
-            let file = stage(&change.path, data).map_err(storage)?;
+            let file = recovery::stage_change(&change.path, data)?;
             let id = local::identity(file.as_file()).map_err(storage)?;
             change.forward = Some(file);
             Some((id, data))
@@ -519,6 +675,221 @@ mod tests {
         assert_eq!(state.main(), main);
         assert_eq!(state.auth(), auth);
         state
+    }
+
+    #[test]
+    fn existing_two_slot_manifests_round_trip_byte_for_byte_for_all_old_profiles() {
+        // Pre-desktop v1 fixtures. Their bytes must not be derived by the
+        // new manifest code, or a change to its format would pass unnoticed.
+        for (kind, folder, name, digest) in [
+            (
+                Profile::Claude,
+                "claude",
+                "settings.json",
+                "2db0ca63d0ef61819f69d0fdfd3381cf8ab430168403a705ba43bef47d9d818c",
+            ),
+            (
+                Profile::Codex,
+                "codex",
+                "config.toml",
+                "a7419e965fe2a377dd12a1dde3dd9fcf6b1ff26da832116a0685a42e2db476bd",
+            ),
+            (
+                Profile::Grok,
+                "grok",
+                "config.toml",
+                "ccba6474babddad93062c8b6c3a493df5298134d199c690cac56acdea6098a98",
+            ),
+            (
+                Profile::Antigravity,
+                "antigravity",
+                "config.json",
+                "e42a6f822f2ac9a6826d95a95ebd9c8e6db454929ead4d66159a71c1bbde35d8",
+            ),
+            (
+                Profile::WorkBuddy,
+                "workbuddy",
+                "models.json",
+                "72a39a946e5ca8c8a383920cf176854d4b9b5bb4374374644cd73f05a5fed323",
+            ),
+            (
+                Profile::WorkBuddyInternational,
+                "workbuddy-ai",
+                "models.json",
+                "6132161daaf3145a4e52d47c10c28567ff5091584bbc32a8b20d4d0128b0c977",
+            ),
+        ] {
+            let (base, profile) = store(kind);
+            let auth = (kind == Profile::Codex).then_some("after-2");
+            profile
+                .commit(&profile.snapshot().unwrap(), "after-1", auth)
+                .unwrap();
+            let previous = base.path().join("profiles").join(folder).join(".previous");
+            fs::write(previous.join(name), b"before-1").unwrap();
+            if auth.is_some() {
+                fs::write(previous.join("auth.json"), b"before-2").unwrap();
+            }
+            let marker = format!("XM-TRIAL-BACKUP-1\n{digest}");
+            fs::write(previous.join("manifest"), marker.as_bytes()).unwrap();
+            let current = assert_pair(&profile, Some("after-1"), auth);
+            assert!(current.desktop().is_none() && current.developer().is_none());
+            profile.restore(&current).unwrap();
+            let old = assert_pair(&profile, Some("before-1"), auth.map(|_| "before-2"));
+            profile.restore(&old).unwrap();
+            assert_pair(&profile, Some("after-1"), auth);
+            assert_eq!(
+                fs::read(previous.join("manifest")).unwrap(),
+                marker.as_bytes()
+            );
+        }
+    }
+
+    const DESKTOP_FILES: [&str; SLOTS] = ["desktop", "developer", "metadata", "gateway", "owner"];
+
+    fn save_desktop(store: &ConfigStore, expected: &Snapshot, files: [&str; SLOTS]) -> Result<()> {
+        let [desktop, developer, metadata, gateway, owner] = files;
+        store.commit_desktop(expected, desktop, developer, metadata, gateway, owner)
+    }
+
+    fn desktop_files(snapshot: &Snapshot) -> [Option<&str>; SLOTS] {
+        [
+            snapshot.desktop(),
+            snapshot.developer(),
+            snapshot.metadata(),
+            snapshot.gateway(),
+            snapshot.owner(),
+        ]
+    }
+
+    #[test]
+    fn desktop_inspection_and_invalid_changes_never_create_nested_directories() {
+        let (base, desktop) = store(Profile::ClaudeDesktop);
+        let dir = desktop.desktop_directory().unwrap();
+        assert_eq!(
+            dir,
+            base.path()
+                .join("profiles")
+                .join("claude-desktop")
+                .join("Claude-3p")
+        );
+        let empty = desktop.snapshot().unwrap();
+        assert_eq!(desktop_files(&empty), [None; SLOTS]);
+        assert!(desktop.commit(&empty, "x", None).is_err());
+        assert!(desktop.commit(&empty, "x", Some("y")).is_err());
+        let large = "x".repeat(LIMIT + 1);
+        for slot in 0..SLOTS {
+            let mut values = DESKTOP_FILES;
+            values[slot] = &large;
+            assert_eq!(save_desktop(&desktop, &empty, values), Err(SIZE));
+        }
+        let cli = ConfigStore::new(base.path().to_owned(), Profile::Claude);
+        let initial = cli.snapshot().unwrap();
+        assert!(cli.desktop_directory().is_err());
+        assert!(save_desktop(&cli, &initial, DESKTOP_FILES).is_err());
+        assert_eq!(
+            save_desktop(&desktop, &initial, DESKTOP_FILES),
+            Err(CONFLICT)
+        );
+        assert_eq!(fs::read_dir(base.path()).unwrap().count(), 0);
+        desktop.prepare_folders(true).unwrap();
+        assert!(desktop.snapshot().unwrap() == empty);
+        assert!(!dir.exists());
+        fs::write(&dir, b"not a directory").unwrap();
+        assert!(desktop.snapshot().is_err());
+        assert!(save_desktop(&desktop, &empty, DESKTOP_FILES).is_err());
+        assert_eq!(fs::read(&dir).unwrap(), b"not a directory");
+    }
+
+    #[test]
+    fn desktop_restores_the_partial_initial_layout_without_adopting_unrelated_files() {
+        let (_base, desktop) = store(Profile::ClaudeDesktop);
+        desktop.prepare_folders(true).unwrap();
+        let dir = desktop.desktop_directory().unwrap();
+        directory(&dir, true).unwrap();
+        let library = dir.join("configLibrary");
+        fs::write(dir.join("developer_settings.json"), b"").unwrap();
+        fs::write(desktop.folder().join(".owner.json"), b"existing").unwrap();
+        let partial = desktop.snapshot().unwrap();
+        assert_eq!(
+            desktop_files(&partial),
+            [None, Some(""), None, None, Some("existing")]
+        );
+        assert!(!library.exists());
+        assert!(!desktop.folder().join(HISTORY).exists());
+        directory(&library, true).unwrap();
+        let unrelated = library.join("00112233-4455-4677-8899-aabbccddeeff.json");
+        fs::write(&unrelated, b"user").unwrap();
+        save_desktop(&desktop, &partial, DESKTOP_FILES).unwrap();
+        let saved = desktop.snapshot().unwrap();
+        assert_eq!(desktop_files(&saved), DESKTOP_FILES.map(Some));
+        assert_eq!(saved.main(), saved.desktop());
+        assert_eq!(saved.auth(), saved.developer());
+        let files = [
+            dir.join("claude_desktop_config.json"),
+            dir.join("developer_settings.json"),
+            library.join("_meta.json"),
+            library.join(format!("{CLAUDE_DESKTOP_ID}.json")),
+            desktop.folder().join(".owner.json"),
+        ];
+        for (path, contents) in files.iter().zip(DESKTOP_FILES) {
+            assert_eq!(fs::read(path).unwrap(), contents.as_bytes());
+        }
+        save_desktop(&desktop, &saved, DESKTOP_FILES).unwrap();
+        assert!(desktop.snapshot().unwrap() == saved);
+        desktop.restore(&saved).unwrap();
+        let restored = desktop.snapshot().unwrap();
+        assert_eq!(desktop_files(&restored), desktop_files(&partial));
+        assert!(!files[0].exists() && !files[2].exists() && !files[3].exists());
+        desktop.restore(&restored).unwrap();
+        assert_eq!(
+            desktop_files(&desktop.snapshot().unwrap()),
+            DESKTOP_FILES.map(Some)
+        );
+        assert_eq!(fs::read(unrelated).unwrap(), b"user");
+    }
+
+    #[test]
+    fn desktop_checks_every_backup_and_current_slot_before_writing() {
+        let (_base, desktop) = store(Profile::ClaudeDesktop);
+        save_desktop(&desktop, &desktop.snapshot().unwrap(), DESKTOP_FILES).unwrap();
+        save_desktop(&desktop, &desktop.snapshot().unwrap(), ["new"; SLOTS]).unwrap();
+        let saved = desktop.snapshot().unwrap();
+        let paths = desktop.paths();
+        for (slot, original) in DESKTOP_FILES.into_iter().enumerate() {
+            let current = paths[MAIN + slot].as_ref().unwrap();
+            fs::write(current, b"edited").unwrap();
+            assert_eq!(desktop.restore(&saved), Err(CONFLICT));
+            assert_eq!(fs::read(current).unwrap(), b"edited");
+            fs::write(current, b"new").unwrap();
+            let backup = paths[OLD_MAIN + slot].as_ref().unwrap();
+            fs::write(backup, b"edited").unwrap();
+            assert!(matches!(desktop.snapshot(), Err(BAD_BACKUP)));
+            assert_eq!(desktop.restore(&saved), Err(BAD_BACKUP));
+            fs::write(backup, original).unwrap();
+        }
+        assert!(desktop.snapshot().unwrap() == saved);
+    }
+
+    #[test]
+    fn desktop_final_write_failure_reverts_both_five_file_sets() {
+        let (_base, desktop) = store(Profile::ClaudeDesktop);
+        save_desktop(&desktop, &desktop.snapshot().unwrap(), DESKTOP_FILES).unwrap();
+        save_desktop(&desktop, &desktop.snapshot().unwrap(), ["second"; SLOTS]).unwrap();
+        let saved = desktop.snapshot().unwrap();
+        let result = desktop.transact(&saved, [Some(b"third"); SLOTS], |index| {
+            if index == OWNER {
+                return Err(IO);
+            }
+            Ok(())
+        });
+        assert_eq!(result, Err(IO));
+        let restored = desktop.snapshot().unwrap();
+        assert_eq!(desktop_files(&restored), [Some("second"); SLOTS]);
+        desktop.restore(&restored).unwrap();
+        assert_eq!(
+            desktop_files(&desktop.snapshot().unwrap()),
+            DESKTOP_FILES.map(Some)
+        );
     }
 
     #[test]
@@ -597,15 +968,19 @@ mod tests {
             .unwrap();
         let expected = codex.snapshot().unwrap();
         let mut reached_auth = false;
-        let result = codex.transact(&expected, Some(b"v3"), Some(b"a3"), |index| {
-            if index == AUTH {
-                reached_auth = true;
-                assert_eq!(fs::read(codex.folder().join("config.toml")).unwrap(), b"v3");
-                assert_eq!(fs::read(codex.folder().join("auth.json")).unwrap(), b"a2");
-                return Err(IO);
-            }
-            Ok(())
-        });
+        let result = codex.transact(
+            &expected,
+            [Some(b"v3"), Some(b"a3"), None, None, None],
+            |index| {
+                if index == AUTH {
+                    reached_auth = true;
+                    assert_eq!(fs::read(codex.folder().join("config.toml")).unwrap(), b"v3");
+                    assert_eq!(fs::read(codex.folder().join("auth.json")).unwrap(), b"a2");
+                    return Err(IO);
+                }
+                Ok(())
+            },
+        );
         assert!(reached_auth);
         assert_eq!(result, Err(IO));
         let reverted = assert_pair(&codex, Some("v2"), Some("a2"));
@@ -621,7 +996,7 @@ mod tests {
             .unwrap();
         let saved = codex.snapshot().unwrap();
         assert_eq!(
-            codex.transact(&saved, None, None, |index| {
+            codex.transact(&saved, [None; SLOTS], |index| {
                 if index == AUTH {
                     assert!(!codex.folder().join("config.toml").exists());
                     return Err(IO);
@@ -642,17 +1017,31 @@ mod tests {
             .commit(&codex.snapshot().unwrap(), "v1", Some("a1"))
             .unwrap();
         let saved = codex.snapshot().unwrap();
-        let result = codex.transact(&saved, Some(b"v2"), Some(b"a2"), |index| {
-            if index == AUTH {
-                fs::write(codex.folder().join("config.toml"), b"external").unwrap();
-                return Err(IO);
-            }
-            Ok(())
-        });
+        let result = codex.transact(
+            &saved,
+            [Some(b"v2"), Some(b"a2"), None, None, None],
+            |index| {
+                if index == AUTH {
+                    fs::write(codex.folder().join("config.toml"), b"external").unwrap();
+                    return Err(IO);
+                }
+                Ok(())
+            },
+        );
         assert_eq!(result, Err(INCOMPLETE));
-        let external = assert_pair(&codex, Some("external"), Some("a1"));
-        codex.restore(&external).unwrap();
+        let previous = codex.folder().join(HISTORY);
+        let main = codex.folder().join("config.toml");
+        assert!(codex.snapshot().is_err());
+        assert_eq!(fs::read(&main).unwrap(), b"external");
+        assert_eq!(fs::read(previous.join("config.toml")).unwrap(), b"v1");
+        assert_eq!(fs::read(previous.join("auth.json")).unwrap(), b"a1");
+        // Once the external writer restores the exact in-flight contents
+        // in place, the journal can safely finish the interrupted rollback.
+        fs::write(main, b"v2").unwrap();
         assert_pair(&codex, Some("v1"), Some("a1"));
+        assert!(codex.snapshot().unwrap().has_backup());
+        codex.restore(&codex.snapshot().unwrap()).unwrap();
+        assert_pair(&codex, None, None);
     }
 
     #[test]

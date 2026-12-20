@@ -14,7 +14,7 @@ struct PublicStatus {
     quota_per_unit: u64,
 }
 
-pub(super) fn unit(bytes: &[u8]) -> Option<u64> {
+pub(crate) fn unit(bytes: &[u8]) -> Option<u64> {
     let value = serde_json::from_str::<PublicStatus>(envelope(bytes, false).ok()?.get()).ok()?;
     (1..=MAX_INTEGER)
         .contains(&value.quota_per_unit)

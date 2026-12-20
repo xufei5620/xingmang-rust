@@ -11,6 +11,8 @@
 | [创作](creation.md) | 对话、图像、音视频、故事板、时间线 | 284 |
 | [画布](canvas.md) | 项目、工作流、素材、图像与节点操作 | 440 |
 
+[下载、安装与账号关联](sources.md)列出冻结版本在各系统的下载顺序、依赖、资格、站点、工具配置位置和关联验收步骤。
+
 ## 如何核对
 
 - `cargo run --quiet --locked -p xingmang-parity` 检查公开清单。前四列的基线指纹可以发现误删、重排和未经复核的改写。新增条目在各表末尾追加，已有编号不得复用。
@@ -40,7 +42,10 @@
 | WRK-001 至 003、005、006、008 至 015、017、018、020、021、023 | [备份和检索](../../crates/records/src)、[工具记录页](../../apps/desktop/src/desk/history.rs) | 自动发现、归档、日期分组、对话编号、摘要重试和实际工具续接 |
 | WRK-024 至 027 | [导出格式与来源核对](../../crates/records/src/export.rs)、[原生保存流程](../../apps/desktop/src/desk/history/export.rs)、[防覆盖测试](../../crates/storage/tests/markdown.rs) | 系统保存框、实际长对话样本、文件定位、跨平台兼容 |
 | TLS-003、021、022、037 至 040、043、054 至 057、062 | [依赖与顺序](../../apps/desktop/src/desk/home.rs)、[调度与事务测试](../../crates/install-core/tests) | 真实账号资格、系统级写入与跨平台中断验收 |
-| TLS-041、042、049、050、052、053、058、059、210 | [独立安装](../../crates/distribution/src)、[手动试装](../../crates/distribution/examples/local_trial.rs)、[窗口实测入口](../../apps/desktop/src/desk/tools/proof.rs) | 仅 Windows x64 固定版本，其他架构、托管 npm、桶源、系统 PATH、跨版本切换待验证 |
+| TLS-041、042、046、049 至 053、058、059、066、072、210 | [下载顺序与平台差异](sources.md)、[独立安装和验证](../../crates/distribution/src)、[试装与版本切换](../../crates/distribution/examples)、[窗口测试](../../apps/desktop/src/desk/tools/proof.rs) | 独立目录仅支持 Windows x64。完整托管 npm、授权下载实测、系统 PATH、其他平台与卸载残留清理仍缺 |
+| TLS-063、095、096，ACC-108、111、113 至 117 | [安装资格](../../crates/account-service/src/installation.rs)、[分组与限额](../../crates/cli-config/src/managed.rs)、[关联与回读](../../crates/cli-config/src/auto_apply.rs) | 仅示例账号实际写入。真实账号签发、旧配置的归属与同步、服务模型验证均待完成 |
+| TLS-081、082、086 | [启动目录检查](../../crates/cli-config/src/project.rs) | 识别敏感目录、覆盖字段和不确定项，尚未接入终端 |
+| TLS-196 至 198 | [Claude Desktop 配置](../../crates/cli-config/src/claude_desktop.rs)、[文件事务](../../crates/storage/src/profile_tx.rs) | 仅验证隔离的配置、模型筛选和模拟策略，系统策略检测、软件启动与读取仍待验证 |
 | TLS-094、097、099、100、102、103、105、109、112、114、116、122、123、127、133、140 至 142、148 | [CLI 预览配置](../../crates/cli-config/src)、[配置文件事务](../../crates/storage/src/profile_tx.rs)、[工作台](../../apps/desktop/src/desk/tools.rs) | 手动及示例来源，单次备份与失败回退。真实账号与模型校验、旧版来源归属、多文件掉电恢复与实际启动待验证 |
 | TLS-202、205 至 208、215 至 217 | [客户端配置](../../crates/cli-config/src)、[版本关联](../../apps/desktop/src/desk/tools/view.rs) | WorkBuddy 分版、Antigravity 共享预览配置。自动关联、官方登录切换及真实客户端读取待验收 |
 | ACC-001 至 005、007 至 014、016 至 033 | [身份与表单回归](../../crates/account-core/tests)、[网络边界和回复](../../crates/account-service/src)、[协议显示](../../apps/desktop/src/desk/account/document.rs)、[原生交互](../../apps/desktop/src/desk/account/probe.rs) | 真实服务端与输入法、找回密码界面、记住密码、加密存储、多账号切换和平台差异 |

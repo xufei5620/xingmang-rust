@@ -48,7 +48,46 @@ pub(in crate::desk) async fn exercise(
             !private.exists(),
             "visiting install page does not touch disk",
         )?;
+        desk.update(c, |s, c| s.request_official(w, c));
+        report.test(
+            desk.read(c).nav.page() == Page::Account && !private.exists(),
+            "signed-out install opens account before touching disk",
+        )?;
+        desk.update(c, |s, c| {
+            use crate::desk::account::{Do, Screen};
+            s.account_do(Do::Agree, w, c);
+            s.account_do(Do::Login, w, c);
+            if s.account.page == Screen::Factor {
+                s.account_do(Do::Verify, w, c);
+            }
+            s.visit(Page::Manage, w, c);
+            s.choose_manager_tool(Tool::Codex, w, c);
+        });
+        report.test(
+            desk.read(c).account.profile().is_some() && !desk.read(c).account.connected(),
+            "installer bound to the offline sample account",
+        )?;
+        draw(w, c);
         if wide {
+            for (target, check) in [
+                (Order::MirrorFirst, "download selector favors mirror"),
+                (Order::OfficialFirst, "download selector favors npm"),
+                (Order::Auto, "download selector restores automatic order"),
+            ] {
+                click(575., 508., w, c);
+                report.test(desk.read(c).manager.order == target, check)?;
+            }
+            click(604., 348., w, c);
+            report.test(
+                desk.read(c).manager.channel == Channel::Alternate,
+                "pointer previews other verified version",
+            )?;
+            report.capture("tools-alternate", w, c)?;
+            click(604., 348., w, c);
+            report.test(
+                desk.read(c).manager.channel == Channel::Recommended && !private.exists(),
+                "recommended version restored without downloading",
+            )?;
             click(289., 576., w, c);
         } else {
             desk.update(c, |s, c| s.request_official(w, c));
@@ -163,6 +202,7 @@ pub(in crate::desk) async fn exercise(
         Tool::Grok,
         Tool::AntigravityCli,
         Tool::WorkBuddy,
+        Tool::ClaudeDesktop,
     ] {
         if !cx.update(|c| desk.read(c).tools.contains(&tool)) {
             continue;
@@ -177,10 +217,9 @@ pub(in crate::desk) async fn exercise(
         main.update(cx, |_, w, c| desk.update(c, |s, c| s.approve_tool(w, c)))?;
         settled(desk, cx).await?;
         let ok = cx.update(|c| {
-            desk.read(c)
-                .manager
-                .summary
-                .is_some_and(|s| s.has_main && s.has_backup && !s.has_auth)
+            desk.read(c).manager.summary.is_some_and(|s| {
+                s.has_main && s.has_backup && s.has_auth == (tool == Tool::ClaudeDesktop)
+            })
         });
         report.test(
             ok,
@@ -196,6 +235,11 @@ pub(in crate::desk) async fn exercise(
         if !directory.is_absolute() {
             return Err(Error::other("absolute directory required").into());
         }
+        let empty = private.join("signed-program-exercise");
+        let empty_root = empty.clone();
+        main.update(cx, |_, _, c| {
+            desk.update(c, |s, _| s.manager.root = Some(empty_root))
+        })?;
         for tool in TOOLS_MANAGED.iter().copied() {
             let package = distribution::package(tool).map_err(Error::other)?;
             main.update(cx, |_, w, c| {
@@ -221,13 +265,59 @@ pub(in crate::desk) async fn exercise(
                     m.finished.contains(&(tool, Completion::Installed)),
                     &format!("{tool:?} {} installed and verified", package.version),
                 )?;
+                report.test(
+                    m.summary.is_some_and(|p| {
+                        p.has_main && p.has_backup && p.has_auth == (tool == Tool::Codex)
+                    }),
+                    &format!("{tool:?} post-install profile automatically read back"),
+                )?;
+                report.test(
+                    m.last_source == Some(distribution::Origin::Local),
+                    "local archive selected, no network fallback",
+                )?;
                 report.capture(&format!("tools-installed-{tool:?}"), w, c)?;
+                desk.update(c, |s, c| s.work_on_tool(Work::ReviewRemoval, w, c));
                 Ok(())
             })??;
+            settled(desk, cx).await?;
+            main.update(cx,|_,w,c|->gpui::Result<()>{
+                let m=&desk.read(c).manager;
+                report.test(matches!(&m.pending,Some(Pending::Remove(choice)) if choice.tool()==tool && choice.file_count()>0),"removal identifies only the confirmed signed bundle")?;
+                report.capture(&format!("tools-removal-{tool:?}"),w,c)?;
+                desk.update(c,|s,c|s.approve_tool(w,c));
+                Ok(())
+            })??;
+            settled(desk, cx).await?;
+            main.update(cx, |_, _, c| -> gpui::Result<()> {
+                let m = &desk.read(c).manager;
+                if let Some((msg, true)) = m.status {
+                    return Err(Error::other(msg).into());
+                }
+                report.test(
+                    !m.finished.iter().any(|(t, _)| *t == tool),
+                    "removed preview is no longer active",
+                )?;
+                Ok(())
+            })??;
+            let target = empty.clone();
+            let left = cx
+                .background_executor()
+                .spawn(async move {
+                    let now = distribution::active_channel(&target, tool, &AtomicBool::new(false));
+                    let summary = profiles::inspect(&target, tool);
+                    now == Ok(None) && summary.is_ok_and(|p| p.has_main && p.has_backup)
+                })
+                .await;
+            report.test(
+                left,
+                "removing the program preserves its settings and backup",
+            )?;
         }
     }
     main.update(cx, |_, w, c| {
         desk.update(c, |s, c| {
+            s.visit(Page::Account, w, c);
+            s.account_do(crate::desk::account::Do::Logout, w, c);
             s.manager = Manager::new(w, c);
             s.visit(Page::Home, w, c);
         })

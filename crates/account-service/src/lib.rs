@@ -20,6 +20,7 @@ use zeroize::Zeroizing;
 
 pub mod details;
 pub mod filters;
+pub mod installation;
 mod registration;
 mod reply;
 pub mod reports;

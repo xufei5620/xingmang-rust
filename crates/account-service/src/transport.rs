@@ -103,11 +103,17 @@ pub(super) struct Response {
 }
 
 pub(super) trait Exchange: Send + Sync {
+    fn ticket(&self, _auth: &Bearer, _key: &str) -> Result<crate::installation::Answer, Failure> {
+        Err(Failure::Offline)
+    }
     fn send(&self, route: Route, call: Call<'_>) -> Result<Response, Failure>;
 }
 
 #[cfg(feature = "https")]
 pub(super) struct Https;
+
+#[cfg(feature = "https")]
+pub(crate) use tls::{bounded, network};
 
 #[cfg(feature = "https")]
 mod tls {
@@ -165,7 +171,7 @@ mod tls {
         }
     }
 
-    fn network(err: reqwest::Error) -> Failure {
+    pub(crate) fn network(err: reqwest::Error) -> Failure {
         if err.is_timeout() {
             Failure::Timeout
         } else {
@@ -173,7 +179,7 @@ mod tls {
         }
     }
 
-    pub(super) fn bounded(
+    pub(crate) fn bounded(
         mut reader: impl Read,
         limit: usize,
         deadline: Instant,
@@ -205,6 +211,9 @@ mod tls {
     }
 
     impl Exchange for Https {
+        fn ticket(&self, auth: &Bearer, key: &str) -> Result<crate::installation::Answer, Failure> {
+            Self::download_ticket(auth, key)
+        }
         fn send(&self, route: Route, call: Call<'_>) -> Result<Response, Failure> {
             let url = destination(route, &call)?;
             let limit = call.limit();

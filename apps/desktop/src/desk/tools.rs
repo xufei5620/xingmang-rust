@@ -1,4 +1,5 @@
 //! Isolated native CLI preview. All file and network work is explicit.
+mod install;
 #[cfg(feature = "ui-tests")]
 pub(super) mod proof;
 mod view;
@@ -14,7 +15,7 @@ use std::{
 };
 use xingmang_account_core::Realm;
 use xingmang_cli_config::{self as profiles, Summary};
-use xingmang_distribution::{self as distribution, Completion, Stage};
+use xingmang_distribution::{self as distribution, Channel, Completion, Order, Stage};
 use xingmang_install_core::{Eligibility, Policy};
 use xingmang_route_policy::Line;
 use zeroize::Zeroizing;
@@ -27,7 +28,7 @@ pub(super) fn managed(tool: Tool) -> bool {
     TOOLS_MANAGED.contains(&tool)
         || matches!(
             tool,
-            Tool::CodexDesktop | Tool::AntigravityDesktop | Tool::WorkBuddy
+            Tool::CodexDesktop | Tool::AntigravityDesktop | Tool::ClaudeDesktop | Tool::WorkBuddy
         )
 }
 
@@ -61,24 +62,18 @@ fn default_path() -> Option<PathBuf> {
     None
 }
 
-// A preview can validate public packages without an account or bucket access.
-// Online account builds must supply a live policy before commercial installs.
-fn local_policy() -> Policy {
-    Policy {
-        install_enabled: true,
-        launch_enabled: false,
-        eligibility: Eligibility::Unknown,
-    }
-}
-
 enum Pending {
     Install(Option<PathBuf>),
+    Switch(Box<install::Job>),
+    Remove(Box<distribution::Removal>),
     Write(Box<profiles::Prepared>),
     Restore(Box<profiles::Restore>),
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Activity {
     Pick,
+    Remove,
+    RemovePreview,
     Install,
     Check,
     Preview,
@@ -118,6 +113,9 @@ pub(super) struct Manager {
     root: Option<PathBuf>,
     fields: Fields,
     line: Line,
+    order: Order,
+    channel: Channel,
+    last_source: Option<distribution::Origin>,
     manual: bool,
     international: bool,
     finished: Vec<(Tool, Completion)>,
@@ -135,6 +133,9 @@ impl Manager {
             root: default_path(),
             fields: Fields::new(w, cx),
             line: Line::preferred(realm()),
+            order: Order::Auto,
+            channel: Channel::Recommended,
+            last_source: None,
             manual: false,
             international: false,
             finished: Vec::new(),
@@ -164,7 +165,7 @@ impl Manager {
         self.pending = None;
         if matches!(
             self.active.as_ref().map(|a| a.status),
-            Some(Activity::Preview | Activity::Pick | Activity::Inspect)
+            Some(Activity::Preview | Activity::Pick | Activity::Inspect | Activity::RemovePreview)
         ) {
             self.serial += 1;
             self.active = None;
@@ -188,7 +189,9 @@ impl Manager {
 }
 
 enum Work {
-    Install(Option<PathBuf>),
+    Install(Box<install::Job>),
+    ReviewRemoval,
+    Remove(Box<distribution::Removal>),
     Check,
     Prepare {
         key: Zeroizing<String>,
@@ -202,7 +205,9 @@ enum Work {
 }
 
 enum Receipt {
-    Installed(Completion),
+    Installed(Completion, Channel),
+    Completed(install::Done),
+    Removed(distribution::RemovalOutcome),
     Pending(Pending),
     Status(Summary, &'static str),
 }
@@ -212,6 +217,8 @@ impl Work {
         match self {
             Work::Install(_) => Activity::Install,
             Work::Check => Activity::Check,
+            Work::ReviewRemoval => Activity::RemovePreview,
+            Work::Remove(_) => Activity::Remove,
             Work::Prepare { .. } | Work::Undo => Activity::Preview,
             Work::Commit(_) | Work::Restore(_) => Activity::Commit,
             Work::Inspect => Activity::Inspect,
@@ -241,19 +248,20 @@ impl Work {
             tool.into()
         };
         match self {
-            Work::Install(source) => {
-                #[cfg(feature = "ui-tests")]
-                if source.is_none() {
-                    return Err("自动化界面检查不访问下载源。");
-                }
-                distribution::install(root, tool, source.as_deref(), stop, local_policy, |stage| {
-                    if let Ok(mut current) = stats.lock() {
-                        *current = stage;
-                    }
-                })
-                .map(Receipt::Installed)
+            Work::Install(job) => job.run(root, tool, stop, stats),
+            Work::Check => {
+                let channel = distribution::active_channel(root, tool, stop)?
+                    .ok_or("未找到这个工具的完整已验证版本。")?;
+                distribution::check_for(root, tool, channel, stop)
+                    .map(|done| Receipt::Installed(done, channel))
             }
-            Work::Check => distribution::check(root, tool, stop).map(Receipt::Installed),
+            Work::ReviewRemoval => {
+                let channel = distribution::active_channel(root, tool, stop)?
+                    .ok_or("未找到可安全移除的版本，已保留所有文件。")?;
+                distribution::preview_removal_for(root, tool, channel, stop)
+                    .map(|item| Receipt::Pending(Pending::Remove(Box::new(item))))
+            }
+            Work::Remove(item) => item.apply(stop).map(Receipt::Removed),
             Work::Prepare { key, model, line } => {
                 let name = model.trim();
                 profiles::prepare(
@@ -309,6 +317,8 @@ impl Desk {
         }
         self.manager.leave(w, cx);
         self.manager.tool = tool;
+        self.manager.channel = Channel::Recommended;
+        self.manager.last_source = None;
         self.manager.international = false;
         self.manager.summary = None;
         self.manager.status = None;
@@ -351,7 +361,32 @@ impl Desk {
                     self.scrolls[Page::Manage as usize].scroll_to_item(0);
                 }
             }
-            Ok(Receipt::Installed(done)) => {
+            Ok(Receipt::Completed(done)) => {
+                m.finished.retain(|(tool, _)| *tool != m.tool);
+                m.finished.push((m.tool, done.completion));
+                m.last_source = done.origin;
+                m.summary = done.summary;
+                let (msg, bad) = done.note.unwrap_or(match done.completion {
+                    Completion::AlreadyInstalled => ("当前版本已通过复检，无需重复安装。", false),
+                    Completion::Repaired => ("已核验并启用新副本，旧副本已保留。", false),
+                    _ => ("程序已装入预览区并通过复检，配置保持不变。", false),
+                });
+                m.mark(msg, bad);
+            }
+            Ok(Receipt::Removed(outcome)) => {
+                m.finished.retain(|(tool, _)| *tool != m.tool);
+                m.last_source = None;
+                match outcome {
+                    distribution::RemovalOutcome::Removed => {
+                        m.mark("预览区当前程序已移除，配置和备份已保留。", false)
+                    }
+                    distribution::RemovalOutcome::Residual { .. } => {
+                        m.mark("已停用，仍有文件未能移除。配置和备份已保留。", true)
+                    }
+                }
+            }
+            Ok(Receipt::Installed(done, channel)) => {
+                m.channel = channel;
                 m.finished.retain(|(tool, _)| *tool != m.tool);
                 m.finished.push((m.tool, done));
                 m.mark(
@@ -389,7 +424,7 @@ impl Desk {
         let activity = job.activity();
         let tag = self.manager.start(activity);
         let live = self.manager.active.as_mut().unwrap();
-        live.local = matches!(job, Work::Install(Some(_)));
+        live.local = matches!(&job, Work::Install(job) if job.path.is_some());
         let cancel = Arc::clone(&live.cancel);
         let stage = Arc::clone(&live.progress);
         let tool = self.manager.tool;
@@ -456,14 +491,51 @@ impl Desk {
             return;
         };
         let job = match choice {
-            Pending::Install(source) => Work::Install(source),
+            Pending::Install(source) => {
+                let Some((session, account_generation, online)) = self.account.installation()
+                else {
+                    self.require_install_login(w, cx);
+                    return;
+                };
+                let m = &self.manager;
+                Work::Install(Box::new(install::Job {
+                    path: source,
+                    session,
+                    account_generation,
+                    generation: m.serial.wrapping_add(1),
+                    online,
+                    order: m.order,
+                    channel: m.channel,
+                    previous: None,
+                    line: m.line,
+                    auto: !m.manual && !online,
+                }))
+            }
+            Pending::Switch(task) => Work::Install(task),
+            Pending::Remove(item) => Work::Remove(item),
             Pending::Write(item) => Work::Commit(item),
             Pending::Restore(item) => Work::Restore(item),
         };
         self.work_on_tool(job, w, cx);
     }
+    fn require_install_login(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.account.profile().is_some() && !self.account.busy {
+            return false;
+        }
+        self.visit(Page::Account, w, cx);
+        self.notice = Some(if self.account.connected() {
+            "安装前请先登录当前站点。"
+        } else {
+            "安装前请先登录示例账号，登录后回到安装与配置页。"
+        });
+        cx.notify();
+        true
+    }
     fn request_official(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.manager.busy() || self.manager.confirming() || self.manager.composing(cx) {
+            return;
+        }
+        if self.require_install_login(w, cx) {
             return;
         }
         self.manager.status = None;
@@ -474,6 +546,9 @@ impl Desk {
     }
     fn pick_tool_archive(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.manager.busy() || self.manager.confirming() || self.manager.composing(cx) {
+            return;
+        }
+        if self.require_install_login(w, cx) {
             return;
         }
         let tag = self.manager.start(Activity::Pick);

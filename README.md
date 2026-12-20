@@ -101,14 +101,15 @@ cargo run --locked --release --features ui-tests -- --measure frame-check
 
 ## 独立试装
 
-1. 在「安装与配置」选择工具。点「下载安装」或「选择安装包」后先看固定版本、来源和所需空间。确认后会真的写入磁盘。Windows 使用 `%LOCALAPPDATA%\XingmangRust-Tools-v1`，其他平台只支持预览配置，目录为 `~/.xingmang-rust-tools-v1`。
-2. 下载只接收[清单](crates/distribution/src/spec.rs)里指定的同版文件。本地包同样要核对长度、SHA-512、程序目录摘要及 Windows 发布者。程序在临时空白环境里报告版本，切换后再次复检。下载中可取消。若进程在复检时中断，下次检查会恢复之前的版本指针，未确认的文件保留供排查。
-3. 试配时先使用示例。选线路，点「预览变更」核对站点、文件与型号，再确认写入。程序会检查文件是否被外部改动。Codex CLI 和 Codex 桌面端共用一组配置，Antigravity 两端共用另一组。WorkBuddy 由用户自行安装，国内版与海外版分开保存。
-4. 密钥依照工具要求以**明文**写入独立目录里的配置与备份。建议仅用无效示例。每组保留一份上次状态，恢复时也会备份当前状态，原本没有文件可以恢复到空白。此流程不会向模型服务发出请求。
+1. 在「账号」完成练习登录。进入「安装与配置」，选择 Claude Code 2.1.347、Codex CLI 0.177.4、Grok CLI 1.0.112 或 Antigravity CLI 1.6.1。前三款还可试另一个已验证版本，切换已有版本需另行确认。
+2. 点击「下载安装」或「选择安装包」，核对版本、下载顺序和空间，确认后才会写入。Claude 和 Codex 可切换镜像优先或 npm 优先。自动判断可能访问 Cloudflare、IPIP、ipapi.co 和 ipinfo.io 获取出口地区。练习账号不使用星芒授权下载地址。
+3. 安装和配置都在 `%LOCALAPPDATA%\XingmangRust-Tools-v1`（Windows），其他平台的试配目录为 `~/.xingmang-rust-tools-v1`。会复核文件和签名，在隔离环境运行 `--version`。可复检或移除当前预览程序，保留配置、备份与其他版本。不会修改系统 PATH，不会接管原版安装。
+4. 使用示例模式试装时，只在没有已有配置、没有备份时自动写入示例配置并回读。若要调整，请选线路，点「预览变更」再「确认写入」。保存后可检查或恢复上一份。Codex 与 Antigravity 各自的 CLI 和桌面版共用一组配置。WorkBuddy 两个版本分开保存。
+5. 配置和备份含明文，请只用无效示例。示例账号不能获取真实密钥或调用模型。尚未接入终端对话、桌面应用安装或系统级运行环境。
 
-独立目录里的程序和配置用于验证安装及文件读写。现阶段不会改系统 PATH、替换原有工具、从真实账号自动签发密钥或在终端启动对话。版本复检不加载试配文件。模型、余额与调用可用性仍需另行验收。桌面程序安装、自动升级与卸载还未接入。
+[原版安装途径对照](docs/parity/sources.md)列出了按平台区分的下载源和账号关联条件。[预览清单](crates/distribution/src/spec.rs)固定每个可安装版本。下载和本地文件执行相同的大小、摘要、目录和发布者校验。若中断发生在版本复核期间，下次检查会恢复上一个版本指针，未确认的文件保留供排查。配置写入检查外部改动并记录恢复信息。
 
-开发者可在 Windows x64 使用 `cargo run --locked --release -p xingmang-distribution --example local_trial -- <本地官方包目录的绝对路径>` 测试独立安装、复检和重复安装。将目录换为 `--official-download` 会主动下载四份官方文件。默认测试和 CI 不运行这个联网示例。
+开发者可在 Windows x64 使用 `cargo run --locked --release -p xingmang-distribution --example local_trial -- <本地官方包目录的绝对路径>` 测试独立安装、复检和重复安装。将目录换为 `--official-download` 或 `--mirror-download` 可选择官网优先或镜像优先，主动下载四份程序。`versions` 示例接受推荐版和其他版两个绝对目录，检查切换确认、账号变化和移除前的版本复核。默认测试和 CI 不运行这个联网示例。
 
 ## 代码与迁移
 

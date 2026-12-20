@@ -93,7 +93,11 @@ pub(super) fn publisher(path: &Path, spec: &Spec) -> Result<()> {
     {
         crate::publisher::verify(path, spec.tool)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        crate::mac_publisher::verify(path, spec.tool)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = (path, spec);
         Err("当前平台尚未启用可执行文件签名校验。")

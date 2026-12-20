@@ -7,7 +7,8 @@ use xingmang_install_core::{Eligibility, Policy, Tool};
 
 fn exercise() -> Result<(), &'static str> {
     let directory = PathBuf::from(std::env::args_os().nth(1).ok_or("请选择本地安装包目录")?);
-    let network = directory == std::path::Path::new("--official-download");
+    let mirror = directory == std::path::Path::new("--mirror-download");
+    let network = mirror || directory == std::path::Path::new("--official-download");
     if !network && !directory.is_absolute() {
         return Err("请指定绝对目录或 --official-download");
     }
@@ -32,14 +33,22 @@ fn exercise() -> Result<(), &'static str> {
         let file = directory.join(&pkg.archive);
         let cancel = AtomicBool::new(false);
         let exercise = || -> Result<(), &'static str> {
-            let first = xingmang_distribution::install(
+            let first = xingmang_distribution::install_with(
                 &area,
                 tool,
-                (!network).then_some(file.as_path()),
+                xingmang_distribution::Setup {
+                    archive: (!network).then_some(file.as_path()),
+                    order: if mirror {
+                        xingmang_distribution::Order::MirrorFirst
+                    } else {
+                        xingmang_distribution::Order::OfficialFirst
+                    },
+                    ..Default::default()
+                },
                 &cancel,
                 local,
                 |stage| {
-                    if !matches!(stage, Stage::Copying(_)) {
+                    if !matches!(stage, Stage::Copying(_) | Stage::Downloading(_, 1..)) {
                         print!("{stage:?} ");
                     }
                 },

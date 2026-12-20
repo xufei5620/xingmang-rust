@@ -111,16 +111,16 @@
 | ACC-105 | 换新继承限制 | electron/account-key-quota.test.ts:248 | 模拟撤销成功后在换新前重启，重新签发时继承剩余额度和到期时间。已用尽的限额不变成无限，过期密钥停止自动换新并等待明确确认。 | 待迁移 |
 | ACC-106 | 换新失败恢复 | src/renderer-v2/pages-account.tsx:903 | 分别模拟换新失败、手填来源被跳过、旧密钥已过期，应提供重新更换、前往配置或确认更换。仅打开配置再取消不能清除警告，保存并回读成功才清除。 | 待迁移 |
 | ACC-107 | 供其他软件使用 | src/renderer-v2/features/account/other-apps.ts#otherAppAddresses | 分别用两站账号查看可复制地址，按本站线路 1 提供根地址、带版本的地址和完整对话接口。复制失败允许手动选择，说明模型依赖所用密钥分组。 | 待迁移 |
-| ACC-108 | 登录后自动配置 | src/renderer-v2/features/tools/account-bootstrap.test.ts:195 | 登录后先同步托管密钥，再为已安装且缺配置的活动工具分别写入并回读。保留手填、官方、其他平台和已被用户改动的配置，未安装及退役工具不自动写入。 | 待迁移 |
+| ACC-108 | 登录后自动配置 | src/renderer-v2/features/tools/account-bootstrap.test.ts:195 | 登录后先同步托管密钥，再为已安装且缺配置的活动工具分别写入并回读。保留手填、官方、其他平台和已被用户改动的配置，未安装及退役工具不自动写入。 | 部分实现 |
 | ACC-109 | 恢复登录后的配置 | src/renderer-v2/features/tools/account-bootstrap.test.ts:640 | 恢复同一账号时已验证配置不重复写。分组变化时只更新受影响工具，程序拥有但无法被 Codex 识别的配置按既定规则修复，独立平台配置保留。 | 待迁移 |
 | ACC-110 | 密钥缓存隔离 | electron/account-cli-provisioner.test.ts:67 | 同一账号重复同步只补缺失分组密钥。损坏缓存可重建，跨账号和跨站不复用，单个工具失败保留其他成功项，普通状态结果不含明文。 | 待迁移 |
-| ACC-111 | 签发与复用 | electron/new-api-client.test.ts:4074 | 准备同分组的聊天、工具、手工及受模型或地址限制的密钥，只复用符合对应用途的记录。无合格记录时创建并查回新密钥，无法查得可用值时明确失败。 | 待迁移 |
+| ACC-111 | 签发与复用 | electron/new-api-client.test.ts:4074 | 准备同分组的聊天、工具、手工及受模型或地址限制的密钥，只复用符合对应用途的记录。无合格记录时创建并查回新密钥，无法查得可用值时明确失败。 | 部分实现 |
 | ACC-112 | 模型选择与部分失败 | electron/account-cli-provisioner.test.ts:415 | 优先采用已发布的交互模型默认值，读取失败时使用随包表。仅有审查模型或无可用模型的工具不写配置，一项失败继续其他工具。 | 待迁移 |
-| ACC-113 | 禁用与耗尽保护 | electron/sub2api-relay-backend.test.ts:910 | 模拟同名同组新密钥被停用、到期或限额耗尽，自动配置应说明原因并停止，不得复用更旧的无限密钥或另签无限密钥。 | 待迁移 |
-| ACC-114 | 星芒站旧名限额 | electron/new-api-client.test.ts:3816 | 同一工具同时存在旧固定名称和新用户名分组名称，旧名记录已用尽限额时不得因存在新名称密钥而解除限制，聊天密钥另行识别。 | 待迁移 |
-| ACC-115 | 分组变更 | electron/account-cli-provisioner.test.ts:1914 | 模拟后台移除旧分组，先为工具换到可用组并保留限制。新配置写入成功后才可清理符合条件的旧托管密钥，手工密钥、仍可用分组及历史站密钥不自动删除。 | 待迁移 |
-| ACC-116 | 历史订阅分组 | electron/account-cli-provisioner.test.ts:1319 | 开通指定工具订阅，只把匹配工具迁到订阅分组，到期后回到可用普通分组。分组读取失败保留可用缓存，星芒账号不按此流程切换。 | 待迁移 |
-| ACC-117 | 分组变化时保留限额 | electron/account-cli-provisioner.test.ts:1422 | 订阅生效或到期触发换组，继承旧密钥剩余额度及期限。限额已用尽、已过期或原记录暂时无法读取时不签发无限制替代品。 | 待迁移 |
+| ACC-113 | 禁用与耗尽保护 | electron/sub2api-relay-backend.test.ts:910 | 模拟同名同组新密钥被停用、到期或限额耗尽，自动配置应说明原因并停止，不得复用更旧的无限密钥或另签无限密钥。 | 部分实现 |
+| ACC-114 | 星芒站旧名限额 | electron/new-api-client.test.ts:3816 | 同一工具同时存在旧固定名称和新用户名分组名称，旧名记录已用尽限额时不得因存在新名称密钥而解除限制，聊天密钥另行识别。 | 部分实现 |
+| ACC-115 | 分组变更 | electron/account-cli-provisioner.test.ts:1914 | 模拟后台移除旧分组，先为工具换到可用组并保留限制。新配置写入成功后才可清理符合条件的旧托管密钥，手工密钥、仍可用分组及历史站密钥不自动删除。 | 部分实现 |
+| ACC-116 | 历史订阅分组 | electron/account-cli-provisioner.test.ts:1319 | 开通指定工具订阅，只把匹配工具迁到订阅分组，到期后回到可用普通分组。分组读取失败保留可用缓存，星芒账号不按此流程切换。 | 部分实现 |
+| ACC-117 | 分组变化时保留限额 | electron/account-cli-provisioner.test.ts:1422 | 订阅生效或到期触发换组，继承旧密钥剩余额度及期限。限额已用尽、已过期或原记录暂时无法读取时不签发无限制替代品。 | 部分实现 |
 | ACC-118 | 退役工具兼容 | electron/account-cli-provisioner.antigravity.test.ts:104 | 旧配置中有 Gemini CLI 的缓存时，常规同步不安装或改写该 CLI。单独使用 Antigravity 时可复用对应分组的有效缓存，换组失败保留可用密钥。 | 待迁移 |
 | ACC-119 | 手选密钥的线路变化 | src/renderer-v2/features/tools/account-bootstrap.test.ts:1232 | 给工具手选另一把账号密钥及模型，仅线路发生变化时保留两者。只有明确要求重新写入或托管分组确已改变时才按相应流程更换。 | 待迁移 |
 | ACC-120 | 现有密钥归属 | electron/account-key-options.test.ts:96 | 模拟多条互相矛盾的匹配记录，不猜测密钥归属。远端分组已变时按最新资料展示，切号或同号重登后丢弃先前识别结果。 | 待迁移 |

@@ -272,6 +272,24 @@ impl Panel {
     pub(super) fn countdown(&self) -> u64 {
         self.mail.remaining(MailPurpose::Registration, self.now())
     }
+    pub(super) fn installation(
+        &self,
+    ) -> Option<(
+        xingmang_account_service::installation::Installation,
+        u64,
+        bool,
+    )> {
+        let session = self.session.as_ref()?;
+        if self.busy {
+            return None;
+        }
+        Some((session.installation().ok()?, self.generation, self.online))
+    }
+
+    pub(super) fn connected(&self) -> bool {
+        self.online
+    }
+
     pub(super) fn profile(&self) -> Option<&Profile> {
         self.session
             .as_ref()

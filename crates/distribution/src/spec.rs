@@ -27,8 +27,21 @@ pub struct Package {
     pub archive: String,
 }
 
+/// Alternate stays explicit. A newer validated build must not silently
+/// replace the product recommendation or be silently downgraded.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Channel {
+    #[default]
+    Recommended,
+    Alternate,
+}
+
 pub fn package(tool: Tool) -> Result<Package> {
-    let spec = Spec::current(tool)?;
+    package_for(tool, Channel::Recommended)
+}
+
+pub fn package_for(tool: Tool, channel: Channel) -> Result<Package> {
+    let spec = Spec::selected(tool, channel)?;
     Ok(Package {
         origin: spec.origin(),
         required_bytes: super::space::required(&spec),
@@ -45,6 +58,24 @@ pub fn package(tool: Tool) -> Result<Package> {
 }
 
 impl Spec {
+    pub(super) fn parent_integrity(&self) -> Option<&'static str> {
+        match (self.tool, self.version.as_str()) {
+            (Tool::Claude, "2.1.347") => Some(
+                "sha512-+0F1CvWmu5Rdo3tQdp7VdIOksVmgmFeUYgQwncRtxwmFfJ6ZzNaajEw738TXZyKoLzC8BimuZYYqN7JGIpyOGw==",
+            ),
+            (Tool::Codex, "0.177.4") => Some(
+                "sha512-lfogbYX9uDPAxBbIsVx1RbkYqwmi3Ir8EtY5O/yc3C2/lw0wFT91gNxh52Pv3jAymVjG67t5xByWEms3IX7rpw==",
+            ),
+            (Tool::Claude, "2.1.353") => Some(
+                "sha512-bBT0iIYSrKzLLmCLj/dDVHGgTuofL7E5jlVm3agjgkTiMK+BXxnlWgHzt17rBNyaGyivaQWBLTGEStTWiYEEtw==",
+            ),
+            (Tool::Codex, "0.179.0") => Some(
+                "sha512-lLH1ba5CW1xIqlyMLUttVB/zL+TZ+z+2BpBIJ0aczOooIhiNA+XgDpPiG9PMh4XwKAxFBwl5bPeyoiICYVRtgA==",
+            ),
+            _ => None,
+        }
+    }
+
     pub fn standalone(&self) -> bool {
         matches!(self.tool, Tool::Grok | Tool::AntigravityCli) && self.os == "win32"
     }
@@ -68,11 +99,24 @@ impl Spec {
     }
 
     pub(super) fn for_platform(tool: Tool, platform: &str, arch: &str) -> Result<Self> {
+        Self::target_spec(tool, platform, arch, Channel::Recommended)
+    }
+
+    pub fn selected(tool: Tool, channel: Channel) -> Result<Self> {
+        Self::target_spec(tool, std::env::consts::OS, std::env::consts::ARCH, channel)
+    }
+
+    pub(super) fn target_spec(
+        tool: Tool,
+        platform: &str,
+        arch: &str,
+        channel: Channel,
+    ) -> Result<Self> {
         if (platform, arch) != ("windows", "x86_64") {
             return Err("当前平台的独立安装包还在核对，仍可试用配置。");
         }
         let (package, version, package_version, url, integrity, bytes, tree) = match tool {
-            Tool::Claude => (
+            Tool::Claude if channel == Channel::Alternate => (
                 "@anthropic-ai/claude-code-win32-x64",
                 "2.1.353",
                 "2.1.353",
@@ -81,7 +125,7 @@ impl Spec {
                 167572197,
                 "w7wkYlCiwdojWu5SzZ3JSjnZBRHbIul/IQu3bgbvD1U=",
             ),
-            Tool::Codex => (
+            Tool::Codex if channel == Channel::Alternate => (
                 "@openai/codex",
                 "0.179.0",
                 "0.179.0-win32-x64",
@@ -90,7 +134,7 @@ impl Spec {
                 171569812,
                 "Wm9oKn61C++9So1OkI2JggVvSjgVS0wQuOlmlxetcDw=",
             ),
-            Tool::Grok => (
+            Tool::Grok if channel == Channel::Alternate => (
                 "Grok CLI",
                 "1.0.116",
                 "1.0.116",
@@ -98,6 +142,33 @@ impl Spec {
                 "sha512-NvQfiiWGArA8uODYpOEq05KglZjB0UtR+WUyvIZ/Z2MZbotQu0uLMhAyqUPClZs7d+7xAYWHNG5CjjvbZWDCBw==",
                 196649616,
                 "3o0UctuIi4cxfh51hXjUp0sA/eYXRyQB1eCsX4wX/K8=",
+            ),
+            Tool::Claude => (
+                "@anthropic-ai/claude-code-win32-x64",
+                "2.1.347",
+                "2.1.347",
+                "https://registry.npmjs.org/@anthropic-ai/claude-code-win32-x64/-/claude-code-win32-x64-2.1.347.tgz",
+                "sha512-vzXroKHb0puGbXM+di816WKxdRh307fgvvjmxJKVCR31XqQkgHBW4wSZHAdmRS7nMta+VpZT68+aNmbwk72a8g==",
+                161215281,
+                "fXFSGvzGn6oYNzXqh812eZxw6XfP8XR6UkAnVeziB74=",
+            ),
+            Tool::Codex => (
+                "@openai/codex",
+                "0.177.4",
+                "0.177.4-win32-x64",
+                "https://registry.npmjs.org/@openai/codex/-/codex-0.177.4-win32-x64.tgz",
+                "sha512-DYswDG//5F6E1/a5g16ymZV5lx5/zdhiY0tIMGqj2mYOD2/LO3/ymubqjP/HFdMfYv3Lx30mYrz8Fx/YscL+dg==",
+                165918406,
+                "T0/khU4RcqFbwIFsYNWX0yu0HHoITEUD613XQ7iexNA=",
+            ),
+            Tool::Grok => (
+                "Grok CLI",
+                "1.0.112",
+                "1.0.112",
+                "https://x.ai/cli/grok-1.0.112-windows-x86_64.exe",
+                "sha512-itMZxFrJzptiXyQ+h6SYbsTZXF2hh+YHlr/la7OZS3So5CAUYKVC5wr+m3Tt+LhAVUQIrNfzMcnO7805kZA/Tg==",
+                191944336,
+                "xah/f0RmZn0WBlaYWKsH5G1xnsWIH5kpe5V97mvRSyk=",
             ),
             Tool::AntigravityCli => (
                 "Antigravity CLI",

@@ -63,12 +63,12 @@
 | TLS-043 | 指定版本校验 | electron/ipc/parsers/tools.ts#parseCliInstallVersion | 传入具体合法版本时按该版本处理，拒绝 latest、范围或标签。校验失败不发起下载，不把非法版本默认为最新版。 | 部分实现 |
 | TLS-044 | 版本提示 | electron/cli-verified-versions.test.ts:233 | 已装较新版本不把降级标成升级，已知故障版提示原因和推荐版本。跟随最新版时平常不提示回退，但命中故障版本范围仍给出处理入口。 | 待迁移 |
 | TLS-045 | 更新前版本 | electron/cli-update-history.test.ts:63 | 完成升级后在 14 天窗口内可退回实际旧版。首次安装、同版重装、已换版、过期或旧版有已知问题时不提供这次回退。 | 待迁移 |
-| TLS-046 | 重装和降级确认 | src/renderer-v2/features/tools/useToolInstall.tsx:531 | 从卡片菜单重装同一工具，按当前版本策略选择目标。回到更旧的推荐版或退回上次升级前版本须先确认，取消不动现有程序，完成后保留用户配置。 | 待迁移 |
+| TLS-046 | 重装和降级确认 | src/renderer-v2/features/tools/useToolInstall.tsx:531 | 从卡片菜单重装同一工具，按当前版本策略选择目标。回到更旧的推荐版或退回上次升级前版本须先确认，取消不动现有程序，完成后保留用户配置。 | 部分实现 |
 | TLS-047 | 外部安装来源 | src/renderer-v2/features/tools/Home.test.tsx:591 | 已装其他渠道管理的 CLI 时提示由原渠道更新，不旁装 npm 副本。能卸载的官方安装器版 Claude Code 提供换装入口，普通 npm 副本可正常更新。 | 待迁移 |
 | TLS-048 | Claude Code 换装 | src/renderer-v2/features/tools/useToolInstall.tsx:104 | 确认要切换的具体版本后先准备环境，卸载前复查网络与安装资格。取消、断网、需重启时保留原件，若已卸后安装取消或失败则复检并允许重新安装。 | 待迁移 |
 | TLS-049 | npm 包身份 | electron/catalog.ts#cliCatalog | 核对 Claude Code、Codex CLI、macOS 和 Linux Grok 分别使用 @anthropic-ai/claude-code、@openai/codex、@xai-official/grok，禁止用退役包或同名非官方包替代。 | 部分实现 |
 | TLS-050 | npm 官方清单 | electron/system-service.test.ts:2267 | 安装前核对官方包名、精确版本、SHA-512 和直接依赖锁定值，拒绝重定向或清单不符。官网不可用时停止安装，不能跳过验证直接使用镜像。 | 部分实现 |
-| TLS-051 | npm 镜像回退 | electron/system-service.test.ts:2310 | 模拟镜像主机与官网不同但依赖树一致，允许使用。改动任一依赖版本或完整性值即拒绝该来源，所有来源失败时不替换已装工具。 | 待迁移 |
+| TLS-051 | npm 镜像回退 | electron/system-service.test.ts:2310 | 模拟镜像主机与官网不同但依赖树一致，允许使用。改动任一依赖版本或完整性值即拒绝该来源，所有来源失败时不替换已装工具。 | 部分实现 |
 | TLS-052 | 安装目录和脚本 | electron/cli-install-service.ts:1272 | macOS、Linux 使用与 Node 分离的用户托管目录。Windows 普通权限沿用可用的用户全局目录，提权时仅用受保护目录。用户 npm 配置不可改写安装源或脚本策略。 | 部分实现 |
 | TLS-053 | 本机程序包完整性 | electron/cli-native-package.test.ts:83 | 对内嵌、提升到上层和别名形式的本机包均可识别。模拟 npm 正常退出却漏装对应平台程序或只留下空目录，拒绝替换原件并尝试可用备源。 | 部分实现 |
 | TLS-054 | 下载进度 | electron/system-service.download-stall.test.ts:105 | 卡片显示步骤、来源和等待时间。连续 3 分钟没有进度才判停滞，持续有进度的下载最多等 30 分钟。休眠和无法取到进度不误判为卡住。 | 部分实现 |
@@ -80,7 +80,7 @@
 | TLS-060 | macOS Grok | electron/cli-install-service.ts#inspectVerifiedDarwinGrokPostInstall | 从官方 npm 包安装后核对实际命令、签名、版本和受控副本。修复缺失或指向旧版的 agent 入口，不覆盖无关文件，复检失败恢复原有入口。 | 待迁移 |
 | TLS-061 | Linux Grok | electron/system-service.test.ts:3212 | 运行所需安装步骤后将实际程序与已核验的平台包逐字节比对，确认可从终端执行。内容不符则还原命令并报告失败。 | 待迁移 |
 | TLS-062 | 取消和进度 | electron/system-service.install-cancel.test.ts:158 | 排队中取消只移除该项，下载中取消停止当前请求且不再换源。环境准备、提交及收尾等不可取消时说明原因，等待实际任务结束再显示最终状态。 | 部分实现 |
-| TLS-063 | 安装后关联 | src/renderer-v2/features/tools/useToolInstall.tsx:273 | 安装成功后在同一任务内关联当前账号并复检。期间换账号或退出时不沿用旧账号写入，密钥未写成则只报告程序安装结果。 | 待迁移 |
+| TLS-063 | 安装后关联 | src/renderer-v2/features/tools/useToolInstall.tsx:273 | 安装成功后在同一任务内关联当前账号并复检。期间换账号或退出时不沿用旧账号写入，密钥未写成则只报告程序安装结果。 | 部分实现 |
 | TLS-064 | 终检重试 | src/renderer-v2/features/tools/useToolInstall.tsx:265 | 让安装本身成功、首页刷新失败，显示已安装但状态尚未获取。重试只触发重新检测，不能再启动安装器或误报已经还原。 | 待迁移 |
 | TLS-065 | 中断残留 | electron/system-service.install-leftovers.test.ts:64 | 模拟上次中断留下的安装临时目录，后续成功安装后在空闲时清理已识别残留。Windows 提权时跳过本轮未验证权限的缓存目录，清理失败不影响安装结果。 | 待迁移 |
 
@@ -88,13 +88,13 @@
 
 | 编号 | 功能 | 旧版依据 | 验收场景 | 状态 |
 | --- | --- | --- | --- | --- |
-| TLS-066 | 卸载确认 | src/renderer-v2/features/tools/useToolInstall.tsx:486 | 仅对支持的已装工具提供自动卸载。确认后删除程序并保留配置和历史，取消不操作。卸载已完成但刷新失败时提示重新检测，不让用户重复卸载。 | 待迁移 |
+| TLS-066 | 卸载确认 | src/renderer-v2/features/tools/useToolInstall.tsx:486 | 仅对支持的已装工具提供自动卸载。确认后删除程序并保留配置和历史，取消不操作。卸载已完成但刷新失败时提示重新检测，不让用户重复卸载。 | 部分实现 |
 | TLS-067 | npm 卸载权限 | electron/tool-installation.ts#cliUninstallCapability | 托管 npm 或普通用户自己的 npm 安装可按来源卸载。提权窗口遇到用户级包时转交普通权限窗口并提示随后复检，不在高权限下执行用户脚本，也不提前显示卸载完成。 | 待迁移 |
 | TLS-068 | 多份安装 | electron/cli-uninstall-service.ts:469 | 准备同名多份安装，每轮删除后重新定位并按来源复核，若最后仍有副本则报告剩余位置。未装时返回未安装，不删除共享 npm 根目录或邻近工具。 | 待迁移 |
 | TLS-069 | 原生 Claude Code | electron/claude-native-uninstall.test.ts:213 | 对 Windows 可执行文件及 macOS、Linux 标准版本链接只移除确认属于本工具的命令和版本文件。保留用户配置及无关文件，占用导致的残留列出再清理。 | 待迁移 |
 | TLS-070 | 原生 Codex CLI | electron/tool-installation.ts:256 | 已核验的 macOS 独立安装提示手动移至废纸篓，不能一键删掉整个 Codex 主目录。无法确认布局时不编造卸载命令。 | 待迁移 |
 | TLS-071 | 原生 Grok | electron/cli-uninstall-service.ts:317 | Windows 按实际用户目录或托管目录核对 grok 和 agent，macOS、Linux 按已验证链接与版本目录操作。检测到异常目标停止删除，保留设置并说明后续手动处理。 | 待迁移 |
-| TLS-072 | 卸载残留 | electron/uninstall-leftovers.test.ts:120 | 点击清理后仅处理这次卸载记录过且复核身份未变的文件，保留同名替换文件、共享文件、重新安装正在使用的程序。删除失败时保留可重试清单。 | 待迁移 |
+| TLS-072 | 卸载残留 | electron/uninstall-leftovers.test.ts:120 | 点击清理后仅处理这次卸载记录过且复核身份未变的文件，保留同名替换文件、共享文件、重新安装正在使用的程序。删除失败时保留可重试清单。 | 部分实现 |
 | TLS-073 | Windows 终端可用性 | electron/windows-cli-shell-access.test.ts:387 | 普通用户安装后确保命令目录可用，仅在对应 cmd 入口存在时清理已识别的 npm PowerShell 包装脚本。保留手写脚本、系统 PATH 和执行策略，提权时不触碰用户可写目录。 | 待迁移 |
 | TLS-074 | macOS 与 Linux 命令 | electron/windows-cli-shell-access.test.ts:543 | macOS 核对托管工具所需的登录终端配置，不覆盖不支持的 shell。Linux 安装和卸载后同步命令入口，最后一个托管工具移除后撤回自身添加的初始化行。 | 待迁移 |
 | TLS-075 | 系统卸载指引 | src/renderer-v2/features/tools/UninstallGuide.tsx#buildUninstallGuide | Windows 的 Claude Desktop、WorkBuddy 提供系统卸载步骤。macOS 还包括 Codex 桌面端，按实际应用名称和系统或个人应用程序目录提示退出、移除、再检测。Linux 不给这些入口。 | 待迁移 |
@@ -108,12 +108,12 @@
 | TLS-078 | 工作目录选择 | electron/ipc/handlers/launch.ts:219 | 用户可选择目录或新建项目。首次自动创建失败则解释并弹出选择器，先前已创建但没打开成功时重用该目录。关闭选择器不启动。 | 待迁移 |
 | TLS-079 | 新建目录回退 | electron/documents-fallback.test.ts:211 | 优先在文档目录新建项目。创建或试写因权限受阻时改在用户目录创建并告知位置，清掉本次生成的空目录。磁盘满时保留原错误，不悄悄换盘。 | 待迁移 |
 | TLS-080 | 记住目录 | src/renderer-v2/features/tools/useToolLaunch.ts:321 | 首页、托盘和数字快捷键使用相同的已选项目，可另选或新建。旧目录已删除时提示后回到选择器，macOS 访问受限时提示授权，不误报目录消失。 | 待迁移 |
-| TLS-081 | 敏感目录 | electron/workspace-guard.test.ts:204 | 选主目录、盘根、桌面、系统目录或工具配置目录时先说明影响，可新建、更换或继续。系统及工具配置目录每次确认且不记住，普通项目不重复询问。 | 待迁移 |
-| TLS-082 | 启动目录防护 | electron/provider-launch-service.ts:460 | 确认继续在敏感目录打开时，不自动添加目录信任或生成项目说明。普通目录若带有 Claude 项目设置或无法确定其内容，则保留 Claude 自己的信任提示。 | 待迁移 |
+| TLS-081 | 敏感目录 | electron/workspace-guard.test.ts:204 | 选主目录、盘根、桌面、系统目录或工具配置目录时先说明影响，可新建、更换或继续。系统及工具配置目录每次确认且不记住，普通项目不重复询问。 | 部分实现 |
+| TLS-082 | 启动目录防护 | electron/provider-launch-service.ts:460 | 确认继续在敏感目录打开时，不自动添加目录信任或生成项目说明。普通目录若带有 Claude 项目设置或无法确定其内容，则保留 Claude 自己的信任提示。 | 部分实现 |
 | TLS-083 | 项目说明 | electron/provider-launch-service.ts:504 | 普通项目无 CLAUDE.md、AGENTS.md、GEMINI.md 且未生成过时，写入一次中文 AGENTS.md。用户已删或自带说明时不覆盖，生成失败仍可打开。 | 待迁移 |
 | TLS-084 | 目录可写性 | electron/ipc/handlers/launch.ts:361 | Windows 在受保护目录试写遭拒时提供另选、新建或继续，取消后不报已打开。只读磁盘仍可打开并提示只读，探测超时不冒充权限错误。 | 待迁移 |
 | TLS-085 | 非 Windows 只读项目 | electron/provider-launch-service.ts:702 | macOS、Linux 的普通项目不可写时仍打开工具并在首页提示，试写后不遗留文件。敏感目录已提示过时不额外探写。 | 待迁移 |
-| TLS-086 | 工作区配置覆盖 | electron/workspace-config-overrides.test.ts:227 | 分别载入 Claude 项目或管理员设置、Codex 项目设置，提示可能覆盖当前账号的项及对应处理方式。仅记录字段名，不暴露字段值，不改项目设置。 | 待迁移 |
+| TLS-086 | 工作区配置覆盖 | electron/workspace-config-overrides.test.ts:227 | 分别载入 Claude 项目或管理员设置、Codex 项目设置，提示可能覆盖当前账号的项及对应处理方式。仅记录字段名，不暴露字段值，不改项目设置。 | 部分实现 |
 | TLS-087 | 启动去重 | electron/system-service.test.ts:4278 | 相同工具、目录和模式连点只开一次，目录或模式变化不并为同一次。等待选择目录或排队时换账号，旧请求不得打开工具。 | 待迁移 |
 | TLS-088 | Windows 终端 | electron/provider-launch-service.ts:579 | 在含空格和特殊字符的目录打开已识别命令，目录按原值传递。提权时只使用可信命令与净化环境，终端保留彩色输出，未自定 Python 编码时使用 UTF-8。 | 待迁移 |
 | TLS-089 | macOS 终端 | electron/system-service.test.ts:4316 | 在 Terminal 中打开已核验的绝对命令和所选目录，JavaScript 工具可借助托管 Node，保留用户终端自己的 PATH。终端打开但命令未启动时报告实际失败。 | 待迁移 |
@@ -127,8 +127,8 @@
 | 编号 | 功能 | 旧版依据 | 验收场景 | 状态 |
 | --- | --- | --- | --- | --- |
 | TLS-094 | 配置来源 | src/renderer-v2/features/tools/ConfigDialog.tsx:520 | 打开各 CLI 配置，可选择当前账号、对应工具官方账号和手动密钥。两张 Codex 卡共用配置且另有 DeepSeek 来源。没有改动时点完成仅关闭窗口。 | 部分实现 |
-| TLS-095 | 密钥选择 | src/renderer-v2/features/tools/key-selection.test.ts:18 | 当前账号可保留同站的现有密钥、自动准备或选择其他可用密钥。分页读全后按名称和分组去重，显示掩码和分组，失效选择需重选，刷新不全给出提示。 | 待迁移 |
-| TLS-096 | 自动配置 | src/renderer-v2/features/tools/ConfigDialog.tsx:390 | 选自动准备并点检测及保存，写入后用实际配置列出模型。若落盘成功但取模型失败，明确区分两步结果，避免重复写入。 | 待迁移 |
+| TLS-095 | 密钥选择 | src/renderer-v2/features/tools/key-selection.test.ts:18 | 当前账号可保留同站的现有密钥、自动准备或选择其他可用密钥。分页读全后按名称和分组去重，显示掩码和分组，失效选择需重选，刷新不全给出提示。 | 部分实现 |
+| TLS-096 | 自动配置 | src/renderer-v2/features/tools/ConfigDialog.tsx:390 | 选自动准备并点检测及保存，写入后用实际配置列出模型。若落盘成功但取模型失败，明确区分两步结果，避免重复写入。 | 部分实现 |
 | TLS-097 | 手填密钥 | electron/ipc/handlers/config.ts:77 | 粘贴带空白或零宽字符的密钥后规范化再检测，拒绝掩码及无有效内容的异常输入。仅明确留空且存在可复用的同站密钥时允许沿用。 | 部分实现 |
 | TLS-098 | 手动模型校验 | src/renderer-v2/features/tools/ConfigDialog.tsx:364 | 用手填密钥检测出模型后才能选可用项，改动密钥使旧结果失效。模型不在新列表或只剩不可用分组时阻止写入并引导更换。 | 待迁移 |
 | TLS-099 | 摘要和主动读取 | electron/config-files.merge.test.ts:1490 | 首页、检测及备份预览不返回明文密钥或官方登录令牌。仅在配置页主动点读取当前密钥时针对选定工具取值，预览模式不读取本机秘密。 | 部分实现 |
@@ -253,9 +253,9 @@
 | TLS-193 | Claude Desktop 组件 | electron/claude-desktop-code-seed.test.ts:408 | 按桌面应用指定的版本与架构补齐其需要的 Claude Code 程序，复用完整副本。缺失官方摘要、空间不足或程序已运行时跳过，辅助组件失败不阻塞打开客户端。 | 待迁移 |
 | TLS-194 | Cowork 工作区 | electron/claude-desktop-workspace-seed.test.ts:149 | 有可用清单、已确认额度和足够空间时仅补缺少的工作区缓存，核对大小和摘要，不覆盖已解包的工作区。无可用清单或受限时不下载。 | 待迁移 |
 | TLS-195 | Cowork 虚拟机程序 | electron/claude-desktop-vm-code-seed.test.ts:154 | 对需要的虚拟机组件按对应架构核对官方校验值，镜像不符可回退官方。程序架构不符、无固定版本或空间不足时不放置文件。 | 待迁移 |
-| TLS-196 | Claude Desktop 策略 | electron/claude-desktop-policy.test.ts:19 | 在 Windows 和 macOS 检测机构托管的推理配置。存在强制策略、策略不明或无法可靠读取时停止接管，独立应用行为偏好不误判成推理限制。 | 待迁移 |
-| TLS-197 | Claude Desktop 配置 | electron/claude-desktop-config.test.ts:95 | 创建并激活独立的星芒配置，保留用户现有配置、元数据和开发者设置。再次保存复用原配置，提交前策略变化或文件并发修改则停止，提交中断恢复整组文件。 | 待迁移 |
-| TLS-198 | Claude Desktop 模型 | electron/external-client-service.test.ts:710 | 仅列可用于该客户端的 Claude 模型，用户选择排第一，其他模型通过启动检查后才加入。额外模型检查失败保留首选项，换账号立即停止旧操作。 | 待迁移 |
+| TLS-196 | Claude Desktop 策略 | electron/claude-desktop-policy.test.ts:19 | 在 Windows 和 macOS 检测机构托管的推理配置。存在强制策略、策略不明或无法可靠读取时停止接管，独立应用行为偏好不误判成推理限制。 | 部分实现 |
+| TLS-197 | Claude Desktop 配置 | electron/claude-desktop-config.test.ts:95 | 创建并激活独立的星芒配置，保留用户现有配置、元数据和开发者设置。再次保存复用原配置，提交前策略变化或文件并发修改则停止，提交中断恢复整组文件。 | 部分实现 |
+| TLS-198 | Claude Desktop 模型 | electron/external-client-service.test.ts:710 | 仅列可用于该客户端的 Claude 模型，用户选择排第一，其他模型通过启动检查后才加入。额外模型检查失败保留首选项，换账号立即停止旧操作。 | 部分实现 |
 | TLS-199 | Claude Desktop 模型同步 | electron/external-client-service.test.ts:788 | 新增可用模型时提示重新保存，客户端已关闭时才从受管菜单移除退役模型，不能把菜单清空。运行中仅提示待同步，保留官方及用户配置。 | 待迁移 |
 | TLS-200 | Claude Desktop 官方登录 | electron/claude-desktop-config.test.ts:1070 | 切回 Claude 账号只改变登录方式并保留星芒配置，再切回当前账号时复用原配置并应用现线路。原密钥已失效或配置缺失则打开连接窗口重新保存。 | 待迁移 |
 | TLS-201 | Claude Desktop 外部接管 | electron/claude-desktop-config.test.ts:1199 | 当前使用 CC Switch 配置时提示一键恢复或保留。恢复重新指向自己的有效配置且不删除他人配置，已归当前账号或用户选择保留后不反复提示。 | 待迁移 |

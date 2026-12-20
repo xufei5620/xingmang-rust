@@ -12,6 +12,7 @@ sample = []
 [dependencies]
 base64 = "=0.22.1"
 xingmang-account-core.workspace = true
+xingmang-install-core.workspace = true
 xingmang-billing-core.workspace = true
 xingmang-route-policy.workspace = true
 serde.workspace = true

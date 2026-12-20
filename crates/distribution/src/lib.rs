@@ -6,17 +6,32 @@ mod publisher;
 mod spec;
 mod unpack;
 use spec::Spec;
-pub use spec::{Package, package};
+pub use spec::{Channel, Package, package, package_for};
+pub mod buckets;
+#[cfg(any(test, target_os = "macos"))]
+mod mac_publisher;
+mod npm_manifest;
+pub use npm_manifest::verify_package_locks;
+pub use slots::remove::{
+    Removal, RemovalOutcome, preview as preview_removal, preview_for as preview_removal_for,
+};
 use xingmang_tool_planner::Tool;
 type Result<T> = std::result::Result<T, &'static str>;
 
 mod install;
 mod slots;
-pub use install::{Completion, Stage, check, install};
+pub use install::{
+    Completion, Setup, Stage, active_channel, check, check_for, install, install_with,
+};
 mod fingerprint;
 mod probe;
+mod regions;
+mod sources;
 mod space;
+pub mod tickets;
 mod transfer;
+pub use regions::Order;
+pub use sources::{BucketAccess, Origin};
 mod trial;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};

@@ -30,12 +30,12 @@ fn line_picker(
 fn profile_file(t: Tool, international: bool) -> &'static str {
     match t {
         Tool::Claude => "claude / settings.json",
+        Tool::ClaudeDesktop => "claude-desktop / Claude-3p 与归属记录",
         Tool::Codex | Tool::CodexDesktop => "codex / config.toml + auth.json",
         Tool::Grok => "grok / config.toml",
         Tool::AntigravityCli | Tool::AntigravityDesktop => "antigravity / config.json",
         Tool::WorkBuddy if international => "workbuddy-ai / models.json",
         Tool::WorkBuddy => "workbuddy / models.json",
-        _ => "独立预览配置",
     }
 }
 
@@ -60,6 +60,7 @@ fn card_header(icon: I, title: &'static str, label: &'static str) -> Div {
 fn stage_label(stage: Stage, local: bool) -> &'static str {
     match stage {
         Stage::Preparing => "准备安装",
+        Stage::Downloading(origin, _) => origin.label(),
         Stage::Copying(_) if local => "正在读取本地安装包",
         Stage::Copying(_) => "正在从官方源下载",
         Stage::Extracting => "正在展开安装文件",
@@ -255,6 +256,7 @@ impl Desk {
         let mut profiles = row().gap(px(10.)).flex_wrap().child(small("桌面工具"));
         for tool in [
             Tool::CodexDesktop,
+            Tool::ClaudeDesktop,
             Tool::AntigravityDesktop,
             Tool::WorkBuddy,
         ] {
@@ -285,6 +287,10 @@ impl Desk {
 
     fn linked_desktop(&self, cx: &Context<Self>) -> Option<Div> {
         let (note, shared) = match self.manager.tool {
+            Tool::ClaudeDesktop => (
+                "使用独立网关、开发者设置、配置索引和归属记录。这里的更改不会写入正在使用的客户端。",
+                Some(Tool::Claude),
+            ),
             Tool::WorkBuddy => (
                 "原版已停用 WorkBuddy 代装。这里可以分别练习配置国内版和海外版。两版都使用 Chat Completions。",
                 None,
@@ -338,16 +344,45 @@ impl Desk {
         Some(card)
     }
 
+    fn sources_label(&self) -> &'static str {
+        match self.manager.tool {
+            Tool::Claude | Tool::Codex => match self.manager.order {
+                Order::Auto => "自动选择 · 镜像 / npm",
+                Order::MirrorFirst => "国内镜像 → npm",
+                Order::OfficialFirst => "npm → 国内镜像",
+            },
+            Tool::Grok if self.account.connected() => "星芒 → xAI / Google",
+            Tool::Grok => "xAI → Google",
+            Tool::AntigravityCli if self.account.connected() => "星芒 → Google",
+            Tool::AntigravityCli => "Google",
+            _ => "独立配置",
+        }
+    }
+
     fn package_card(&self, cx: &Context<Self>) -> Div {
         if let Some(card) = self.linked_desktop(cx) {
             return card;
         }
         let t = self.manager.tool;
-        let mut card = home::frame().child(card_header(I::Download, "试装程序", "官方源"));
-        match distribution::package(t) {
+        let m = &self.manager;
+        let npm = matches!(t, Tool::Claude | Tool::Codex);
+        let mut card = home::frame().child(card_header(
+            I::Download,
+            "试装程序",
+            if m.channel == Channel::Recommended {
+                "推荐版本"
+            } else {
+                "其他已验证版本"
+            },
+        ));
+        match distribution::package_for(t, self.manager.channel) {
             Ok(pkg) => {
                 let hints = [
-                    (I::CloudDownload, "下载来源", pkg.origin.to_owned()),
+                    (
+                        I::CloudDownload,
+                        "下载顺序",
+                        self.sources_label().to_owned(),
+                    ),
                     (
                         I::Box,
                         "安装包",
@@ -360,7 +395,42 @@ impl Desk {
                         row()
                             .gap(px(10.))
                             .child(heading(t.title()))
-                            .child(badge(format!("v{}", pkg.version), MINT)),
+                            .child(badge(format!("v{}", pkg.version), MINT))
+                            .child(gap())
+                            .when(t != Tool::AntigravityCli, |d| {
+                                d.child(
+                                    interactive(
+                                        "version-choice",
+                                        |s, _, c| {
+                                            if s.manager.composing(c) {
+                                                return;
+                                            }
+                                            let m = &mut s.manager;
+                                            m.channel = if m.channel == Channel::Recommended {
+                                                Channel::Alternate
+                                            } else {
+                                                Channel::Recommended
+                                            };
+                                            m.status = None;
+                                            m.last_source = None;
+                                            c.notify();
+                                        },
+                                        cx,
+                                    )
+                                    .aria_label("切换已验证的安装版本")
+                                    .px(px(5.))
+                                    .h(px(24.))
+                                    .text_size(px(13.))
+                                    .text_color(rgb(BLUE))
+                                    .child(
+                                        if m.channel == Channel::Recommended {
+                                            "其他版本"
+                                        } else {
+                                            "用推荐版"
+                                        },
+                                    ),
+                                )
+                            }),
                     )
                     .children(hints.into_iter().map(|(i, k, v)| {
                         row()
@@ -374,7 +444,34 @@ impl Desk {
                     .child(
                         stack()
                             .gap(px(6.))
-                            .child(small("也可以选用同版本本地文件"))
+                            .child(
+                                row()
+                                    .gap(px(8.))
+                                    .child(small("也可选择同版本本地包"))
+                                    .child(gap())
+                                    .when(npm, |d| {
+                                        d.child(
+                                            interactive(
+                                                "source-choice",
+                                                |s, _, c| {
+                                                    if s.manager.composing(c) {
+                                                        return;
+                                                    }
+                                                    s.manager.order = s.manager.order.next();
+                                                    s.manager.status = None;
+                                                    c.notify()
+                                                },
+                                                cx,
+                                            )
+                                            .h(px(22.))
+                                            .px(px(6.))
+                                            .text_size(px(13.))
+                                            .text_color(rgb(BLUE))
+                                            .aria_label("切换下载源顺序")
+                                            .child(format!("下载源 · {} ↻", m.order.label())),
+                                        )
+                                    }),
+                            )
                             .child(
                                 div()
                                     .text_size(px(13.))
@@ -399,18 +496,40 @@ impl Desk {
                             )),
                     )
                     .child(
-                        interactive(
-                            "cli-recheck",
-                            |s, w, c| s.work_on_tool(Work::Check, w, c),
-                            cx,
-                        )
-                        .h(px(31.))
-                        .px(px(7.))
-                        .text_color(rgb(BLUE))
-                        .child(glyph(I::RefreshCw, 15.))
-                        .child("复检已装版本"),
+                        row()
+                            .gap(px(10.))
+                            .child(
+                                interactive(
+                                    "cli-recheck",
+                                    |s, w, c| s.work_on_tool(Work::Check, w, c),
+                                    cx,
+                                )
+                                .h(px(31.))
+                                .px(px(7.))
+                                .text_color(rgb(BLUE))
+                                .child(glyph(I::RefreshCw, 15.))
+                                .child("复检已装版本"),
+                            )
+                            .child(gap())
+                            .child(
+                                interactive(
+                                    "cli-remove",
+                                    |s, w, c| s.work_on_tool(Work::ReviewRemoval, w, c),
+                                    cx,
+                                )
+                                .h(px(31.))
+                                .px(px(7.))
+                                .text_color(rgb(GREY))
+                                .text_size(px(13.))
+                                .child("移除预览程序"),
+                            ),
                     )
-                    .child(small("只在预览目录运行版本检查。不会打开对话或调用模型。"));
+                    .child(small("仅检查预览程序的版本，不会调用模型。"));
+                if let Some(origin) = m.last_source {
+                    card = card.child(
+                        small(format!("本次安装来源 · {}", origin.label())).text_color(rgb(MINT)),
+                    );
+                }
             }
             Err(e) => {
                 card = card.child(small(e));
@@ -550,7 +669,7 @@ impl Desk {
         let t = m.tool;
         let (label, detail, note, button) = match choice {
             Pending::Install(source) => {
-                let Ok(pkg) = distribution::package(t) else {
+                let Ok(pkg) = distribution::package_for(t, self.manager.channel) else {
                     return home::frame().child("未找到对应的安装包。");
                 };
                 let text = if let Some(path) = source {
@@ -561,7 +680,7 @@ impl Desk {
                 } else {
                     format!(
                         "从 {} 下载约 {:.1} MiB",
-                        pkg.origin,
+                        self.sources_label(),
                         pkg.bytes as f64 / 1048576.
                     )
                 };
@@ -573,10 +692,40 @@ impl Desk {
                         pkg.version,
                         pkg.required_bytes.div_ceil(1048576)
                     ),
-                    "核对程序文件、发布者和版本后，在独立目录启用。已有版本通过复检时会直接复用。",
+                    if !m.manual && !self.account.connected() {
+                        "仅安装到独立目录。没有已有配置时同步示例账号，示例密钥不能调用模型。"
+                    } else {
+                        "仅安装到独立目录，验证签名与版本。原有配置会保留。"
+                    },
                     "确认安装",
                 )
             }
+            Pending::Switch(job) => {
+                let Some((old, new)) = job
+                    .previous
+                    .and_then(|ch| distribution::package_for(t, ch).ok())
+                    .zip(distribution::package_for(t, job.channel).ok())
+                else {
+                    return home::frame().child("请重新检查当前版本。");
+                };
+                (
+                    "切换已安装版本",
+                    format!("{}   ·   {} → {}", t.title(), old.version, new.version),
+                    "当前程序通过了校验。切换后会保留原副本，已有配置和备份不变。",
+                    "确认切换",
+                )
+            }
+            Pending::Remove(item) => (
+                "移除预览程序",
+                format!(
+                    "{}   ·   {}   ·   {} 个文件",
+                    item.tool().title(),
+                    item.version(),
+                    item.file_count()
+                ),
+                "仅移除当前核对过的预览版本，保留配置、备份和其他版本。原有软件不受影响。",
+                "确认移除",
+            ),
             Pending::Write(item) => {
                 let label = if item.before().has_main {
                     "更新预览配置"
@@ -611,9 +760,10 @@ impl Desk {
             .gap(px(15.))
             .child(heading(label))
             .child(div().child(detail))
-            .when(!matches!(choice, Pending::Install(_)), |d| {
-                d.child(small(profile_file(t, m.international)).text_color(rgb(BLUE)))
-            })
+            .when(
+                matches!(choice, Pending::Write(_) | Pending::Restore(_)),
+                |d| d.child(small(profile_file(t, m.international)).text_color(rgb(BLUE))),
+            )
             .child(small(note))
             .child(rule())
             .child(
@@ -640,6 +790,8 @@ impl Desk {
             Activity::Pick => "等待选择本地文件",
             Activity::Install => stage_label(stage, job.local),
             Activity::Check => "复检程序文件、签名和版本",
+            Activity::RemovePreview => "核对要移除的文件",
+            Activity::Remove => "正在移除已确认的程序",
             Activity::Preview => "读取预览配置",
             Activity::Commit => "正在更新配置和备份",
             Activity::Inspect => "核对预览目录",
@@ -652,8 +804,8 @@ impl Desk {
                 .child(heading(t.title()))
                 .child(badge(if cancelling { "正在取消" } else { caption }, BLUE)),
         );
-        if let Stage::Copying(n) = stage
-            && let Ok(pkg) = distribution::package(t)
+        if let Stage::Copying(n) | Stage::Downloading(_, n) = stage
+            && let Ok(pkg) = distribution::package_for(t, self.manager.channel)
         {
             let fraction = (n as f32 / pkg.bytes as f32).clamp(0., 1.);
             card = card
@@ -677,8 +829,10 @@ impl Desk {
                     pkg.bytes as f64 / 1048576.
                 )));
         }
-        if matches!(job.status, Activity::Install | Activity::Check)
-            && !cancelling
+        if matches!(
+            job.status,
+            Activity::Install | Activity::Check | Activity::RemovePreview
+        ) && !cancelling
             && !matches!(stage, Stage::Activating | Stage::Testing | Stage::Reverting)
         {
             card = card.child(row().child(control(

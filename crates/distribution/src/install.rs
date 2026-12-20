@@ -1,5 +1,9 @@
 //! Synchronous install worker, called only on a background thread. A single
 //! cross-process lock covers activation/verification/rollback in this root.
+use super::{
+    Channel, Order,
+    sources::{BucketAccess, Job, Origin, Plan},
+};
 use super::{Result, Spec, fingerprint, running, slots::Slots, transfer, unpack};
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
@@ -17,6 +21,7 @@ const RECOVERY: &str = "切换后校验失败，原安装和新副本都已保�
 pub enum Stage {
     Preparing,
     Copying(u64),
+    Downloading(Origin, u64),
     Extracting,
     Checking,
     Activating,
@@ -32,18 +37,45 @@ pub enum Completion {
     Checked,
 }
 
+/// Identify the active version by the whole tree without executing it. The
+/// installer verifies again under its own lock just before switching.
+pub fn active_channel(root: &Path, tool: Tool, cancel: &AtomicBool) -> Result<Option<Channel>> {
+    running(cancel)?;
+    let spec = Spec::current(tool)?;
+    let slots = Slots::open(root, &spec)?;
+    let Some(dir) = slots.previous()? else {
+        return Ok(None);
+    };
+    let digest = fingerprint::digest(&dir, cancel)?;
+    for channel in [Channel::Recommended, Channel::Alternate] {
+        if digest == Spec::selected(tool, channel)?.tree {
+            return Ok(Some(channel));
+        }
+    }
+    Ok(None)
+}
+
 /// Recheck the pinned tree, platform signature and actual native version.
 /// Never read any config, inherit the user's PATH, or contact a model service.
 pub fn check(root: &Path, tool: Tool, cancel: &AtomicBool) -> Result<Completion> {
+    check_for(root, tool, Channel::Recommended, cancel)
+}
+
+pub fn check_for(
+    root: &Path,
+    tool: Tool,
+    channel: Channel,
+    cancel: &AtomicBool,
+) -> Result<Completion> {
     running(cancel)?;
-    let spec = Spec::current(tool)?;
+    let spec = Spec::selected(tool, channel)?;
     let slots = Slots::open(root, &spec)?;
     slots.verify_current(&spec, cancel)?;
     Ok(Completion::Checked)
 }
 
 /// Install a signed native bundle in the separate, caller-owned profile only.
-/// Passing no archive explicitly selects the fixed official HTTPS source.
+/// Passing no archive chooses official first and can use an approved backup.
 /// The host supplies fresh policy at dispatch and again before committing.
 pub fn install(
     root: &Path,
@@ -51,9 +83,46 @@ pub fn install(
     archive: Option<&Path>,
     cancel: &AtomicBool,
     policy: impl Fn() -> Policy,
+    progress: impl FnMut(Stage),
+) -> Result<Completion> {
+    install_with(
+        root,
+        tool,
+        Setup {
+            archive,
+            order: Order::OfficialFirst,
+            ..Setup::default()
+        },
+        cancel,
+        policy,
+        progress,
+    )
+}
+
+#[derive(Default)]
+pub struct Setup<'a> {
+    pub archive: Option<&'a Path>,
+    pub channel: Channel,
+    pub order: Order,
+    pub bucket: Option<&'a dyn BucketAccess>,
+    /// The caller has shown both versions and confirmed the change.
+    pub switch_version: bool,
+}
+pub fn install_with(
+    root: &Path,
+    tool: Tool,
+    setup: Setup<'_>,
+    cancel: &AtomicBool,
+    policy: impl Fn() -> Policy,
     mut progress: impl FnMut(Stage),
 ) -> Result<Completion> {
-    let spec = Spec::current(tool)?;
+    let spec = Spec::selected(tool, setup.channel)?;
+    let job = Job {
+        spec: &spec,
+        root,
+        cancel,
+    };
+    let archive = setup.archive;
     running(cancel)?;
     let op = Operation::Install {
         requested: ExactVersion::parse(&spec.version),
@@ -90,30 +159,67 @@ pub fn install(
             Phase::Resolve => {
                 progress(Stage::Preparing);
                 running(cancel)?;
-                if slots.previous()?.is_some() {
+                if let Some(current) = slots.previous()? {
                     progress(Stage::Testing);
                     if slots.verify_current(&spec, cancel).is_ok() {
                         return Ok(Completion::AlreadyInstalled);
+                    }
+                    running(cancel)?;
+                    if !setup.switch_version {
+                        let other = match setup.channel {
+                            Channel::Recommended => Channel::Alternate,
+                            Channel::Alternate => Channel::Recommended,
+                        };
+                        if let Ok(prior) = Spec::selected(tool, other)
+                            && prior.version != spec.version
+                            && fingerprint::digest(&current, cancel)
+                                .is_ok_and(|hash| hash == prior.tree)
+                        {
+                            return Err("预览目录已有另一个已验证版本，请先确认要切换的版本。");
+                        }
                     }
                     running(cancel)?;
                     repair = true;
                 }
                 Event::Resolved {
                     target: spec.version.clone(),
-                    sources: vec![Source::Official],
+                    sources: Plan {
+                        file: archive.is_some(),
+                        order: setup.order,
+                        bucket: setup.bucket.is_some() && policy().allows_bucket(),
+                    }
+                    .prepare(&spec, cancel)?,
                 }
             }
-            Phase::Download(Source::Official) => {
+            Phase::Download(kind) => {
                 running(cancel)?;
+                policy().check(&op).map_err(|_| STOP)?;
                 super::space::preflight(root, &spec)?;
-                progress(Stage::Copying(0));
-                let mut tick = |n| progress(Stage::Copying(n));
-                match transfer::download(archive, root, &spec, cancel, &mut tick) {
+                let result = if archive.is_some() {
+                    progress(Stage::Copying(0));
+                    transfer::download(archive, root, &spec, cancel, &mut |n| {
+                        progress(Stage::Copying(n))
+                    })
+                } else if kind == Source::Bucket {
+                    progress(Stage::Downloading(Origin::Bucket, 0));
+                    job.bucket(
+                        setup.bucket.ok_or(STOP)?,
+                        || policy().allows_bucket(),
+                        &mut |n| progress(Stage::Downloading(Origin::Bucket, n)),
+                    )
+                } else {
+                    job.online(kind, |origin, n| progress(Stage::Downloading(origin, n)))
+                };
+                match result {
                     Ok(file) => {
                         package = Some(file);
                         Event::Downloaded
                     }
                     Err(error) => {
+                        running(cancel)?;
+                        if archive.is_some() || error == transfer::SAVE {
+                            return Err(error);
+                        }
                         cause = error;
                         Event::Failed(Failure::Network)
                     }

@@ -19,6 +19,7 @@ use xingmang_billing_core::{
 };
 
 mod dashboard;
+pub(crate) use dashboard::unit;
 #[cfg(any(test, feature = "sample"))]
 mod practice;
 #[cfg(any(test, feature = "sample"))]

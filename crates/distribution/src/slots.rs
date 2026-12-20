@@ -6,6 +6,8 @@ use std::sync::atomic::AtomicBool;
 use tempfile::TempDir;
 use xingmang_storage::tools::{self, Lock};
 
+pub(crate) mod remove;
+
 const PREFIX: &str = "version-";
 const NONE: &[u8] = b"disabled\n";
 const BUSY: &str = "工具记录已被其他程序修改，请重新检查。";

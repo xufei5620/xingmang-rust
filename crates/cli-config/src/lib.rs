@@ -3,10 +3,17 @@
 #![forbid(unsafe_code)]
 
 mod agy;
+pub mod auto_apply;
 mod claude;
+mod claude_desktop;
 mod codex;
 mod grok;
+pub mod groups;
+pub mod key_options;
+pub mod managed;
 pub mod model_choices;
+pub mod post_install;
+pub mod project;
 mod workbuddy;
 
 use std::path::Path;
@@ -43,9 +50,10 @@ pub fn endpoint(tool: Tool, realm: Realm, line: Line) -> Result<&'static str> {
         ),
     };
     match tool {
-        Tool::Claude | Tool::AntigravityCli | Tool::AntigravityDesktop => Ok(root),
+        Tool::Claude | Tool::ClaudeDesktop | Tool::AntigravityCli | Tool::AntigravityDesktop => {
+            Ok(root)
+        }
         Tool::Codex | Tool::CodexDesktop | Tool::Grok | Tool::WorkBuddy => Ok(v1),
-        _ => Err(UNSUPPORTED),
     }
 }
 
@@ -82,6 +90,7 @@ fn store(base: &Path, target: impl Into<Destination>) -> Result<ConfigStore> {
     let target = target.into();
     let kind = match target.tool {
         Tool::Claude => Profile::Claude,
+        Tool::ClaudeDesktop => Profile::ClaudeDesktop,
         Tool::Codex => Profile::Codex,
         Tool::Grok => Profile::Grok,
         Tool::AntigravityCli => Profile::Antigravity,
@@ -121,21 +130,55 @@ fn clean(value: Option<&str>) -> Option<&str> {
 pub struct Prepared {
     store: ConfigStore,
     expected: Snapshot,
-    main: Zeroizing<String>,
-    auth: Option<Zeroizing<String>>,
+    files: PreparedFiles,
     model_label: String,
+}
+
+enum PreparedFiles {
+    Settings {
+        main: Zeroizing<String>,
+        auth: Option<Zeroizing<String>>,
+    },
+    ClaudeDesktop(claude_desktop::Preview),
+}
+
+impl PreparedFiles {
+    fn matches(&self, snapshot: &Snapshot) -> bool {
+        match self {
+            Self::Settings { main, auth } => {
+                snapshot.main() == Some(main.as_str())
+                    && snapshot.auth() == auth.as_ref().map(|s| s.as_str())
+            }
+            Self::ClaudeDesktop(files) => files.matches(snapshot),
+        }
+    }
+
+    fn commit(&self, store: &ConfigStore, expected: &Snapshot) -> Result<()> {
+        match self {
+            Self::Settings { main, auth } => {
+                store.commit(expected, main, auth.as_ref().map(|s| s.as_str()))
+            }
+            Self::ClaudeDesktop(files) => store.commit_desktop(
+                expected,
+                &files.desktop,
+                &files.developer,
+                &files.metadata,
+                &files.gateway,
+                &files.owner,
+            ),
+        }
+    }
 }
 
 /// Bundled planning fallback. It never claims that an account can use the
 /// model. A successful model-list check takes precedence over these names.
 pub fn default_model(tool: Tool) -> Result<&'static str> {
     match tool {
-        Tool::Claude => Ok("claude-opus-5-5"),
+        Tool::Claude | Tool::ClaudeDesktop => Ok("claude-opus-5-5"),
         Tool::Codex | Tool::CodexDesktop => Ok("gpt-6.3-astra"),
         Tool::WorkBuddy => Ok("gpt-5.2"),
         Tool::AntigravityCli | Tool::AntigravityDesktop => Ok("gemini-4-neon"),
         Tool::Grok => Ok("grok-4.6"),
-        _ => Err(UNSUPPORTED),
     }
 }
 
@@ -227,7 +270,11 @@ pub fn prepare(
     let store = store(base, target)?;
     let expected = store.snapshot()?;
     let original = clean(expected.main());
-    let old = previous_model(tool, original)?;
+    let old = if tool == Tool::ClaudeDesktop {
+        claude_desktop::previous_model(expected.gateway())?
+    } else {
+        previous_model(tool, original)?
+    };
     let selected = model.or(old.as_deref()).unwrap_or(default_model(tool)?);
     if !model_choices::valid_id(selected) || selected.contains(key.as_str()) {
         return Err("模型标识不符合要求，留空可沿用默认设置。");
@@ -237,38 +284,44 @@ pub fn prepare(
         key: &key,
         model: Some(selected),
     };
-    let (main, auth) = match tool {
+    let files = match tool {
         Tool::Claude => {
             let main = Zeroizing::new(claude::render(original, &relay)?);
             if !claude::verify(&main, &relay) {
                 return Err("Claude Code 配置复查失败。");
             }
-            (main, None)
+            PreparedFiles::Settings { main, auth: None }
         }
+        Tool::ClaudeDesktop => PreparedFiles::ClaudeDesktop(claude_desktop::prepare_isolated(
+            &store, &expected, &relay,
+        )?),
         Tool::Codex => {
             let (main, auth) = codex::render(original, clean(expected.auth()), &relay)?;
-            (Zeroizing::new(main), Some(Zeroizing::new(auth)))
+            PreparedFiles::Settings {
+                main: Zeroizing::new(main),
+                auth: Some(Zeroizing::new(auth)),
+            }
         }
         Tool::Grok => {
             let main = Zeroizing::new(grok::render(original, &relay)?);
             if !grok::verify(&main, &relay) {
                 return Err("Grok CLI 配置复查失败。");
             }
-            (main, None)
+            PreparedFiles::Settings { main, auth: None }
         }
         Tool::AntigravityCli => {
             let main = Zeroizing::new(agy::render(original, &relay)?);
             if !agy::verify(&main, &relay) {
                 return Err("Antigravity 配置复查失败。");
             }
-            (main, None)
+            PreparedFiles::Settings { main, auth: None }
         }
         Tool::WorkBuddy => {
             let main = Zeroizing::new(workbuddy::render(original, &relay)?);
             if !workbuddy::verify(&main, &relay) {
                 return Err("WorkBuddy 配置复查失败。");
             }
-            (main, None)
+            PreparedFiles::Settings { main, auth: None }
         }
         _ => return Err(UNSUPPORTED),
     };
@@ -282,8 +335,7 @@ pub fn prepare(
     Ok(Prepared {
         store,
         expected,
-        main,
-        auth,
+        files,
         model_label,
     })
 }
@@ -298,8 +350,7 @@ impl Prepared {
     }
 
     pub fn unchanged(&self) -> bool {
-        self.expected.main() == Some(self.main.as_str())
-            && self.expected.auth() == self.auth.as_ref().map(|s| s.as_str())
+        self.files.matches(&self.expected)
     }
 
     pub fn apply(self) -> Result<Summary> {
@@ -309,12 +360,11 @@ impl Prepared {
             }
             return Ok(self.before());
         }
-        let auth = self.auth.as_ref().map(|s| s.as_str());
-        self.store.commit(&self.expected, &self.main, auth)?;
+        self.files.commit(&self.store, &self.expected)?;
         let actual = self.store.snapshot().map_err(|_| MISMATCH)?;
-        // The replacement was parsed and checked above. An exact reread also
-        // catches any concurrent changes to unrelated fields or to auth.json.
-        if actual.main() != Some(self.main.as_str()) || actual.auth() != auth {
+        // Compare the complete file set, including non-credential settings and
+        // the Desktop library pointer and ownership marker.
+        if !self.files.matches(&actual) {
             return Err(MISMATCH);
         }
         Ok(Summary::from(&actual))
@@ -347,11 +397,196 @@ mod tests {
     use super::*;
     use std::fs;
     use tempfile::tempdir;
+    use xingmang_storage::profile_tx::CLAUDE_DESKTOP_ID;
 
     const FIRST: &str = "synthetic-first";
     const SECOND: &str = "synthetic-next";
     fn edit(base: &Path, tool: Tool, key: &str) -> Prepared {
         prepare(base, tool, Realm::Xingmang, Line::Direct, key, None).unwrap()
+    }
+
+    fn desktop_files(snapshot: &Snapshot) -> [Option<&str>; 5] {
+        [
+            snapshot.desktop(),
+            snapshot.developer(),
+            snapshot.metadata(),
+            snapshot.gateway(),
+            snapshot.owner(),
+        ]
+    }
+
+    #[test]
+    fn desktop_preview_and_restore_do_not_touch_claude_code() {
+        let tmp = tempdir().unwrap();
+        let base = tmp.path();
+        let tool = Tool::ClaudeDesktop;
+        let profile = store(base, tool).unwrap();
+        let cli = store(base, Tool::Claude).unwrap();
+        edit(base, Tool::Claude, SECOND).apply().unwrap();
+        let cli_before = cli.snapshot().unwrap();
+        assert!(prepare_restore(base, tool).is_err());
+        for model in ["gpt-6", "claude-synthetic-first"] {
+            assert!(
+                prepare(
+                    base,
+                    tool,
+                    Realm::Xingmang,
+                    Line::Primary,
+                    FIRST,
+                    Some(model)
+                )
+                .is_err()
+            );
+        }
+        let pending = edit(base, tool, FIRST);
+        assert_eq!(pending.model_label(), "claude-opus-5-5");
+        assert_eq!(pending.before(), Summary::default());
+        assert_eq!(inspect(base, tool).unwrap(), Summary::default());
+        assert!(!base.join("profiles/claude-desktop").exists());
+        let saved = pending.apply().unwrap();
+        assert!(saved.has_main && saved.has_auth && saved.has_backup);
+        assert_eq!(inspect(base, tool).unwrap(), saved);
+        let first = profile.snapshot().unwrap();
+        let [desktop, developer, metadata, gateway, owner] =
+            desktop_files(&first).map(Option::unwrap);
+        for text in [desktop, developer, metadata, owner] {
+            assert!(!text.contains(FIRST));
+        }
+        assert_eq!(claude::parse_json(desktop).unwrap()["deploymentMode"], "3p");
+        assert_eq!(
+            claude::parse_json(developer).unwrap()["allowDevTools"],
+            true
+        );
+        assert_eq!(
+            claude::parse_json(metadata).unwrap()["appliedId"],
+            CLAUDE_DESKTOP_ID
+        );
+        let marker = claude::parse_json(owner).unwrap();
+        assert_eq!(marker["id"], CLAUDE_DESKTOP_ID);
+        assert_eq!(
+            marker["profileDirectory"].as_str(),
+            profile.desktop_directory().unwrap().to_str()
+        );
+        let config = claude::parse_json(gateway).unwrap();
+        assert_eq!(config["inferenceGatewayApiKey"], FIRST);
+        assert_eq!(
+            config["inferenceGatewayBaseUrl"],
+            "https://xm-direct.solov.cc"
+        );
+        let no_change = edit(base, tool, FIRST);
+        assert!(no_change.unchanged());
+        assert_eq!(no_change.apply().unwrap(), saved);
+        assert!(profile.snapshot().unwrap() == first);
+        let undone = prepare_restore(base, tool).unwrap().apply().unwrap();
+        assert!(!undone.has_main && !undone.has_auth && undone.has_backup);
+        assert!(desktop_files(&profile.snapshot().unwrap()) == [None; 5]);
+        prepare_restore(base, tool).unwrap().apply().unwrap();
+        assert!(desktop_files(&profile.snapshot().unwrap()) == desktop_files(&first));
+        assert!(cli.snapshot().unwrap() == cli_before);
+    }
+
+    #[test]
+    fn desktop_gateway_only_edits_keep_the_model_and_can_be_undone() {
+        let tmp = tempdir().unwrap();
+        let base = tmp.path();
+        let tool = Tool::ClaudeDesktop;
+        let profile = store(base, tool).unwrap();
+        let model = "claude-sonnet-test";
+        let pending = prepare(
+            base,
+            tool,
+            Realm::Xingmang,
+            Line::Direct,
+            FIRST,
+            Some(model),
+        )
+        .unwrap();
+        assert_eq!(pending.model_label(), model);
+        pending.apply().unwrap();
+        let first = profile.snapshot().unwrap();
+        let rotation = edit(base, tool, SECOND);
+        assert_eq!(rotation.model_label(), "沿用原型号");
+        assert!(!rotation.unchanged());
+        rotation.apply().unwrap();
+        let second = profile.snapshot().unwrap();
+        assert!(second.main() == first.main() && second.auth() == first.auth());
+        assert!(second.gateway().unwrap().contains(SECOND));
+        assert!(!second.gateway().unwrap().contains(FIRST));
+        let change = prepare(base, tool, Realm::Legacy, Line::Primary, SECOND, None).unwrap();
+        assert!(!change.unchanged());
+        change.apply().unwrap();
+        let current = profile.snapshot().unwrap();
+        let config = claude::parse_json(current.gateway().unwrap()).unwrap();
+        assert_eq!(config["inferenceGatewayBaseUrl"], "https://api.solov.cc");
+        assert_eq!(config["inferenceModels"], serde_json::json!([model]));
+        prepare_restore(base, tool).unwrap().apply().unwrap();
+        assert!(desktop_files(&profile.snapshot().unwrap()) == desktop_files(&second));
+    }
+
+    #[test]
+    fn each_desktop_file_invalidates_stale_saves_noops_and_restores() {
+        let tmp = tempdir().unwrap();
+        let base = tmp.path();
+        let tool = Tool::ClaudeDesktop;
+        let profile = store(base, tool).unwrap();
+        edit(base, tool, FIRST).apply().unwrap();
+        let dir = profile.desktop_directory().unwrap();
+        for path in [
+            dir.join("claude_desktop_config.json"),
+            dir.join("developer_settings.json"),
+            dir.join("configLibrary/_meta.json"),
+            dir.join("configLibrary")
+                .join(format!("{CLAUDE_DESKTOP_ID}.json")),
+            base.join("profiles/claude-desktop/.owner.json"),
+        ] {
+            let same = edit(base, tool, FIRST);
+            assert!(same.unchanged());
+            let update = edit(base, tool, SECOND);
+            let restore = prepare_restore(base, tool).unwrap();
+            let text = fs::read_to_string(&path).unwrap();
+            fs::write(&path, format!("{text} ")).unwrap();
+            let changed = profile.snapshot().unwrap();
+            assert!(same.apply().is_err());
+            assert!(update.apply().is_err());
+            assert!(restore.apply().is_err());
+            assert!(profile.snapshot().unwrap() == changed);
+            assert!(!edit(base, tool, FIRST).unchanged());
+            fs::write(&path, text).unwrap();
+        }
+    }
+
+    #[test]
+    fn copied_desktop_ownership_is_rejected_without_echoing_secrets() {
+        let source = tempdir().unwrap();
+        let target = tempdir().unwrap();
+        let tool = Tool::ClaudeDesktop;
+        edit(source.path(), tool, FIRST).apply().unwrap();
+        let original = store(source.path(), tool).unwrap().snapshot().unwrap();
+        let [desktop, developer, metadata, gateway, owner] =
+            desktop_files(&original).map(Option::unwrap);
+        let profile = store(target.path(), tool).unwrap();
+        profile
+            .commit_desktop(
+                &profile.snapshot().unwrap(),
+                desktop,
+                developer,
+                metadata,
+                gateway,
+                owner,
+            )
+            .unwrap();
+        let copied = profile.snapshot().unwrap();
+        let result = prepare(
+            target.path(),
+            tool,
+            Realm::Legacy,
+            Line::Direct,
+            SECOND,
+            None,
+        );
+        let message = result.err().unwrap();
+        assert!(message.contains("归属") && !message.contains(FIRST) && !message.contains(SECOND));
+        assert!(profile.snapshot().unwrap() == copied);
     }
 
     #[test]
@@ -382,8 +617,14 @@ mod tests {
     fn every_supported_target_has_the_right_suffix_and_realm() {
         for (realm, domain) in [(Realm::Xingmang, "xm"), (Realm::Legacy, "api")] {
             for (line, suffix) in [(Line::Direct, "-direct"), (Line::Primary, "")] {
-                for tool in TOOLS {
-                    let ending = if tool == Tool::Claude { "" } else { "/v1" };
+                for tool in xingmang_tool_planner::TOOLS {
+                    let ending = match tool {
+                        Tool::Claude
+                        | Tool::ClaudeDesktop
+                        | Tool::AntigravityCli
+                        | Tool::AntigravityDesktop => "",
+                        Tool::Codex | Tool::CodexDesktop | Tool::Grok | Tool::WorkBuddy => "/v1",
+                    };
                     assert_eq!(
                         endpoint(tool, realm, line).unwrap(),
                         format!("https://{domain}{suffix}.solov.cc{ending}")
@@ -391,7 +632,10 @@ mod tests {
                 }
             }
         }
-        assert!(endpoint(Tool::ClaudeDesktop, Realm::Legacy, Line::Direct).is_err());
+        assert_eq!(
+            default_model(Tool::ClaudeDesktop),
+            default_model(Tool::Claude)
+        );
     }
 
     #[test]

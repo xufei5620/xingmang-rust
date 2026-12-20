@@ -8788,6 +8788,7 @@ dependencies = [
  "time",
  "xingmang-account-core",
  "xingmang-billing-core",
+ "xingmang-install-core",
  "xingmang-route-policy",
  "zeroize",
 ]
@@ -8867,6 +8868,7 @@ dependencies = [
  "base64 0.22.1",
  "brotli",
  "flate2",
+ "jiff 0.2.46",
  "reqwest",
  "serde",
  "serde_json",

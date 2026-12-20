@@ -12,7 +12,9 @@ pub(super) fn required(spec: &Spec) -> u64 {
     // The expanded sizes include manifests and every companion file,
     // even when the extractor only uses a subset of the archive.
     let expanded = match spec.tool {
+        Tool::Claude if spec.version == "2.1.347" => 315_127_001,
         Tool::Claude => 326_469_337,
+        Tool::Codex if spec.version == "0.177.4" => 492_126_847,
         Tool::Codex => 508_839_543,
         _ => spec.bytes,
     };
