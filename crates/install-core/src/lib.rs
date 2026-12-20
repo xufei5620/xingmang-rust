@@ -8,6 +8,7 @@ mod policy;
 mod progress;
 mod queue;
 mod transaction;
+pub mod version_history;
 
 pub use policy::{Block, Eligibility, ExactVersion, Node, Policy};
 pub use progress::{Progress, SAMPLE_MS};

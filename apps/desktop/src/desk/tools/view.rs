@@ -60,7 +60,7 @@ fn card_header(icon: I, title: &'static str, label: &'static str) -> Div {
 fn stage_label(stage: Stage, local: bool) -> &'static str {
     match stage {
         Stage::Preparing => "准备安装",
-        Stage::Downloading(origin, _) => origin.label(),
+        Stage::Downloading(..) => "正在下载安装包",
         Stage::Copying(_) if local => "正在读取本地安装包",
         Stage::Copying(_) => "正在从官方源下载",
         Stage::NodeRuntime => "正在准备独立 Node.js 环境",
@@ -83,6 +83,11 @@ impl Desk {
         let m = &self.manager;
         let t = m.tool;
         let locked = m.busy() || m.confirming();
+        if let Some(choice @ (Pending::Location(_) | Pending::Starter(_))) = &m.pending {
+            return stack()
+                .gap(px(12.))
+                .child(self.tool_confirmation(choice, cx));
+        }
         let tiles = TOOLS_MANAGED
             .iter()
             .copied()
@@ -307,37 +312,24 @@ impl Desk {
     }
 
     fn linked_desktop(&self, cx: &Context<Self>) -> Option<Div> {
-        let (note, shared) = match self.manager.tool {
-            Tool::ClaudeDesktop => (
-                "使用独立网关、开发者设置、配置索引和归属记录。这里的更改不会写入正在使用的客户端。",
-                Some(Tool::Claude),
-            ),
-            Tool::WorkBuddy => (
-                "原版已停用 WorkBuddy 代装。这里可以分别练习配置国内版和海外版。两版都使用 Chat Completions。",
-                None,
-            ),
-            Tool::CodexDesktop => (
-                "与 Codex CLI 共用配置和备份。在这里保存不会安装桌面程序。",
-                Some(Tool::Codex),
-            ),
-            Tool::AntigravityDesktop => (
-                "桌面端与命令行使用同一份网关配置。此处只改预览区，不会安装桌面端。",
-                Some(Tool::AntigravityCli),
-            ),
-            _ => return None,
-        };
+        let tool = self.manager.tool;
+        if let Some(plan) = desktop::current(tool) {
+            let info = self
+                .manager
+                .desktop_version
+                .as_ref()
+                .filter(|(t, _)| *t == tool)
+                .map(|(_, info)| info);
+            return Some(desktop_card::render(tool, &plan, info, cx));
+        }
+        if tool != Tool::WorkBuddy {
+            return None;
+        }
         let mut card = home::frame()
             .child(card_header(I::Monitor, "桌面配置", "仅配置"))
-            .child(heading(self.manager.tool.title()))
-            .child(small(note));
-        if let Some(t) = shared {
-            card = card.child(row().child(control(
-                go("related-cli", Target::Manage(t), cx),
-                I::ArrowRight,
-                "查看命令行工具",
-                false,
-            )));
-        } else {
+            .child(heading(tool.title()))
+            .child(small("可分别配置 WorkBuddy 国内版和海外版。两版都使用 Chat Completions，需自行安装客户端。"));
+        {
             let edition = [("国内版", false), ("海外版", true)];
             card = card.child(row().gap(px(10.)).children(edition.map(|(title, intl)| {
                 let active = self.manager.international == intl;
@@ -986,6 +978,8 @@ impl Desk {
         let t = m.tool;
         let (label, detail, note, button) = match choice {
             Pending::Source => return source_menu::render(t, m.mode, self.account.connected(), cx),
+            Pending::Location(query) => return location::render(t, query.probe(), cx),
+            Pending::Starter(starter) => return location::confirm(t, starter.uses_documents(), cx),
             Pending::Launch(review) => return review.render(t, cx),
             Pending::Answer(result) => return launch::answer(t, result, cx),
             Pending::Notes(form) => return form.render(cx),
@@ -1195,6 +1189,7 @@ impl Desk {
     fn tool_progress(&self, job: &Active, cx: &Context<Self>) -> Div {
         let stage = job.progress.lock().map(|s| *s).unwrap_or(Stage::Preparing);
         let caption = match job.status {
+            Activity::DesktopVersion => "正在查询厂商公布的版本",
             Activity::Query => "核对密钥和可用型号",
             Activity::Pick => "等待选择文件或项目",
             Activity::Launch => {
@@ -1210,6 +1205,8 @@ impl Desk {
             Activity::Check => "复检程序文件、签名和版本",
             Activity::RemovePreview => "核对要移除的文件",
             Activity::Remove => "正在移除已确认的程序",
+            Activity::Project => "核对工具、账号和项目范围",
+            Activity::CreateProject => "正在新建项目文件夹",
             Activity::Preview => "读取预览配置",
             Activity::Commit => "正在更新配置和备份",
             Activity::Inspect => "核对预览目录",
@@ -1222,34 +1219,17 @@ impl Desk {
                 .child(heading(t.title()))
                 .child(badge(if cancelling { "正在取消" } else { caption }, BLUE)),
         );
-        if let Stage::Copying(n) | Stage::Downloading(_, n) = stage
-            && let Ok(pkg) = distribution::package_for(t, self.manager.channel)
-        {
-            let fraction = (n as f32 / pkg.bytes as f32).clamp(0., 1.);
-            card = card
-                .child(
-                    div()
-                        .w_full()
-                        .h(px(6.))
-                        .rounded(px(3.))
-                        .bg(rgb(ROLL))
-                        .child(
-                            div()
-                                .h_full()
-                                .rounded(px(3.))
-                                .bg(rgb(MINT))
-                                .w(relative(fraction)),
-                        ),
-                )
-                .child(small(format!(
-                    "{:.1} / {:.1} MiB",
-                    n as f64 / 1048576.,
-                    pkg.bytes as f64 / 1048576.
-                )));
+        if job.status == Activity::Install {
+            let total = distribution::package_for(t, self.manager.channel)
+                .ok()
+                .map(|p| p.bytes);
+            card = card.child(progress::render(stage, job.local, total, cancelling));
         }
         if matches!(
             job.status,
-            Activity::Query
+            Activity::DesktopVersion
+                | Activity::Query
+                | Activity::Project
                 | Activity::Launch
                 | Activity::Install
                 | Activity::Check

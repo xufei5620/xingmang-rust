@@ -144,6 +144,47 @@ async fn body(mut response: reqwest::Response, max: usize) -> Result<Vec<u8>> {
     Ok(data)
 }
 
+/// Query manufacturer version metadata only. Construct the request here so
+/// that callers cannot turn a manifest lookup into an arbitrary package fetch.
+pub fn desktop_release(
+    target: crate::desktop_sources::Target,
+    os_version: Option<&str>,
+    request_id: Option<&str>,
+    cancel: &AtomicBool,
+) -> Result<crate::desktop_sources::Release> {
+    let mut req = target.official(os_version, request_id)?;
+    if req.kind != crate::desktop_sources::Resource::Manifest {
+        return Err("厂商未提供可单独查询的版本清单。");
+    }
+    let budget = Duration::from_secs(req.timeout_secs);
+    let max = usize::try_from(req.max_bytes).map_err(|_| OFFLINE)?;
+    run(cancel, async {
+        let reply = tokio::time::timeout(budget, async {
+            loop {
+                let response = get(req.url(), budget, "*/*").await?;
+                let mut locations = response.headers().get_all(reqwest::header::LOCATION).iter();
+                let location = locations
+                    .next()
+                    .map(|v| v.to_str().map_err(|_| NO_TRUST))
+                    .transpose()?;
+                if locations.next().is_some() {
+                    return Err(NO_TRUST);
+                }
+                if !req.response(
+                    response.status().as_u16(),
+                    Some(response.url().as_str()),
+                    location,
+                )? {
+                    return body(response, max).await;
+                }
+            }
+        })
+        .await
+        .map_err(|_| OFFLINE)??;
+        target.parse_official(&reply, os_version)
+    })
+}
+
 pub(super) async fn metadata(
     raw: &str,
     max: usize,

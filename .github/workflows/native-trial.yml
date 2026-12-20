@@ -25,3 +25,6 @@ jobs:
           persist-credentials: false
       - name: Install and check native CLIs using disposable homes and loopback fixtures
         run: cargo run --release --locked -p xingmang-cli-trial -- --native-downloads
+      - name: Check manufacturer version metadata without downloading desktop installers
+        if: ${{ !cancelled() && runner.os != 'Linux' }}
+        run: cargo run --release --locked -p xingmang-desktop-install --example desktop_versions

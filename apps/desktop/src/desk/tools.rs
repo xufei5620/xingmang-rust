@@ -1,8 +1,11 @@
 //! Isolated native CLI preview. All file and network work is explicit.
+mod desktop_card;
 mod install;
 mod instructions;
 mod launch;
+mod location;
 mod picker;
+mod progress;
 #[cfg(feature = "ui-tests")]
 pub(super) mod proof;
 mod source_menu;
@@ -19,6 +22,7 @@ use std::{
 };
 use xingmang_account_core::Realm;
 use xingmang_cli_config::{self as profiles, Summary};
+use xingmang_desktop_install::preview as desktop;
 use xingmang_distribution::{self as distribution, Channel, Completion, Order, Stage};
 use xingmang_install_core::{Eligibility, Policy};
 use xingmang_route_policy::Line;
@@ -106,6 +110,8 @@ fn default_path() -> Option<PathBuf> {
 
 enum Pending {
     Source,
+    Location(Box<launch::Query>),
+    Starter(Box<launch::Starter>),
     Launch(Box<launch::Review>),
     Answer(xingmang_cli_trial::Receipt),
     Notes(Box<instructions::Form>),
@@ -123,7 +129,10 @@ enum Pending {
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Activity {
+    DesktopVersion,
     Launch,
+    Project,
+    CreateProject,
     Query,
     Pick,
     Remove,
@@ -210,6 +219,7 @@ pub(super) struct Manager {
     finished: Vec<(Tool, Completion)>,
     sessions: Vec<(Tool, distribution::launch::Session)>,
     summary: Option<Summary>,
+    desktop_version: Option<(Tool, desktop::Info)>,
     active: Option<Active>,
     pending: Option<Pending>,
     status: Option<(&'static str, bool)>,
@@ -232,6 +242,7 @@ impl Manager {
             finished: Vec::new(),
             sessions: Vec::new(),
             summary: None,
+            desktop_version: None,
             active: None,
             pending: None,
             status: None,
@@ -257,9 +268,13 @@ impl Manager {
     pub(super) fn leave(&mut self, w: &mut Window, cx: &mut Context<Desk>) {
         self.fields = Fields::new(w, cx);
         self.mode = ProfileMode::Account;
+        self.desktop_version = None;
         self.pending = None;
         if let Some(job) = self.active.as_ref()
-            && job.status == Activity::Query
+            && matches!(
+                job.status,
+                Activity::DesktopVersion | Activity::Query | Activity::Preview | Activity::Project
+            )
         {
             job.cancel.store(true, Ordering::Release);
         }
@@ -267,6 +282,8 @@ impl Manager {
             self.active.as_ref().map(|a| a.status),
             Some(
                 Activity::Query
+                    | Activity::DesktopVersion
+                    | Activity::Project
                     | Activity::Preview
                     | Activity::Pick
                     | Activity::Inspect
@@ -295,6 +312,9 @@ impl Manager {
 }
 
 enum Work {
+    DesktopVersion,
+    PrepareStarter(Box<launch::Query>),
+    ConfirmStarter(Box<launch::Starter>),
     ReviewLaunch(Box<launch::Query>),
     Launch(Box<launch::Review>),
     PlatformCheck(xingmang_account_service::Client, Zeroizing<String>, bool),
@@ -328,6 +348,7 @@ enum Work {
 }
 
 enum Receipt {
+    Version(Tool, desktop::Info),
     Running(distribution::launch::Session),
     Verified(&'static str),
     EditNotes(Box<profiles::instructions::Editor>),
@@ -341,8 +362,10 @@ enum Receipt {
 impl Work {
     fn activity(&self) -> Activity {
         match self {
-            Work::ReviewLaunch(_) => Activity::Preview,
+            Work::ReviewLaunch(_) | Work::PrepareStarter(_) => Activity::Project,
+            Work::ConfirmStarter(_) => Activity::CreateProject,
             Work::Launch(_) => Activity::Launch,
+            Work::DesktopVersion => Activity::DesktopVersion,
             Work::OpenNotes | Work::ReviewNotes(..) | Work::PreviewOfficial => Activity::Preview,
             Work::SaveNotes(..) => Activity::Commit,
             Work::Return(..) => Activity::Commit,
@@ -376,7 +399,16 @@ impl Work {
                 "预览区还没有配置文件。",
             ));
         }
-        if !matches!(self, Work::PlatformCheck(..)) {
+        if matches!(
+            self,
+            Work::ReviewLaunch(_)
+                | Work::PrepareStarter(_)
+                | Work::ConfirmStarter(_)
+                | Work::Launch(_)
+        ) {
+            xingmang_storage::tools::check_directory(root)
+                .map_err(|_| "请先在独立预览区安装工具。")?;
+        } else if !matches!(self, Work::DesktopVersion | Work::PlatformCheck(..)) {
             xingmang_storage::tools::ensure_private(root)?;
         }
         let profile = if tool == Tool::WorkBuddy && international {
@@ -385,6 +417,12 @@ impl Work {
             tool.into()
         };
         match self {
+            Work::DesktopVersion => {
+                if cfg!(feature = "ui-tests") {
+                    return Err("界面测试不查询厂商服务。");
+                }
+                desktop::query(tool, stop).map(|info| Receipt::Version(tool, info))
+            }
             Work::PlatformCheck(client, key, online) => {
                 if !matches!(tool, Tool::Codex | Tool::CodexDesktop) {
                     return Err("仅支持 Codex 工具。");
@@ -439,6 +477,8 @@ impl Work {
                     "已恢复接入前的来源或默认设置。请重开工具，按需要完成官方登录。",
                 )
             }),
+            Work::PrepareStarter(item) => item.prepare_starter(root, tool, stop),
+            Work::ConfirmStarter(item) => item.create(root, tool, stop),
             Work::ReviewLaunch(item) => item.review(root, tool, stop),
             Work::Launch(item) => item.run(root, tool, stop),
             Work::Query(q) => q.run(root, tool, stop),
@@ -507,6 +547,21 @@ impl Work {
 }
 
 impl Desk {
+    fn query_desktop_version(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let m = &mut self.manager;
+        if m.busy()
+            || m.confirming()
+            || m.composing(cx)
+            || self.nav.page() != Page::Manage
+            || !self.tools.contains(&m.tool)
+            || !desktop::current(m.tool).is_some_and(|p| p.can_query)
+        {
+            return;
+        }
+        m.desktop_version = None;
+        self.work_on_tool(Work::DesktopVersion, w, cx);
+    }
+
     pub(super) fn choose_manager_tool(
         &mut self,
         tool: Tool,
@@ -568,6 +623,16 @@ impl Desk {
                 self.wait_terminal(tool, session, w, cx);
                 cx.notify();
                 return;
+            }
+            Ok(Receipt::Version(tool, info)) => {
+                if tool == m.tool
+                    && job.status == Activity::DesktopVersion
+                    && !job.cancel.load(Ordering::Acquire)
+                {
+                    m.desktop_version = Some((tool, info));
+                } else {
+                    m.mark("已取消查询。", false);
+                }
             }
             Ok(Receipt::Verified(result)) => m.mark(result, false),
             Ok(Receipt::EditNotes(editor)) => {
@@ -867,8 +932,9 @@ impl Desk {
             return;
         };
         let job = match choice {
-            Pending::Source => {
-                self.manager.pending = Some(Pending::Source);
+            Pending::Starter(item) => Work::ConfirmStarter(item),
+            item @ (Pending::Source | Pending::Location(_)) => {
+                self.manager.pending = Some(item);
                 return;
             }
             Pending::Notes(mut f) => match f.submit(cx) {

@@ -16,6 +16,7 @@ xingmang-cli-trial = {path = "../../tools/cli-trial"}
 tempfile = { workspace = true, optional = true }
 xingmang-cli-config.workspace = true
 xingmang-distribution.workspace = true
+xingmang-desktop-install.workspace = true
 xingmang-install-core.workspace = true
 xingmang-account-core.workspace = true
 xingmang-billing-core.workspace = true

@@ -34,7 +34,8 @@ jobs:
           -p xingmang-storage -p xingmang-tool-planner
           -p xingmang-media -p xingmang-parity -p xingmang-flow
           -p xingmang-account-core -p xingmang-account-service -p xingmang-route-policy
-          -p xingmang-records -p xingmang-install-core -p xingmang-cli-config -p xingmang-distribution -p xingmang-billing-core -p xingmang-cli-trial
+          -p xingmang-records -p xingmang-install-core -p xingmang-cli-config -p xingmang-distribution
+          -p xingmang-desktop-install -p xingmang-billing-core -p xingmang-cli-trial
 
   windows:
     runs-on: windows-2025
@@ -63,7 +64,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - run: cargo test --locked -p xingmang-tool-planner
+      - run: cargo test --locked -p xingmang-tool-planner -p xingmang-desktop-install
       - name: Verify the Metal toolchain
         run: |
           if ! xcrun -sdk macosx metal --version; then

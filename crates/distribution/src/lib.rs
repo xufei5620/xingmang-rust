@@ -47,6 +47,7 @@ pub mod tickets;
 mod transfer;
 pub use regions::Order;
 pub use sources::{BucketAccess, Origin};
+pub use transfer::desktop_release;
 mod trial;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};

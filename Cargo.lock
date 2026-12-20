@@ -8932,6 +8932,7 @@ dependencies = [
  "xingmang-canvas-ui",
  "xingmang-cli-config",
  "xingmang-cli-trial",
+ "xingmang-desktop-install",
  "xingmang-distribution",
  "xingmang-flow",
  "xingmang-install-core",
@@ -8942,6 +8943,22 @@ dependencies = [
  "xingmang-storage",
  "xingmang-tool-planner",
  "zeroize",
+]
+
+[[package]]
+name = "xingmang-desktop-install"
+version = "0.1.0-dev.1"
+dependencies = [
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "uuid",
+ "xingmang-account-core",
+ "xingmang-cli-config",
+ "xingmang-distribution",
+ "xingmang-install-core",
+ "xingmang-storage",
+ "xingmang-tool-planner",
 ]
 
 [[package]]
@@ -8978,6 +8995,7 @@ dependencies = [
 name = "xingmang-install-core"
 version = "0.1.0-dev.1"
 dependencies = [
+ "serde_json",
  "xingmang-tool-planner",
 ]
 

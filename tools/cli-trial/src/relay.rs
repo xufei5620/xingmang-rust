@@ -32,12 +32,16 @@ pub(super) struct Counts {
     pub http: usize,
     pub websocket: usize,
     pub background: usize,
+    pub disconnected: usize,
     wrong: Option<&'static str>,
 }
 impl Counts {
     fn complete(self) -> Result<Self> {
         if let Some(err) = self.wrong {
             return Err(err);
+        }
+        if self.disconnected != 0 && self.http <= self.disconnected {
+            return Err("对话响应全部被中断，未确认送达");
         }
         if self.http + self.websocket == 0 {
             return Err("未收到来自工具的有效对话请求");
@@ -64,6 +68,30 @@ impl State {
             results.http += 1;
         }
         Ok(())
+    }
+    // Grok can send several Responses requests for one prompt and close an
+    // outstanding stream as it exits. All requests still have to pass the
+    // protocol, key and model checks. A closed stream cannot by itself pass
+    // the trial: require another complete HTTP reply, a successful process
+    // exit and the exact synthetic answer on stdout.
+    fn sent_http(&self, outcome: io::Result<()>) -> Result<()> {
+        match outcome {
+            Ok(()) => Ok(()),
+            Err(e)
+                if self.expected.tool == Tool::Grok
+                    && matches!(
+                        e.kind(),
+                        io::ErrorKind::BrokenPipe
+                            | io::ErrorKind::ConnectionReset
+                            | io::ErrorKind::ConnectionAborted
+                    ) =>
+            {
+                let mut counts = self.results.lock().map_err(|_| FAILURE)?;
+                counts.disconnected += 1;
+                Ok(())
+            }
+            Err(_) => Err("无法写入本机模拟对话响应"),
+        }
     }
     fn reject(&self, err: &'static str) {
         if let Ok(mut results) = self.results.lock() {
@@ -312,7 +340,11 @@ fn serve(mut socket: TcpStream, state: &State) -> Result<()> {
     let shape =
         shapes::answer(path, state.expected.model, data["stream"] == true).ok_or(PROTOCOL)?;
     let (kind, text) = encode(shape);
-    reply(&mut socket, 200, kind, &text)
+    if is_chat {
+        state.sent_http(write_reply(&mut socket, 200, kind, &text))
+    } else {
+        reply(&mut socket, 200, kind, &text)
+    }
 }
 
 fn encode(shape: Response) -> (&'static str, String) {
@@ -340,12 +372,20 @@ fn encode(shape: Response) -> (&'static str, String) {
 }
 
 fn reply(socket: &mut TcpStream, status: u16, kind: &str, body: &str) -> Result<()> {
+    write_reply(socket, status, kind, body).map_err(|_| FAILURE)
+}
+
+fn write_reply(socket: &mut TcpStream, status: u16, kind: &str, body: &str) -> io::Result<()> {
     let reason = match status {
         200 => "OK",
         401 => "Unauthorized",
         _ => "Not Found",
     };
-    write!(socket,"HTTP/1.1 {status} {reason}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{body}",body.len()).map_err(|_|FAILURE)
+    let frame = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    socket.write_all(frame.as_bytes())
 }
 
 // Let tungstenite do the entire handshake and framing on the same stream.
@@ -440,6 +480,74 @@ mod tests {
                 .is_err()
         );
     }
+    fn fixture(tool: Tool) -> State {
+        State {
+            expected: Case::new(tool, Realm::Legacy).unwrap(),
+            authority: "127.0.0.1:1".into(),
+            stop: false.into(),
+            results: Mutex::default(),
+        }
+    }
+
+    #[test]
+    fn grok_requires_a_complete_reply_even_if_the_process_closed_another_stream() {
+        for kind in [
+            io::ErrorKind::BrokenPipe,
+            io::ErrorKind::ConnectionReset,
+            io::ErrorKind::ConnectionAborted,
+        ] {
+            for complete_reply in [false, true] {
+                let state = fixture(Tool::Grok);
+                state
+                    .check(Some(state.expected.model), false, false)
+                    .unwrap();
+                state.sent_http(Err(kind.into())).unwrap();
+                if complete_reply {
+                    state
+                        .check(Some(state.expected.model), false, false)
+                        .unwrap();
+                    state.sent_http(Ok(())).unwrap();
+                }
+                let counts = state.results.into_inner().unwrap();
+                assert_eq!(counts.disconnected, 1);
+                assert_eq!(counts.complete().is_ok(), complete_reply);
+            }
+        }
+    }
+
+    #[test]
+    fn cancelled_response_does_not_mask_an_invalid_request_or_other_transport_error() {
+        for reason in [KEY, MODEL, PROTOCOL, BAD] {
+            let state = fixture(Tool::Grok);
+            for _ in 0..2 {
+                state
+                    .check(Some(state.expected.model), false, false)
+                    .unwrap();
+            }
+            state.sent_http(Ok(())).unwrap();
+            state
+                .sent_http(Err(io::ErrorKind::BrokenPipe.into()))
+                .unwrap();
+            state.reject(reason);
+            assert_eq!(
+                state.results.into_inner().unwrap().complete().err(),
+                Some(reason)
+            );
+        }
+        assert!(
+            fixture(Tool::Grok)
+                .sent_http(Err(io::ErrorKind::TimedOut.into()))
+                .is_err()
+        );
+        for tool in [Tool::Codex, Tool::Claude, Tool::AntigravityCli] {
+            assert!(
+                fixture(tool)
+                    .sent_http(Err(io::ErrorKind::BrokenPipe.into()))
+                    .is_err()
+            );
+        }
+    }
+
     #[test]
     fn missing_or_conflicting_credentials_are_not_accepted() {
         let one = httparse::Header {

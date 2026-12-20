@@ -113,6 +113,50 @@ pub(in crate::desk) async fn exercise(
             !desk.read(c).manager.confirming() && !private.exists(),
             "escape leaves files alone",
         )?;
+        // Exercise the visual states without creating an installer or using the network.
+        let sample = distribution::package(Tool::Codex).map(|p| p.bytes / 2).unwrap_or(1024);
+        desk.update(c, |s, c| {
+            s.manager.start(Activity::Install);
+            let job = s.manager.active.as_ref().unwrap();
+            *job.progress.lock().unwrap() = Stage::Downloading(distribution::Origin::Mirror, sample);
+            c.notify();
+        });
+        report.capture("tools-progress", w, c)?;
+        desk.update(c, |s, c| {
+            let job = s.manager.active.as_ref().unwrap();
+            job.cancel.store(true, Ordering::Relaxed);
+            c.notify();
+        });
+        report.capture("tools-cancelling", w, c)?;
+        desk.update(c, |s, c| {
+            let job = s.manager.active.as_ref().unwrap();
+            *job.progress.lock().unwrap() = Stage::Reverting;
+            c.notify();
+        });
+        report.capture("tools-reverting", w, c)?;
+        desk.update(c, |s, c| {
+            s.manager.active = None;
+            c.notify();
+        });
+        draw(w, c);
+        report.test(!private.exists() && !desk.read(c).manager.busy(),
+            "progress, cancellation and rollback previews leave disk alone")?;
+        desk.update(c, |s, c| {
+            let (session,generation,online) = s.account.installation().unwrap();
+            assert!(!online);
+            s.manager.pending = Some(Pending::Location(Box::new(launch::Query::example(session,generation))));
+            c.notify();
+        });
+        report.capture("tools-folder", w, c)?;
+        report.test(matches!(desk.read(c).manager.pending.as_ref(),Some(Pending::Location(q)) if !q.probe()), "folder probe starts disabled")?;
+        desk.update(c, |s,c| s.toggle_probe(w,c));
+        report.test(matches!(desk.read(c).manager.pending.as_ref(),Some(Pending::Location(q)) if q.probe()), "permission probe requires an explicit toggle")?;
+        report.capture("tools-folder-checked", w, c)?;
+        desk.update(c, |s,c| { s.choose_existing(w,c); s.prepare_starter(w,c); });
+        report.test(matches!(desk.read(c).manager.pending.as_ref(),Some(Pending::Location(_))) && !private.exists(),"example cannot invoke a system picker or write a project")?;
+        key("escape", w, c);
+        report.test(!desk.read(c).manager.confirming() && !private.exists(), "escape closes folder choice without I/O")?;
+        draw(w,c);
         if wide {
             click(1121., 431., w, c);
             report.test(
@@ -236,6 +280,43 @@ pub(in crate::desk) async fn exercise(
             ok,
             &format!("saved separate {tool:?} settings and recovery"),
         )?;
+    }
+
+    if cx.update(|c| desk.read(c).tools.contains(&Tool::CodexDesktop)) {
+        main.update(cx, |_, w, c| -> gpui::Result<()> {
+            let tag = desk.update(c, |s, c| {
+                s.choose_manager_tool(Tool::CodexDesktop, w, c);
+                s.manager.start(Activity::DesktopVersion)
+            });
+            let fixture = || {
+                Receipt::Version(
+                    Tool::CodexDesktop,
+                    desktop::Info {
+                        version: "1.2.3.4".into(),
+                        bytes: Some(128 * 1024 * 1024),
+                        minimum: None,
+                    },
+                )
+            };
+            desk.update(c, |s, c| s.finish_tool(tag, Ok(fixture()), w, c));
+            report.test(
+                desk.read(c).manager.desktop_version.is_some(),
+                "version result is scoped to the requested desktop tool",
+            )?;
+            report.capture("tools-desktop", w, c)?;
+            desk.update(c, |s, c| {
+                let token = s.manager.start(Activity::DesktopVersion);
+                s.manager.leave(w, c);
+                s.choose_manager_tool(Tool::ClaudeDesktop, w, c);
+                s.finish_tool(token, Ok(fixture()), w, c);
+            });
+            report.test(
+                desk.read(c).manager.desktop_version.is_none() && !desk.read(c).manager.busy(),
+                "late version does not follow a tool change",
+            )?;
+            report.capture("tools-claude-desktop", w, c)?;
+            Ok(())
+        })??;
     }
 
     // Exercise the separate Codex provider with an inert generated value.

@@ -221,8 +221,8 @@ fn conversation(temp: &Trial, root: &Path, case: Case, version: &str) -> Result<
     }
     let counts = counts?;
     println!(
-        "  {} · {} · HTTP {} · WebSocket {} · 记忆 {}",
-        version, case.model, counts.http, counts.websocket, counts.background
+        "  {} · {} · HTTP {} · WebSocket {} · 记忆 {} · 客户端中止 {}",
+        version, case.model, counts.http, counts.websocket, counts.background, counts.disconnected
     );
     launched
 }

@@ -61,10 +61,10 @@
 | TLS-041 | 安装空间 | electron/system-service.disk-space.test.ts:74 | 安装盘空间不足时在下载前给出磁盘空间提示。换装先检查能否装回，空间不足保留现用版本。单纯卸载无需预留重装空间。 | 部分实现 |
 | TLS-042 | 安装版本 | electron/cli-verified-versions.test.ts:188 | 默认选择已验证的推荐版，启用跟随最新版则取上游最新发布，显式指定的精确版本优先。切换设置后重新检查下一次安装目标。 | 部分实现 |
 | TLS-043 | 指定版本校验 | electron/ipc/parsers/tools.ts#parseCliInstallVersion | 传入具体合法版本时按该版本处理，拒绝 latest、范围或标签。校验失败不发起下载，不把非法版本默认为最新版。 | 部分实现 |
-| TLS-044 | 版本提示 | electron/cli-verified-versions.test.ts:233 | 已装较新版本不把降级标成升级，已知故障版提示原因和推荐版本。跟随最新版时平常不提示回退，但命中故障版本范围仍给出处理入口。 | 待迁移 |
-| TLS-045 | 更新前版本 | electron/cli-update-history.test.ts:63 | 完成升级后在 14 天窗口内可退回实际旧版。首次安装、同版重装、已换版、过期或旧版有已知问题时不提供这次回退。 | 待迁移 |
+| TLS-044 | 版本提示 | electron/cli-verified-versions.test.ts:233 | 已装较新版本不把降级标成升级，已知故障版提示原因和推荐版本。跟随最新版时平常不提示回退，但命中故障版本范围仍给出处理入口。 | 部分实现 |
+| TLS-045 | 更新前版本 | electron/cli-update-history.test.ts:63 | 完成升级后在 14 天窗口内可退回实际旧版。首次安装、同版重装、已换版、过期或旧版有已知问题时不提供这次回退。 | 部分实现 |
 | TLS-046 | 重装和降级确认 | src/renderer-v2/features/tools/useToolInstall.tsx:531 | 从卡片菜单重装同一工具，按当前版本策略选择目标。回到更旧的推荐版或退回上次升级前版本须先确认，取消不动现有程序，完成后保留用户配置。 | 部分实现 |
-| TLS-047 | 外部安装来源 | src/renderer-v2/features/tools/Home.test.tsx:591 | 已装其他渠道管理的 CLI 时提示由原渠道更新，不旁装 npm 副本。能卸载的官方安装器版 Claude Code 提供换装入口，普通 npm 副本可正常更新。 | 待迁移 |
+| TLS-047 | 外部安装来源 | src/renderer-v2/features/tools/Home.test.tsx:591 | 已装其他渠道管理的 CLI 时提示由原渠道更新，不旁装 npm 副本。能卸载的官方安装器版 Claude Code 提供换装入口，普通 npm 副本可正常更新。 | 部分实现 |
 | TLS-048 | Claude Code 换装 | src/renderer-v2/features/tools/useToolInstall.tsx:104 | 确认要切换的具体版本后先准备环境，卸载前复查网络与安装资格。取消、断网、需重启时保留原件，若已卸后安装取消或失败则复检并允许重新安装。 | 待迁移 |
 | TLS-049 | npm 包身份 | electron/catalog.ts#cliCatalog | 核对 Claude Code、Codex CLI、macOS 和 Linux Grok 分别使用 @anthropic-ai/claude-code、@openai/codex、@xai-official/grok，禁止用退役包或同名非官方包替代。 | 部分实现 |
 | TLS-050 | npm 官方清单 | electron/system-service.test.ts:2267 | 安装前核对官方包名、精确版本、SHA-512 和直接依赖锁定值，拒绝重定向或清单不符。官网不可用时停止安装，不能跳过验证直接使用镜像。 | 部分实现 |
@@ -202,7 +202,7 @@
 | --- | --- | --- | --- | --- |
 | TLS-153 | Windows 安装识别 | electron/codex-desktop-service.test.ts:955 | 合并当前用户的应用包、开始菜单和进程结果，版本查询失败不抹去独立安装证据。探测不完整时标为未知，其他用户装过不阻止本用户首次安装。 | 待迁移 |
 | TLS-154 | 稳定版与测试版 | electron/codex-desktop.test.ts:36 | 稳定版和测试版共存时优先选稳定版，更新稳定版不关闭测试版。只装测试版时允许识别，桌面包附带的 codex.exe 不计作独立 CLI。 | 待迁移 |
-| TLS-155 | Windows 版本检测 | electron/codex-desktop-service.test.ts:459 | 独立查询官方和国内包，展示可比较的较新版本与各自错误。仅官方领先时不把国内版本标成可安装，版本未变化时按实提示并视情况引导去商店。 | 待迁移 |
+| TLS-155 | Windows 版本检测 | electron/codex-desktop-service.test.ts:459 | 独立查询官方和国内包，展示可比较的较新版本与各自错误。仅官方领先时不把国内版本标成可安装，版本未变化时按实提示并视情况引导去商店。 | 部分实现 |
 | TLS-156 | Windows 安装来源 | electron/codex-desktop-service.ts:3389 | 先尝试可用的新鲜存储桶包，其次微软商店，再试 OpenAI 离线包。明确没有商店就跳过，仅因索引过期被跳过的存储桶可在最后重试，不以旧包降级。 | 部分实现 |
 | TLS-157 | 包身份与续传 | electron/codex-desktop-service.test.ts:702 | 中断下载后从同一资源续传并显示累计进度。官网重定向离开原资源、返回网页、存储桶内容与索引不符时拒绝安装并清理本次临时文件。 | 部分实现 |
 | TLS-158 | Windows 包验证 | electron/codex-desktop.test.ts:329 | 核对 MSIX 包族、发布者、签名、处理器架构和版本下限。任一不符拒绝交给系统，安装器结束后以当前用户实际的安装版本为准。 | 待迁移 |
@@ -213,8 +213,8 @@
 | TLS-163 | 启动结果 | electron/codex-desktop-service.test.ts:288 | Windows 显示等待窗口的耗时，超时、网络验证失败、系统拒绝、已知故障版本采用不同指引。窗口出现后切换中文的等待单独显示，不再误报程序没打开。 | 待迁移 |
 | TLS-164 | 重置应用 | electron/codex-desktop-service.ts:3632 | 仅 Windows 可重置已确认的目标应用包，先处理其占用进程。缺失时引导安装，无法确认或系统重置失败时提示转到系统设置，不能当作配置重置。 | 待迁移 |
 | TLS-165 | Windows 卸载 | electron/codex-desktop-service.ts:3577 | 确认后卸载当前用户对应包并复检，确认不存在才报成功。复检失败、仍有原包或结果不明确时提示处理，不影响 CLI 和独立配置。 | 待迁移 |
-| TLS-166 | macOS 安装检查 | electron/codex-desktop-service.test.ts:2201 | 支持 Intel 和 Apple 芯片，Rosetta 下按实际芯片选包。首次识别不完整时复检，已核验的安装保持不动。未知架构提供教程，Linux 不安装、不打开。 | 待迁移 |
-| TLS-167 | macOS 应用辨认 | electron/macos-desktop-app-installer.test.ts:1097 | 按系统版本和架构选兼容的官方发布，识别 ChatGPT.app 形式的 Codex。遇旧聊天程序或无关同名应用不替换，系统过旧时给出升级要求。 | 待迁移 |
+| TLS-166 | macOS 安装检查 | electron/codex-desktop-service.test.ts:2201 | 支持 Intel 和 Apple 芯片，Rosetta 下按实际芯片选包。首次识别不完整时复检，已核验的安装保持不动。未知架构提供教程，Linux 不安装、不打开。 | 部分实现 |
+| TLS-167 | macOS 应用辨认 | electron/macos-desktop-app-installer.test.ts:1097 | 按系统版本和架构选兼容的官方发布，识别 ChatGPT.app 形式的 Codex。遇旧聊天程序或无关同名应用不替换，系统过旧时给出升级要求。 | 部分实现 |
 | TLS-168 | macOS 独立打开 | electron/system-service.test.ts:5057 | 没有 Node、npm 和 CLI 也能打开已验证的桌面端。使用选定 CODEX_HOME，项目目录消失时仍可不带目录启动，系统交接失败不能报已运行。 | 待迁移 |
 | TLS-169 | macOS 更新入口 | src/renderer-v2/features/tools/Home.tsx:1171 | 已安装时有新版显示目标版本，无新版时显示检查更新并强制重扫。不能用无效果的重新安装代替版本检查。 | 待迁移 |
 | TLS-170 | 桌面语言 | electron/system-service.locale.test.ts:182 | 选择中文或跟随系统后立即保存并复查。未运行及 macOS 显示待下次打开生效，Windows 运行中按流程重开。损坏的配置保持不变，不丢失自定义项和凭据。 | 待迁移 |
@@ -227,11 +227,11 @@
 | 编号 | 功能 | 旧版依据 | 验收场景 | 状态 |
 | --- | --- | --- | --- | --- |
 | TLS-174 | 安装包来源 | electron/macos-desktop-app-installer.test.ts:1611 | 对 Codex、Claude Desktop、Antigravity 按实际芯片取星芒存储桶中的对应包，校验不通过转官方。索引超过一天优先厂商，厂商不可达才考虑仍符合条件的旧索引。 | 部分实现 |
-| TLS-175 | 应用完整性 | electron/macos-desktop-app-installer.test.ts:330 | 确认安装包中的应用标识、开发者签名和系统安全核验均通过，目录结构异常、版本不兼容时停止。系统应用程序目录不可写时在用户目录安装，不提升权限。 | 待迁移 |
+| TLS-175 | 应用完整性 | electron/macos-desktop-app-installer.test.ts:330 | 确认安装包中的应用标识、开发者签名和系统安全核验均通过，目录结构异常、版本不兼容时停止。系统应用程序目录不可写时在用户目录安装，不提升权限。 | 部分实现 |
 | TLS-176 | 跨卷安装 | electron/macos-desktop-app-installer.test.ts:464 | 跨磁盘安装时先复制到隐藏临时位置再改名，复制失败清理本次残缺副本。已有或复制期间出现的同名应用不被覆盖。 | 待迁移 |
-| TLS-177 | 更新前检查 | electron/macos-desktop-app-update.test.ts:100 | Codex 和 Claude Desktop 仅在新版本更高且当前应用在可替换位置时给出更新。发现运行中须经用户确认才请求关闭，其他用户进程或无法正常退出时停止。 | 待迁移 |
-| TLS-178 | 原位更新 | electron/macos-desktop-app-installer.test.ts:651 | 退出后复核现有版本，若应用已自行更新则停止覆盖。换入前允许取消，开始替换后不再取消。失败时放回旧版，回退失败在下次尝试优先恢复。 | 待迁移 |
-| TLS-179 | 更新后重开 | src/renderer-v2/features/tools/useDesktopAppUpdate.ts:34 | 更新完成或失败后复检，只重开本次由星芒关闭的应用。系统拒绝管理应用时提供设置入口，保留失败原因供查看，不把原来关闭的应用主动打开。 | 待迁移 |
+| TLS-177 | 更新前检查 | electron/macos-desktop-app-update.test.ts:100 | Codex 和 Claude Desktop 仅在新版本更高且当前应用在可替换位置时给出更新。发现运行中须经用户确认才请求关闭，其他用户进程或无法正常退出时停止。 | 部分实现 |
+| TLS-178 | 原位更新 | electron/macos-desktop-app-installer.test.ts:651 | 退出后复核现有版本，若应用已自行更新则停止覆盖。换入前允许取消，开始替换后不再取消。失败时放回旧版，回退失败在下次尝试优先恢复。 | 部分实现 |
+| TLS-179 | 更新后重开 | src/renderer-v2/features/tools/useDesktopAppUpdate.ts:34 | 更新完成或失败后复检，只重开本次由星芒关闭的应用。系统拒绝管理应用时提供设置入口，保留失败原因供查看，不把原来关闭的应用主动打开。 | 部分实现 |
 
 ## 外部客户端、Claude Desktop 与 WorkBuddy
 

@@ -1,0 +1,21 @@
+[package]
+name = "xingmang-desktop-install"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+xingmang-distribution.workspace = true
+xingmang-install-core.workspace = true
+xingmang-cli-config.workspace = true
+xingmang-storage.workspace = true
+xingmang-tool-planner.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+tempfile.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+xingmang-account-core.workspace = true

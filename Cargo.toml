@@ -10,6 +10,7 @@ members = [
     "crates/install-core",
     "crates/cli-config",
     "crates/distribution",
+    "crates/desktop-install",
     "crates/canvas-core",
     "crates/canvas-ui",
     "crates/flow",
@@ -30,6 +31,7 @@ edition = "2024"
 xingmang-install-core = { path = "crates/install-core" }
 xingmang-cli-config = { path = "crates/cli-config" }
 xingmang-distribution = { path = "crates/distribution" }
+xingmang-desktop-install = { path = "crates/desktop-install" }
 zeroize = "1.9"
 xingmang-account-service = { path = "crates/account-service" }
 xingmang-billing-core = { path = "crates/billing-core" }
