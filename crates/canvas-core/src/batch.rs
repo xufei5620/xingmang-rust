@@ -6,6 +6,8 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use std::{fmt, mem};
 use xingmang_media::Picture;
+mod layout;
+pub use layout::{LayoutMode, SnapGuide, SnapResult};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Arrangement {

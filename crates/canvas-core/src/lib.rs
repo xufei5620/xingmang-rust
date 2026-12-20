@@ -3,8 +3,9 @@
 mod batch;
 mod document;
 mod pictures;
+mod placement;
 
-pub use batch::{Arrangement, Fragment};
+pub use batch::{Arrangement, Fragment, LayoutMode, SnapGuide, SnapResult};
 pub use document::{
     DocumentError, MAX_DOCUMENT_BYTES, MAX_LINKS, MAX_NAME_BYTES, MAX_NODES, MAX_TEXT_BYTES,
 };
@@ -717,6 +718,17 @@ impl Board {
         let _ = self.try_insert(kind, duplicate);
     }
     pub fn try_insert(&mut self, kind: Kind, duplicate: bool) -> Result<(), DocumentError> {
+        self.insert_near(kind, duplicate, [self.view.x, self.view.y])
+    }
+    pub fn try_insert_at(&mut self, kind: Kind, center: [f64; 2]) -> Result<(), DocumentError> {
+        self.insert_near(kind, false, center)
+    }
+    fn insert_near(
+        &mut self,
+        kind: Kind,
+        duplicate: bool,
+        center: [f64; 2],
+    ) -> Result<(), DocumentError> {
         if self.nodes.len() >= MAX_NODES && self.visible_nodes().count() >= MAX_NODES {
             return Err(DocumentError::TooManyNodes);
         }
@@ -725,7 +737,6 @@ impl Board {
         } else {
             None
         };
-        let center = [self.view.x, self.view.y];
         let mut new = if let Some(mut n) = sample {
             n.x += 36.;
             n.y += 36.;
@@ -746,16 +757,20 @@ impl Board {
                 self.nodes.len(),
             )
         };
-        for _ in 0..12 {
-            if self
-                .nodes
-                .iter()
-                .any(|n| !n.hidden && (n.x - new.x).abs() < 16. && (n.y - new.y).abs() < 16.)
-            {
-                new.x += 32.;
-                new.y += 32.;
-            } else {
-                break;
+        if !duplicate {
+            self.place_card(&mut new)?
+        } else {
+            for _ in 0..12 {
+                if self
+                    .nodes
+                    .iter()
+                    .any(|n| !n.hidden && (n.x - new.x).abs() < 16. && (n.y - new.y).abs() < 16.)
+                {
+                    new.x += 32.;
+                    new.y += 32.;
+                } else {
+                    break;
+                }
             }
         }
         let index = self.nodes.len();

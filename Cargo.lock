@@ -8792,6 +8792,7 @@ dependencies = [
 name = "xingmang-tool-planner"
 version = "0.1.0-dev.1"
 dependencies = [
+ "rustix",
  "tempfile",
  "windows-sys 0.61.2",
 ]

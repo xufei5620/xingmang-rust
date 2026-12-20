@@ -3,6 +3,7 @@ use crate::{
     motion::Live,
     paint::Brush,
 };
+pub(crate) mod crop;
 mod files;
 mod photo;
 mod projects;
@@ -30,6 +31,8 @@ pub struct Studio {
     pub finder: crate::ui::find::Finder,
     pub multi: Selection,
     pub space_pan: bool,
+    pub snapping: bool,
+    pub snap_result: Option<crate::board::SnapResult>,
     pub drag: Option<Drag>,
     pub hand: bool,
     pub panel: bool,
@@ -52,7 +55,10 @@ pub enum Cmd {
     Zoom(f64),
     History(bool),
     Tool(bool),
+    Snap,
     Insert(Kind),
+    InsertAt(Kind, [f64; 2]),
+    ArrangeAll,
     Duplicate,
     Remove,
     Picture(usize),
@@ -126,6 +132,9 @@ impl Studio {
         let activation = cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
                 this.space_pan = false;
+                if let Dialog::Photo(editor) = &mut this.files.dialog {
+                    editor.frame.stop()
+                }
                 this.cancel_gesture();
                 if this.live.is_some() {
                     this.stop_test(false, window, cx);
@@ -147,6 +156,8 @@ impl Studio {
             finder: crate::ui::find::Finder::new(window, cx),
             multi: Selection::default(),
             space_pan: false,
+            snapping: true,
+            snap_result: None,
             drag: None,
             hand: false,
             panel: true,
@@ -319,20 +330,50 @@ impl Studio {
                 }
             }
             Tool(hand) => self.hand = hand,
+            Snap => {
+                self.snapping = !self.snapping;
+                self.status = if self.snapping {
+                    "已开启节点吸附"
+                } else {
+                    "已关闭节点吸附"
+                }
+                .into();
+            }
             Duplicate if self.multi.active() => self.group_cmd(SelectCmd::Duplicate, window, cx),
             Remove if self.multi.active() => self.group_cmd(SelectCmd::Delete, window, cx),
-            Insert(_) | Duplicate if self.board.counts().0 >= crate::board::MAX_NODES => {
+            Insert(_) | InsertAt(..) | Duplicate
+                if self.board.counts().0 >= crate::board::MAX_NODES =>
+            {
                 self.status = "本画布已达到节点上限".into()
             }
-            Insert(k) => match self.board.try_insert(k, false) {
-                Ok(()) => {
-                    self.sync_name(window, cx);
-                    self.hand = false;
-                    self.multi.clear();
-                    self.status = "已添加节点".into()
+            ArrangeAll => match self.board.try_layout(&[], crate::board::LayoutMode::Smart) {
+                Ok(changed) => {
+                    self.board.fit();
+                    self.status = if changed {
+                        "已自动排列整图，可撤销"
+                    } else {
+                        "已适配全部节点"
+                    }
+                    .into();
                 }
                 Err(e) => self.status = e.to_string(),
             },
+            Insert(k) | InsertAt(k, _) => {
+                let preferred = if let InsertAt(_, at) = cmd {
+                    at
+                } else {
+                    [self.board.view.x, self.board.view.y]
+                };
+                match self.board.try_insert_at(k, preferred) {
+                    Ok(()) => {
+                        self.sync_name(window, cx);
+                        self.hand = false;
+                        self.multi.clear();
+                        self.status = "已添加节点".into()
+                    }
+                    Err(e) => self.status = e.to_string(),
+                }
+            }
             Duplicate => {
                 if let Some(n) = self.board.current() {
                     match self.board.try_insert(n.kind, true) {
@@ -522,6 +563,9 @@ impl Studio {
                     old: self.board.nodes[index].clone(),
                 });
             }
+        } else if e.click_count >= 2 {
+            self.file_cmd(FileCmd::Find(true), window, cx);
+            self.finder.preferred = Some(self.board.view.world(p));
         } else {
             self.drag = Some(Drag::Marquee {
                 at: p,
@@ -555,15 +599,19 @@ impl Studio {
                 Drag::Card { at, index, old } => {
                     let z = v.z;
                     if (p[0] - at[0]).hypot(p[1] - at[1]) < 3. {
+                        self.snap_result = None;
                         self.board.preview_move(*index, old.x, old.y);
                         cx.notify();
                         return;
                     }
-                    self.board.preview_move(
-                        *index,
-                        old.x + ((p[0] - at[0]) as f64) / z,
-                        old.y + ((p[1] - at[1]) as f64) / z,
+                    let snapped = self.board.snap_drag(
+                        &[*index],
+                        old.x + f64::from(p[0] - at[0]) / z,
+                        old.y + f64::from(p[1] - at[1]) / z,
+                        if self.snapping { 6. } else { -1. },
                     );
+                    self.snap_result = Some(snapped);
+                    self.board.preview_move(*index, snapped.x, snapped.y);
                     self.board.snap_fit = false;
                 }
                 Drag::Marquee { tip, .. } | Drag::Group { tip, .. } | Drag::Wire { tip, .. } => {
@@ -575,6 +623,7 @@ impl Studio {
     }
     pub fn up(&mut self, e: &MouseUpEvent, w: &mut Window, cx: &mut Context<Self>) {
         let Some(drag) = self.drag.take() else { return };
+        self.snap_result = None;
         let tip = self.local(e.position);
         match drag {
             Drag::Marquee { at, append, .. } => self.select_rect(at, tip, append, w, cx),
@@ -606,6 +655,7 @@ impl Studio {
         cx.notify()
     }
     pub fn cancel_gesture(&mut self) {
+        self.snap_result = None;
         match self.drag.take() {
             Some(Drag::Card { index, old, .. }) => {
                 self.board.nodes[index] = old;
@@ -646,6 +696,22 @@ impl Studio {
     }
 
     pub fn capture(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        if let Dialog::Photo(editor) = &self.files.dialog {
+            if !editor.composing(cx) {
+                match e.keystroke.key.as_str() {
+                    "escape" => {
+                        self.file_cmd(FileCmd::Back, w, cx);
+                        cx.stop_propagation()
+                    }
+                    "enter" => {
+                        self.file_cmd(FileCmd::ApplyPhoto, w, cx);
+                        cx.stop_propagation()
+                    }
+                    _ => {}
+                }
+            }
+            return;
+        }
         if matches!(self.files.dialog, Dialog::Find) {
             self.find_key(e, w, cx);
             return;
@@ -700,7 +766,7 @@ impl Studio {
         use Cmd::*;
         let key = e.keystroke.key.as_str();
         let mods = e.keystroke.modifiers;
-        if matches!(self.files.dialog, Dialog::Find)
+        if matches!(self.files.dialog, Dialog::Find | Dialog::Photo(_))
             || self.editing(window, cx)
             || self.composing(cx)
         {
@@ -711,6 +777,7 @@ impl Studio {
                 "z" => History(mods.shift),
                 "y" => History(true),
                 "d" => Duplicate,
+                "l" => ArrangeAll,
                 "a" => Select(SelectCmd::All),
                 "c" => Select(SelectCmd::Copy),
                 "v" => Select(SelectCmd::Paste),

@@ -17,6 +17,7 @@ pub enum SelectCmd {
     Copy,
     Paste,
     Arrange(Arrangement),
+    Layout(crate::board::LayoutMode),
     Duplicate,
     Delete,
 }
@@ -218,6 +219,14 @@ impl Studio {
                     self.status = format!("已删除 {} 个节点，可撤销", ids.len());
                 }
                 Ok(false) => {}
+                Err(e) => self.status = e.to_string(),
+            },
+            Layout(mode) => match self.board.try_layout(&ids, mode) {
+                Ok(true) => {
+                    self.board.fit();
+                    self.status = format!("已排列 {} 个节点，可撤销", ids.len())
+                }
+                Ok(false) => self.status = "节点位置没有变化".into(),
                 Err(e) => self.status = e.to_string(),
             },
             Arrange(mode) => match self.board.try_arrange(&ids, mode) {

@@ -217,28 +217,24 @@ impl Studio {
                 row()
                     .gap(px(9.))
                     .child(glyph(I::Info, 16.).text_color(rgb(GREY)))
-                    .child(div().flex_1().child(small(if !cfg!(windows) {
-                        "当前平台仅可查看准备顺序。本机检测暂时只支持 Windows。"
-                    } else if detection.is_some() {
+                    .child(div().flex_1().child(small(if detection.is_some() {
                         "只检查常见入口，实际版本和运行状态需要另行确认。"
                     } else {
                         "点击检测只会查找本机程序入口，不运行、下载或安装软件。"
                     })))
-                    .when(cfg!(windows), |d| {
-                        d.child(action(
-                            "detect",
-                            Cmd::File(FileCmd::Detect),
-                            if self.files.detecting {
-                                "检测中…"
-                            } else if detection.is_some() {
-                                "重新检测"
-                            } else {
-                                "检测本机"
-                            },
-                            I::Activity,
-                            cx,
-                        ))
-                    })
+                    .child(action(
+                        "detect",
+                        Cmd::File(FileCmd::Detect),
+                        if self.files.detecting {
+                            "检测中…"
+                        } else if detection.is_some() {
+                            "重新检测"
+                        } else {
+                            "检测本机"
+                        },
+                        I::Activity,
+                        cx,
+                    ))
                     .child(
                         flat("plan-done", Cmd::File(FileCmd::Back), cx)
                             .h(px(35.))

@@ -1,5 +1,7 @@
 use super::{TOOLS, Tool};
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod unix;
 #[cfg(windows)]
 mod windows;
 
@@ -60,14 +62,18 @@ impl Detection {
     }
 }
 
-/// 仅在用户要求时从后台线程调用。当前只有 Windows 支持只读文件检测。
+/// 仅在用户要求时从后台线程调用。Windows、macOS 和 Linux 仅作文件检测。
 /// 其他平台与无法确认的文件均保留“未确认”。
 pub fn detect_local() -> Detection {
     #[cfg(windows)]
     {
         windows::detect()
     }
-    #[cfg(not(windows))]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        unix::detect()
+    }
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {
         Detection::default()
     }

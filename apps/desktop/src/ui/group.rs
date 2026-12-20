@@ -6,6 +6,39 @@ use crate::{board::Arrangement, studio::SelectCmd};
 const OUTLINE_LIMIT: usize = 384;
 
 impl Studio {
+    pub(super) fn paint_guides(&self, area: Bounds<Pixels>, w: &mut Window) {
+        let Some(result) = self.snap_result else {
+            return;
+        };
+        let v = self.board.view;
+        let to_x = |value: f64| ((value - v.x) * v.z + v.width * 0.5) as f32;
+        let to_y = |value: f64| ((value - v.y) * v.z + v.height * 0.5) as f32;
+        w.with_content_mask(Some(ContentMask { bounds: area }), |w| {
+            let mut mark = |x: f32, y: f32, a: f32, b: f32| {
+                if a > 0. && b > 0. {
+                    w.paint_quad(fill(
+                        Bounds::new(
+                            point(area.origin.x + px(x), area.origin.y + px(y)),
+                            size(px(a), px(b)),
+                        ),
+                        rgba(0x7fdfe8e0),
+                    ));
+                }
+            };
+            if let Some(line) = result.guide_x {
+                let (origin, end) = (
+                    to_y(line.start).max(0.),
+                    to_y(line.end).min(v.height as f32),
+                );
+                mark(to_x(line.position), origin, 1., end - origin);
+            }
+            if let Some(line) = result.guide_y {
+                let (origin, end) = (to_x(line.start).max(0.), to_x(line.end).min(v.width as f32));
+                mark(origin, to_y(line.position), end - origin, 1.);
+            }
+        });
+    }
+
     pub(super) fn paint_group(&self, area: Bounds<Pixels>, w: &mut Window) {
         if self.live.is_some() {
             return;
@@ -115,6 +148,15 @@ impl Studio {
     pub(super) fn group_panel(&self, cx: &Context<Self>) -> impl IntoElement {
         use Arrangement::*;
         let count = self.multi.group.len();
+        let layout = |id, label: &'static str, mode| {
+            flat(id, Cmd::Select(SelectCmd::Layout(mode)), cx)
+                .h(px(34.))
+                .flex_1()
+                .min_w_0()
+                .text_size(px(13.))
+                .bg(rgb(0x24344a))
+                .child(label)
+        };
         let align = |id, caption: &'static str, mode| {
             let disabled = count < 3 && matches!(mode, DistributeX | DistributeY);
             let button = if disabled {
@@ -175,6 +217,25 @@ impl Studio {
                 line()
                     .child(align("spread-x", "水平分布", DistributeX))
                     .child(align("spread-y", "垂直分布", DistributeY)),
+            )
+            .child(caption("排列"))
+            .child(line().child(layout(
+                "arrange-flow",
+                "依照连线自动整理",
+                crate::board::LayoutMode::Smart,
+            )))
+            .child(
+                line()
+                    .child(layout(
+                        "arrange-x",
+                        "水平排列",
+                        crate::board::LayoutMode::Horizontal,
+                    ))
+                    .child(layout(
+                        "arrange-y",
+                        "垂直排列",
+                        crate::board::LayoutMode::Vertical,
+                    )),
             )
             .child(div().my(px(6.)).child(rule()))
             .child(

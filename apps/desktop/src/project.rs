@@ -20,6 +20,32 @@ pub struct Loaded {
     pub notes: Vec<String>,
 }
 
+/// Share the first native save/open bytes, without retaining its disk path.
+/// Repeated saves advance the on-disk backup independently of this anchor.
+#[derive(Clone)]
+pub(crate) struct Initial {
+    label: String,
+    bytes: Arc<[u8]>,
+}
+impl Initial {
+    pub(crate) fn review(self) -> Result<Loaded, String> {
+        let board = Board::decode(&self.bytes).map_err(|e| e.to_string())?;
+        let project = Project {
+            label: format!("{} 初始副本", self.label),
+            document: None,
+            clean_id: None,
+        };
+        Ok(Loaded {
+            board,
+            project,
+            notes: vec![
+                "将打开本次载入或首次保存时的版本。请另存为新文件，当前磁盘文件和备份保持不变。"
+                    .into(),
+            ],
+        })
+    }
+}
+
 #[derive(Clone)]
 pub struct Project {
     pub label: String,
@@ -42,6 +68,13 @@ impl Project {
         }
     }
 
+    pub(crate) fn initial(&self) -> Option<Initial> {
+        let (_, bytes) = self.document.as_ref()?;
+        Some(Initial {
+            label: self.label.clone(),
+            bytes: bytes.clone(),
+        })
+    }
     pub fn dirty(&self, board: &Board) -> bool {
         Some(board.content_id()) != self.clean_id
     }

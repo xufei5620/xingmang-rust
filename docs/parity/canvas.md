@@ -50,8 +50,8 @@
 | CNV-035 | 可携带字段 | canvas-v2/src/persistence/workflow-serializer.v2.test.ts:381 | 核对保存内容只引用稳定素材标识，清除临时地址、机器路径、凭据和本次生成耗时。 | 待迁移 |
 | CNV-036 | 待更新状态 | canvas-v2/src/persistence/editor-roundtrip.test.ts:39 | 修改上游提示词后保存重开，下游仍提示待更新，成功按当前输入重跑后再开不再提示，旧文件允许缺少该标记。 | 待迁移 |
 | CNV-037 | 文本结果 | canvas-v2/src/persistence/editor-roundtrip.test.ts:61 | 文本生成后保存，重开同时保留输入提示词及生成正文，不得相互覆盖。 | 部分实现 |
-| CNV-038 | 命名原文 | canvas-v2/src/persistence/workflow-label-settings.test.ts:35 | 输入带有路径样式的普通节点名和组名，保存、重开和导入后原文不变，超长或含空字符时拒绝。 | 待迁移 |
-| CNV-039 | 便签边界 | canvas-v2/src/persistence/workflow-note.test.ts:64 | 保存空白与含链接的便签原文，非法或超长便签阻止整次保存并保留编辑内容，改正后恢复可保存状态。 | 待迁移 |
+| CNV-038 | 命名原文 | canvas-v2/src/persistence/workflow-label-settings.test.ts:35 | 输入带有路径样式的普通节点名和组名，保存、重开和导入后原文不变，超长或含空字符时拒绝。 | 部分实现 |
+| CNV-039 | 便签边界 | canvas-v2/src/persistence/workflow-note.test.ts:64 | 保存空白与含链接的便签原文，非法或超长便签阻止整次保存并保留编辑内容，改正后恢复可保存状态。 | 部分实现 |
 | CNV-040 | 自动保存判定 | canvas-v2/src/persistence/canvas-autosave.v2.test.ts:34 | 仅平移、缩放或补齐媒体分组不触发保存，编辑节点或边才触发。 | 待迁移 |
 | CNV-041 | 拖动和撤销 | canvas-v2/src/persistence/canvas-autosave-app.test.ts:56 | 拖动中间帧不写盘，松手显示待保存，写盘前撤销到已确认版本不额外写入。 | 待实机 |
 | CNV-042 | 保存先后 | canvas-v2/src/persistence/canvas-autosave-app.test.ts:108 | 连续编辑后撤销，等在途保存确认再判定已保存，旧回复不能清除后续错误。 | 部分实现 |
@@ -99,13 +99,13 @@
 | CNV-079 | 节点库折叠 | canvas-v2/src/persistence/canvas-ui-preferences.v2.test.ts:61 | 重开项目时节点库从收起状态开始，损坏或未知版本的偏好回退到可用状态。 | 待迁移 |
 | CNV-080 | 窄窗布局 | canvas-v2/src/editor/narrow-library-app.test.ts:78 | 缩窄窗口并打开侧面板，节点库让出空间，再点节点库标签时收起挤占空间的面板，宽窗允许并存。 | 待迁移 |
 | CNV-081 | 导航快捷键 | canvas-v2/src/editor/shortcuts.ts:43 | 单按 A 开关素材库，单按 Z 切换概览，Ctrl 或 Command 加 F 查找，加 K 快速插入。 | 部分实现 |
-| CNV-082 | 编辑快捷键 | canvas-v2/src/editor/shortcuts.ts:47 | 用 Ctrl 或 Command 加 A、C、V、D 全选、复制、粘贴、生成副本，加 Z 撤销，加 Shift 和 Z 重做，Delete 或退格删除选中项。 | 部分实现 |
+| CNV-082 | 编辑快捷键 | canvas-v2/src/editor/shortcuts.ts:47 | 用 Ctrl 或 Command 加 A、C、V、D 全选、复制、粘贴、生成副本，加 Z 撤销，加 Shift 和 Z 重做，Delete 或退格删除选中项。 | 待实机 |
 | CNV-083 | 文件与运行快捷键 | canvas-v2/src/editor/shortcuts.ts:53 | 用 Ctrl 或 Command 加 S、O、回车、G、Shift 加 G、L 分别保存、打开、运行、分组、解组、布局。 | 部分实现 |
 | CNV-084 | 键盘帮助 | canvas-v2/src/editor/shortcut-help.test.ts:6 | 检查帮助同时覆盖 Windows 和 macOS，输入法组合、编辑框和模态对话框内不触发画布命令。 | 部分实现 |
 | CNV-085 | 查找排序 | canvas-v2/src/editor/node-search.v2.test.ts:17 | 按名称、提示词和模型查找，名称前缀优先，同一节点只列一次，提示词显示命中片段，空查询不列出全部。 | 部分实现 |
 | CNV-086 | 长列表导航 | canvas-v2/src/components/canvas-palette-results.test.ts:53 | 查找和快速插入各构造 124 个匹配项，用翻页、首尾键、回车能到达最后一项，删除后不激活旧结果。 | 部分实现 |
 | CNV-087 | 快速添加 | canvas-v2/src/editor/quick-node-placement-app.test.ts:75 | 在空白处双击或从工具栏连续添加节点，空闲落点保持原位，被占用时避让已有图片、嵌套子节点和锁定组。 | 部分实现 |
-| CNV-088 | 新节点定位 | canvas-v2/src/editor/node-focus.test.ts:19 | 新增高节点时可见底部操作区，已可见时不移动视图，用户自行导航或删除节点后取消迟到的定位。 | 待迁移 |
+| CNV-088 | 新节点定位 | canvas-v2/src/editor/node-focus.test.ts:19 | 新增高节点时可见底部操作区，已可见时不移动视图，用户自行导航或删除节点后取消迟到的定位。 | 部分实现 |
 | CNV-089 | 右键目标 | canvas-v2/src/editor/context-menu-scope.test.ts:12 | 右键未选节点只操作该节点，在多选内打开菜单则维持当时多选范围。 | 待迁移 |
 | CNV-090 | 上下文命令 | canvas-v2/src/editor/context-menu.v2.test.ts:30 | 根据可运行、已锁定、已禁用及是否包含组切换命令，不能执行的节点不提供运行。 | 待迁移 |
 | CNV-091 | 菜单焦点 | canvas-v2/src/components/CanvasContextMenu.test.ts:90 | 用方向键只走可见项，Esc 关闭并归还焦点，Tab 与外部点击不抢焦点，禁用项不触发动作。 | 待迁移 |
@@ -127,11 +127,11 @@
 | CNV-102 | 整理组内内容 | canvas-v2/src/editor/organize-groups.test.ts:49 | 选中组后从内向外按实际高度整理，扩张时避让邻居，无选区时整理全部组，锁定节点冲突则整体拒绝。 | 待迁移 |
 | CNV-103 | 跨组对齐 | canvas-v2/src/editor/selection-layout.test.ts:43 | 选择根节点与组内节点，分别向左右、上下及两个轴的中心对齐，按真实尺寸定位，未选节点不变。 | 部分实现 |
 | CNV-104 | 等距分布 | canvas-v2/src/editor/selection-layout.test.ts:72 | 选择三个以上不同大小节点，按横向和纵向分布使间距一致，锁定节点及锁定祖先固定，一步撤销恢复全部几何。 | 部分实现 |
-| CNV-105 | 自动布局 | canvas-v2/src/editor/auto-layout.v2.test.ts:14 | 对有分支的图重复整理，依赖从左到右且结果稳定，其他父级和锁定节点不移动。 | 待迁移 |
-| CNV-106 | 横纵排列 | canvas-v2/src/editor/group-selection-regression.test.ts:57 | 分别执行水平排列、垂直排列和智能布局，含锁定子项的组不被整体移走。 | 待迁移 |
-| CNV-107 | 对齐辅助线 | canvas-v2/src/editor/snap-guides.v2.test.ts:27 | 拖近多个节点时两轴分别吸附最近边缘或中心，辅助线只跨对应节点，远离阈值或关闭吸附后自由定位。 | 待迁移 |
-| CNV-108 | 吸附落点 | canvas-v2/src/editor/drag-snap.v2.test.ts:29 | 松手后保存的坐标与最后吸附位置一致，同时拖多节点时相对间距不被单点吸附破坏。 | 待迁移 |
-| CNV-109 | 拖动复制 | canvas-v2/src/editor/alt-drag.v2.test.ts:36 | Alt 拖动复制选区和内部边，Shift 加 Alt 拖动还保留外部输入，两者都不复制外部输出。 | 部分实现 |
+| CNV-105 | 自动布局 | canvas-v2/src/editor/auto-layout.v2.test.ts:14 | 对有分支的图重复整理，依赖从左到右且结果稳定，其他父级和锁定节点不移动。 | 部分实现 |
+| CNV-106 | 横纵排列 | canvas-v2/src/editor/group-selection-regression.test.ts:57 | 分别执行水平排列、垂直排列和智能布局，含锁定子项的组不被整体移走。 | 部分实现 |
+| CNV-107 | 对齐辅助线 | canvas-v2/src/editor/snap-guides.v2.test.ts:27 | 拖近多个节点时两轴分别吸附最近边缘或中心，辅助线只跨对应节点，远离阈值或关闭吸附后自由定位。 | 待实机 |
+| CNV-108 | 吸附落点 | canvas-v2/src/editor/drag-snap.v2.test.ts:29 | 松手后保存的坐标与最后吸附位置一致，同时拖多节点时相对间距不被单点吸附破坏。 | 待实机 |
+| CNV-109 | 拖动复制 | canvas-v2/src/editor/alt-drag.v2.test.ts:36 | Alt 拖动复制选区和内部边，Shift 加 Alt 拖动还保留外部输入，两者都不复制外部输出。 | 待实机 |
 | CNV-110 | 复制组 | canvas-v2/src/editor/alt-drag.v2.test.ts:52 | 复制组时递归复制后代并重映射父级，只复制局部子节点时留在原组。 | 待迁移 |
 | CNV-111 | 选区复制 | canvas-v2/src/editor/clipboard.v2.test.ts:22 | 粘贴后节点和边均有新编号，仅保留内部连线，只偏移顶层节点，源选区与原相对位置不变。 | 部分实现 |
 | CNV-112 | 粘贴校验 | canvas-v2/src/editor/clipboard.test.ts:14 | 对缺父级、非法端口、重复边、超限内容和未知可执行节点整批拒绝，不插入残缺节点。 | 部分实现 |
@@ -374,11 +374,11 @@
 | CNV-319 | 图片数量 | canvas-v2/src/runtime/run-preflight.test.ts:210 | 展开批次后核对实际输入数量，图层可使用二十个有序位图输入，第二十一个或隐藏层失效引用必须阻止。 | 待迁移 |
 | CNV-320 | 处理结果校验 | electron/canvas-run-preparations.test.ts:158 | 仅本次任务正在等待的图像处理可接收一至十六份 PNG，核对数量、尺寸及顺序，只入库一次，错误回执不套用。 | 待迁移 |
 | CNV-321 | 工具参数 | canvas-v2/src/image-tools/image-tool-persistence.test.ts:125 | 保存再打开裁剪、拼图、宫格切分和平铺，保留配方与顺序，出现不匹配工具或未知参数时拒绝保存或导入。 | 待迁移 |
-| CNV-322 | 裁剪框 | canvas-v2/src/image-tools/crop-editor-state.test.ts:9 | 按原图像素锁定自定义比例，拖动或缩放不越界，接近中心和边缘时吸附，无效比例保留原框。 | 待迁移 |
+| CNV-322 | 裁剪框 | canvas-v2/src/image-tools/crop-editor-state.test.ts:9 | 按原图像素锁定自定义比例，拖动或缩放不越界，接近中心和边缘时吸附，无效比例保留原框。 | 部分实现 |
 | CNV-323 | 裁剪输出 | canvas-v2/src/image-tools/crop-editor-state.test.ts:48 | 锁定输出比例后编辑宽或高、同步裁剪尺寸、旋转九十度，尺寸按新方向交换，反复取整不改变锁定比例。 | 部分实现 |
 | CNV-324 | 旋转与翻转 | canvas-v2/src/image-tools/geometry.test.ts:63 | 对带四角标记的样图执行裁剪、旋转、水平及垂直翻转，核对输出像素方向和设定尺寸。 | 部分实现 |
-| CNV-325 | 宫格切片 | canvas-v2/src/image-tools/geometry.test.ts:46 | 把奇数宽高图片按行切分，余数分摊后边缘像素不丢失，边距导致单格不足一像素时拒绝。 | 待迁移 |
-| CNV-326 | 切片输出 | electron/canvas-run-engine.test.ts:1747 | 单图连接只传当前切片，批量连接依序传全部，切换切片后下游采用新选择。 | 待迁移 |
+| CNV-325 | 宫格切片 | canvas-v2/src/image-tools/geometry.test.ts:46 | 把奇数宽高图片按行切分，余数分摊后边缘像素不丢失，边距导致单格不足一像素时拒绝。 | 待实机 |
+| CNV-326 | 切片输出 | electron/canvas-run-engine.test.ts:1747 | 单图连接只传当前切片，批量连接依序传全部，切换切片后下游采用新选择。 | 部分实现 |
 | CNV-327 | 切片持久化 | canvas-v2/src/image-tools/image-tool-persistence.test.ts:195 | 保存重开或删除宫格后撤销，恢复各片顺序与选择，未准备好的槽位不被后来的图片占用。 | 待迁移 |
 | CNV-328 | 拼接尺寸 | canvas-v2/src/image-tools/collage-layout.test.ts:12 | 横拼、竖拼按原始长宽比及间隔、边距计算输出并限制最大尺寸，固定画布下适应和铺满不拉伸原图。 | 待迁移 |
 | CNV-329 | 主图拼版 | canvas-v2/src/image-tools/collage-layout.test.ts:41 | 两张或三张图片切换主图在左和主图在上，每张占独立区域，样式中的水印只绘制一次。 | 待迁移 |

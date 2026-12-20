@@ -65,6 +65,7 @@ impl Studio {
             Dialog::Tools => self.planner(width, height, cx),
             Dialog::Library => self.library(cx),
             Dialog::Find => self.find_dialog(height, cx),
+            Dialog::Photo(editor) => self.photo_dialog(editor, width, height, cx),
             Dialog::Projects { page } => self.projects_dialog(*page, height, cx),
             Dialog::Inspection {
                 scope,
@@ -331,12 +332,31 @@ impl Studio {
             .child(small(
                 "数字表示节点数量。各张画布独立保留编辑，性能测试只在同等规模的内置示例上运行。",
             ))
-            .child(row().justify_end().child(action(
-                "benchmark",
-                Cmd::Benchmark,
-                "开始性能测试",
-                I::Activity,
-                cx,
-            )))
+            .child(
+                row()
+                    .justify_end()
+                    .when(self.board.scale == 0 && self.files.initial.is_some(), |d| {
+                        d.child(
+                            secondary(
+                                "restore-first",
+                                "恢复本次初始版本…",
+                                FileCmd::Replace(Intent::Initial),
+                                cx,
+                            )
+                            .tooltip(|w, c| {
+                                Tooltip::new("预览本次打开或首次保存时的状态，确认后生成未保存副本")
+                                    .build(w, c)
+                            }),
+                        )
+                        .child(gap())
+                    })
+                    .child(action(
+                        "benchmark",
+                        Cmd::Benchmark,
+                        "开始性能测试",
+                        I::Activity,
+                        cx,
+                    )),
+            )
     }
 }

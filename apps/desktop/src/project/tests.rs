@@ -66,6 +66,50 @@ fn save_undo_reopen_and_recover_without_overwriting_either_side() {
 }
 
 #[test]
+fn restore_first_open_is_pathless_and_does_not_rotate_the_disk_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("初始.xmcanvas");
+    let Loaded {
+        mut board, project, ..
+    } = Loaded::blank();
+    assert!(project.initial().is_none());
+    board.insert(Kind::Prompt, false);
+    board.update_selected(|n| n.text = "甲 初始".into());
+    let mut saved = project
+        .write(&board.snapshot(), Some(path.clone()))
+        .unwrap();
+    let first = saved.initial().unwrap();
+    for value in ["乙", "丙", "丁"] {
+        board.update_selected(|n| n.text = value.into());
+        saved = saved.write(&board.snapshot(), None).unwrap();
+    }
+    let backup = store::backup_path(&path);
+    let latest = fs::read(&path).unwrap();
+    let earlier = fs::read(&backup).unwrap();
+    assert_eq!(
+        Board::decode(&latest).unwrap().current().unwrap().text,
+        "丁"
+    );
+    assert_eq!(
+        Board::decode(&earlier).unwrap().current().unwrap().text,
+        "丙"
+    );
+    let restored = first.review().unwrap();
+    assert_eq!(restored.board.current().unwrap().text, "甲 初始");
+    assert!(!restored.notes.is_empty() && restored.project.dirty(&restored.board));
+    assert!(restored.project.initial().is_none());
+    assert!(restored.project.write(&restored.board, None).is_err());
+    assert!(
+        restored
+            .project
+            .write(&restored.board, Some(path.clone()))
+            .is_err()
+    );
+    assert_eq!(fs::read(&path).unwrap(), latest);
+    assert_eq!(fs::read(&backup).unwrap(), earlier);
+}
+
+#[test]
 fn external_replacement_and_broken_file_never_claim_success() {
     let dir = tempfile::tempdir().unwrap();
     let target = dir.path().join("原图.xmcanvas");

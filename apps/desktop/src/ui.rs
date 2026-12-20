@@ -14,6 +14,7 @@ use gpui_component::{
 };
 use gpui_kit::assets::IconName as I;
 
+pub(crate) mod crop;
 mod dialogs;
 pub(crate) mod find;
 mod group;
@@ -520,6 +521,21 @@ impl Studio {
                                     "从本地选择图片"
                                 }),
                         )
+                        .when(!attached && !item.missing_media, |d| {
+                            d.child(
+                                flat("edit-example", Cmd::File(FileCmd::UseExample), cx)
+                                    .w_full()
+                                    .h(px(32.))
+                                    .bg(rgb(ACTIVE))
+                                    .text_color(rgb(GOLD))
+                                    .text_size(px(12.))
+                                    .child("载入示例原图  ·  1280 × 720")
+                                    .tooltip(|w, c| {
+                                        Tooltip::new("重新绘制选中的示例，用于裁剪、旋转和导出")
+                                            .build(w, c)
+                                    }),
+                            )
+                        })
                         .child(small("直接保存会保留原图的元数据。").text_color(rgb(SUBTLE))),
                 );
             }
@@ -585,7 +601,16 @@ impl Studio {
                                 .child(adjust("flip-y", "上下镜像", FlipVertical)),
                         )
                         .child(
-                            small("旋转或镜像会生成不含原始元数据的 PNG，可撤销。")
+                            flat("photo-edit", Cmd::File(FileCmd::EditPhoto), cx)
+                                .h(px(33.))
+                                .w_full()
+                                .bg(rgb(0x243449))
+                                .text_size(px(13.))
+                                .child(glyph(I::Scan, 15.))
+                                .child("裁剪与宫格切片"),
+                        )
+                        .child(
+                            small("编辑会生成不含原始元数据的 PNG，可撤销。")
                                 .text_color(rgb(SUBTLE)),
                         )
                         .child(
@@ -744,6 +769,7 @@ impl Studio {
                     };
                     s.brush.paint(&s.board, area, wire, w, c);
                     s.paint_group(area, w);
+                    s.paint_guides(area, w);
                 })
             },
         )
@@ -822,6 +848,16 @@ impl Studio {
                     .px(px(8.))
                     .text_size(px(12.))
                     .child("近看"),
+            )
+            .child(split())
+            .child(
+                flat("snap-drag", Cmd::Snap, cx)
+                    .h(px(29.))
+                    .px(px(7.))
+                    .text_size(px(12.))
+                    .when(self.snapping, |d| d.bg(rgb(ACTIVE)).text_color(rgb(GOLD)))
+                    .child("吸附")
+                    .tooltip(|w, c| Tooltip::new("拖动节点时自动对齐").build(w, c)),
             );
         let mut wrap = div()
             .relative()
@@ -1178,6 +1214,8 @@ impl Studio {
                 ("删除  /  取消操作", "Delete  /  Esc"),
                 ("撤销  /  重做", "Ctrl + Z  /  Ctrl + Y"),
                 ("全览  /  近看", "F  /  0"),
+                ("自动排列整图", "Ctrl + L"),
+                ("在指定位置快速添加", "双击空白处"),
                 ("压力图  /  工作画布", "1 ～ 4  /  5"),
                 ("新建  /  打开  /  保存", "Ctrl + N  /  O  /  S"),
                 ("导入  /  另存为", "Ctrl + Shift + I  /  S"),

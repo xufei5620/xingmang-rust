@@ -24,6 +24,32 @@ pub(crate) fn export_to(mut path: PathBuf, picture: &Picture) -> Result<PathBuf,
 }
 
 impl Studio {
+    pub(super) fn render_example(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(n) = self.board.current().filter(|n| {
+            matches!(
+                n.kind,
+                crate::board::Kind::Image | crate::board::Kind::Preview
+            ) && n.media_id.is_none()
+                && !n.missing_media
+        }) else {
+            return;
+        };
+        let art = n.art;
+        self.files.dialog = Dialog::Busy("正在绘制示例原图…");
+        cx.spawn_in(w, async move |this, cx| {
+            let pic = cx
+                .background_executor()
+                .spawn(async move {
+                    crate::paint::example_png(art)
+                        .map_err(|_| "无法生成示例原图".to_string())
+                        .and_then(|bytes| Picture::decode(bytes).map_err(|e| e.to_string()))
+                })
+                .await;
+            let _ = this.update_in(cx, |s, w, c| s.accept_picture(pic, w, c));
+        })
+        .detach();
+    }
+
     pub(crate) fn selected_picture(&self) -> Option<&Picture> {
         self.board
             .picture(self.board.current()?.media_id.as_deref()?)

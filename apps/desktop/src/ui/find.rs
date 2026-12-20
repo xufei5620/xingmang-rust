@@ -8,6 +8,7 @@ mod results;
 use results::{Hit, KINDS, Results, excerpt};
 
 pub(crate) struct Finder {
+    pub(crate) preferred: Option<[f64; 2]>,
     input: Entity<InputState>,
     trap: FocusHandle,
     results: Results,
@@ -29,6 +30,7 @@ impl Finder {
             }
         });
         Self {
+            preferred: None,
             input,
             trap: cx.focus_handle().tab_stop(false),
             results: Results::default(),
@@ -58,6 +60,7 @@ impl Studio {
         }
         self.files.dialog = Dialog::Find;
         self.finder.results.quick = quick;
+        self.finder.preferred = None;
         self.finder.input.update(cx, |field, c| {
             let placeholder = if quick {
                 "输入节点类型，如文本、图像、色板或预览"
@@ -141,7 +144,14 @@ impl Studio {
         };
         if self.finder.is_quick() {
             self.files.dialog = Dialog::None;
-            self.exec(Cmd::Insert(KINDS[index]), w, cx);
+            let cmd = self
+                .finder
+                .preferred
+                .take()
+                .map_or(Cmd::Insert(KINDS[index]), |p| {
+                    Cmd::InsertAt(KINDS[index], p)
+                });
+            self.exec(cmd, w, cx);
         } else if self.board.nodes.get(index).is_some_and(|n| !n.hidden) {
             self.jump_to(index, w, cx);
         }

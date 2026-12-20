@@ -3,6 +3,8 @@
 #![forbid(unsafe_code)]
 
 mod container;
+mod edit;
+pub use edit::{CropRect, GridSplit, MAX_EDIT_EDGE};
 #[cfg(test)]
 mod tests;
 mod transform;
@@ -32,6 +34,11 @@ const MAX_DECODE_BYTES: u64 = 128 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MediaError {
+    InvalidCrop,
+    InvalidGrid,
+    InvalidGridCell,
+    EditDimensions,
+    EditTooLarge,
     Empty,
     TooLarge,
     Unsupported,
@@ -48,6 +55,13 @@ pub enum MediaError {
 impl fmt::Display for MediaError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Self::InvalidCrop => "裁剪区域必须在原图内且至少包含一个像素。",
+            Self::InvalidGrid => {
+                "宫格行列须为 1 至 4，间距和边距须为 0 至 512 像素，每格至少一个像素。"
+            }
+            Self::InvalidGridCell => "所选格子超出了当前宫格范围。",
+            Self::EditDimensions => "裁剪或切片后的宽高须在 1 至 4096 像素之间。",
+            Self::EditTooLarge => "切片的 PNG 合计不能超过 20 MiB，请减少切片范围或选择单格。",
             Self::Empty => "图片内容为空。",
             Self::TooLarge => "单张图片不能超过 20 MiB。",
             Self::Unsupported => "仅支持 PNG、JPEG 和静态 WebP 图片。",

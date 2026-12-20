@@ -70,6 +70,24 @@ fn image_from_bgra(buf: Vec<u8>, width: u32, height: u32) -> Arc<RenderImage> {
     );
     Arc::new(RenderImage::new(vec![frame]))
 }
+/// Redraw at the working resolution instead of enlarging a thumbnail.
+pub fn example_png(index: usize) -> ::image::ImageResult<Vec<u8>> {
+    use ::image::ImageEncoder;
+    let rgba = art::landscape(index, 1280, 720);
+    if rgba.len() != 1280 * 720 * 4 {
+        return Err(::image::ImageError::IoError(std::io::Error::other(
+            "无法分配示例图片",
+        )));
+    }
+    let mut bytes = Vec::new();
+    ::image::codecs::png::PngEncoder::new(&mut bytes).write_image(
+        &rgba,
+        1280,
+        720,
+        ::image::ExtendedColorType::Rgba8,
+    )?;
+    Ok(bytes)
+}
 pub fn landscape(idx: usize) -> Arc<RenderImage> {
     let mut bytes = art::landscape(idx, 512, 288);
     for p in bytes.as_chunks_mut::<4>().0 {

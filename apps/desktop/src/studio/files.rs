@@ -16,6 +16,7 @@ pub enum Intent {
     Open,
     Import,
     Project(usize),
+    Initial,
     Close,
 }
 
@@ -28,6 +29,9 @@ pub enum FileCmd {
     Attach,
     Adjust(Transform),
     ExportPhoto,
+    EditPhoto,
+    UseExample,
+    ApplyPhoto,
     AcceptCopy,
     SaveFirst,
     Discard,
@@ -55,6 +59,7 @@ pub enum Dialog {
     Library,
     Tools,
     Find,
+    Photo(Box<crate::ui::crop::PhotoEditor>),
     Projects {
         page: usize,
     },
@@ -78,6 +83,7 @@ pub struct Files {
     pub tools: Vec<Tool>,
     pub preview_realm: Realm,
     pub folder: Option<(PathBuf, xingmang_storage::ProjectListing)>,
+    pub initial: Option<crate::project::Initial>,
     pub detected: Option<xingmang_tool_planner::Detection>,
     pub detecting: bool,
     projects: [Project; 5],
@@ -91,6 +97,7 @@ impl Files {
             tools: vec![Tool::Claude, Tool::Codex],
             preview_realm: Realm::Xingmang,
             folder: None,
+            initial: None,
             chosen: None,
             detected: None,
             detecting: false,
@@ -178,6 +185,9 @@ impl Studio {
                     Inspect | InspectThrough | InspectFrom | Locate(_) | Page(_) | Back
                 ),
                 Dialog::Find => cmd == Back,
+                Dialog::Photo(ref editor) => {
+                    matches!(cmd, Back | ApplyPhoto) && !editor.composing(cx)
+                }
                 Dialog::Confirm(_) => matches!(cmd, Back | Discard | SaveFirst),
                 Dialog::Report { save_copy, .. } => cmd == Back || (cmd == SaveAs && save_copy),
                 Dialog::Tools => matches!(cmd, Toggle(_) | Back | Detect | PreviewRealm(_)),
@@ -202,6 +212,7 @@ impl Studio {
                 | SaveFirst
                 | Toggle(_)
                 | PreviewRealm(_)
+                | ApplyPhoto
                 | Detect
                 | ChooseFolder
                 | RefreshFolder
@@ -267,6 +278,18 @@ impl Studio {
             Attach => self.choose(Selection::Picture, w, cx),
             Adjust(op) => self.adjust_picture(op, w, cx),
             ExportPhoto => self.export_picture(w, cx),
+            UseExample => self.render_example(w, cx),
+            EditPhoto => {
+                if let Some(pic) = self.selected_picture() {
+                    self.files.dialog =
+                        Dialog::Photo(Box::new(crate::ui::crop::PhotoEditor::new(pic, w, cx)));
+                }
+            }
+            ApplyPhoto => {
+                if let Dialog::Photo(editor) = prior {
+                    self.apply_photo(editor, w, cx);
+                }
+            }
             Inspect | InspectThrough | InspectFrom => {
                 use xingmang_flow::Scope;
                 let scope = match (cmd, self.board.selection) {
@@ -301,7 +324,7 @@ impl Studio {
             }
             Detect => {
                 self.files.dialog = Dialog::Tools;
-                if !self.files.detecting && cfg!(target_os = "windows") {
+                if !self.files.detecting && xingmang_tool_planner::current_platform().is_some() {
                     self.files.detecting = true;
                     cx.spawn_in(w, async move |this, cx| {
                         let result = cx
@@ -392,6 +415,20 @@ impl Studio {
             Intent::Close => w.remove_window(),
             Intent::New => self.accept_loaded(Ok(Loaded::blank()), w, cx),
             Intent::Example => self.accept_loaded(Ok(Loaded::sample()), w, cx),
+            Intent::Initial => {
+                let Some(initial) = self.files.initial.clone() else {
+                    return;
+                };
+                self.files.dialog = Dialog::Busy("正在读取本次初始版本…");
+                cx.spawn_in(w, async move |this, cx| {
+                    let loaded = cx
+                        .background_executor()
+                        .spawn(async move { initial.review() })
+                        .await;
+                    let _ = this.update_in(cx, |s, w, c| s.accept_loaded(loaded, w, c));
+                })
+                .detach()
+            }
             Intent::Open | Intent::Import => {
                 if let Some(path) = self.files.chosen.take() {
                     self.load_path(path, action == Intent::Import, w, cx);
@@ -523,6 +560,7 @@ impl Studio {
                 board.resize(self.board.view.width as f32, self.board.view.height as f32);
                 self.multi.clear();
                 self.board = board;
+                self.files.initial = project.initial();
                 self.files.projects[0] = project;
                 self.hand = false;
                 self.inline = false;
@@ -604,6 +642,9 @@ impl Studio {
                 }
             }
             Ok(project) => {
+                if self.board.scale == 0 && self.files.initial.is_none() {
+                    self.files.initial = project.initial()
+                }
                 self.files.projects[self.board.scale] = project;
                 self.status = "已保存到本地".into();
                 if let Some(action) = after

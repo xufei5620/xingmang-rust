@@ -162,6 +162,18 @@ impl Job {
         require(self.scale <= 4, "invalid graph number")?;
         change(s, Cmd::Scale(self.scale), w, cx);
         match self.preset.as_str() {
+            "crop" | "slice" => {
+                let pic = xingmang_media::Picture::decode(crate::paint::example_png(2)?)
+                    .map_err(Error::other)?;
+                s.update(cx, |app, c| app.accept_picture(Ok(pic), w, c));
+                change(s, Cmd::File(FileCmd::EditPhoto), w, cx);
+                let action = if self.preset == "slice" {
+                    crate::ui::crop::Adjust::Grid
+                } else {
+                    crate::ui::crop::Adjust::Ratio(crate::studio::crop::Aspect::Square)
+                };
+                s.update(cx, |app, c| app.photo_action(action, w, c));
+            }
             "tools" => change(s, Cmd::File(FileCmd::Tools), w, cx),
             "library" => change(s, Cmd::File(FileCmd::Library), w, cx),
             "blank" => change(s, Cmd::File(FileCmd::Replace(Intent::New)), w, cx),
@@ -406,6 +418,23 @@ impl Job {
             s.read(cx).board.nodes[2] == original && s.read(cx).dirty_count() == 0,
             "sub-threshold pointer jitter never commits a movement",
         )?;
+        let shift_by = s.read(cx).board.view.z as f32 * (s.read(cx).board.nodes[2].y as f32 - 2.);
+        let snap_to = center - point(px(0.), px(shift_by));
+        hit(center, snap_to, w, cx);
+        check(
+            &mut log,
+            s.read(cx).board.nodes[2].y == 0. && s.read(cx).snap_result.is_none(),
+            "snap commits the edge shown during drag and clears the guide",
+        )?;
+        key("ctrl-z", w, cx);
+        change(s, Cmd::Snap, w, cx);
+        hit(center, snap_to, w, cx);
+        check(
+            &mut log,
+            (s.read(cx).board.nodes[2].y - 2.).abs() < 0.01,
+            "disabled snapping keeps unrounded pointer motion",
+        )?;
+        key("ctrl-z", w, cx);
         let dest = center + point(px(33.), px(47.));
         hit(center, dest, w, cx);
         let calc = node(2, false, cx);
@@ -429,6 +458,7 @@ impl Job {
             "redo drag via key",
         )?;
         key("ctrl-z", w, cx);
+        change(s, Cmd::Snap, w, cx);
         let from = node(0, true, cx);
         let to = node(2, false, cx);
         hit(from, to, w, cx);
@@ -625,6 +655,29 @@ impl Job {
         let index = s.read(cx).board.selection.unwrap();
         let start = node(index, false, cx);
         let target = start + point(px(62.), px(44.));
+        let overview_zoom = s.read(cx).board.view.z as f32;
+        hit(start, target, w, cx);
+        let assisted = node(index, false, cx);
+        let dx = f32::from(assisted.x - target.x);
+        let dy = f32::from(assisted.y - target.y);
+        writeln!(
+            File::create_new(self.output.join("snap.txt"))?,
+            "zoom={overview_zoom} offset_screen=({dx},{dy}) offset_world=({},{})",
+            dx / overview_zoom,
+            dy / overview_zoom
+        )?;
+        check(
+            &mut log,
+            dx.abs() <= 6. * overview_zoom + 0.001 && dy.abs() <= 6. * overview_zoom + 0.001,
+            "overview snap displacement stays within six world units on both axes",
+        )?;
+        key("ctrl-z", w, cx);
+        check(
+            &mut log,
+            node(index, false, cx) == start,
+            "undo restores the original card after overview snap",
+        )?;
+        change(s, Cmd::Snap, w, cx);
         let capture_before = pixels(w)?;
         send(
             PlatformInput::MouseDown(MouseDownEvent {
@@ -657,7 +710,7 @@ impl Job {
             &mut log,
             (f32::from(current.x) - f32::from(target.x)).abs() < 0.01
                 && (f32::from(current.y) - f32::from(target.y)).abs() < 0.01,
-            "selected overview card follows the mouse",
+            "selected overview card follows the mouse exactly with snapping off",
         )?;
         let dragged = pixels(w)?;
         let gold = |image: &RgbaImage, at: Point<Pixels>| {
@@ -704,6 +757,12 @@ impl Job {
             w,
             cx,
         );
+        check(
+            &mut log,
+            node(index, false, cx) == current,
+            "overview release has no displacement from the last rendered preview",
+        )?;
+        change(s, Cmd::Snap, w, cx);
         key("ctrl-z", w, cx);
         check(
             &mut log,
@@ -981,12 +1040,18 @@ impl Job {
             s.read(cx).board.current().is_some_and(|n| n.missing_media),
             "undo restores the offline media placeholder",
         )?;
-        // Use this synthetic run's rendered PNG. This never touches a user picture.
-        let photo = dir.join("start.png");
+        // Use the same synthetic full-size artwork offered in the inspector.
+        let photo = dir.join("sample.png");
+        File::create_new(&photo)?.write_all(&crate::paint::example_png(0)?)?;
         let original_bytes = fs::read(&photo)?;
         let image = crate::studio::read_picture(&photo).map_err(Error::other)?;
         let id = image.id().to_owned();
         let (ow, oh) = image.size();
+        check(
+            &mut log,
+            (ow, oh) == (1280, 720),
+            "the example is drawn at working resolution, independent of the screen",
+        )?;
         let rotated = image
             .transform(xingmang_media::Transform::Rotate90)
             .map_err(Error::other)?;
@@ -1001,6 +1066,93 @@ impl Job {
             "a local PNG replaces only the selected placeholder",
         )?;
         write_png(&self.output.join("picture.png"), &pixels(w)?)?;
+        use crate::studio::crop::Aspect;
+        use crate::ui::crop::Adjust;
+        change(s, Cmd::File(FileCmd::EditPhoto), w, cx);
+        let adjust = |cmd, w: &mut Window, cx: &mut App| {
+            s.update(cx, |app, c| app.photo_action(cmd, w, c));
+            draw(w, cx);
+        };
+        adjust(Adjust::Ratio(Aspect::Square), w, cx);
+        let photo_at = |x: f32, y: f32, c: &App| -> gpui::Result<Point<Pixels>> {
+            let Dialog::Photo(editor) = &s.read(c).files.dialog else {
+                return Err(Error::other("no photo editor").into());
+            };
+            editor
+                .probe_at(x, y)
+                .ok_or_else(|| Error::other("no image surface").into())
+        };
+        let half = (ow - oh) as f32 / (2. * ow as f32);
+        hit(
+            photo_at(half, 0., cx)?,
+            photo_at(half + 0.12, 0.15, cx)?,
+            w,
+            cx,
+        );
+        let Dialog::Photo(editor) = &s.read(cx).files.dialog else {
+            return Err(Error::other("crop dialog closed unexpectedly").into());
+        };
+        let crop = editor.frame.rect;
+        check(
+            &mut log,
+            crop.width == crop.height
+                && crop.height < oh
+                && editor.output(cx) == Some((crop.width, crop.height)),
+            "corner drag keeps the chosen aspect and updates the pixel target",
+        )?;
+        write_png(&self.output.join("crop.png"), &pixels(w)?)?;
+        let operation = editor.operation(cx).map_err(Error::other)?;
+        let cropped = operation
+            .apply(s.read(cx).selected_picture().unwrap())
+            .map_err(Error::other)?;
+        check(
+            &mut log,
+            cropped.size() == (crop.width, crop.height) && cropped.mime() == "image/png",
+            "crop operation produces the selected full-resolution PNG",
+        )?;
+        s.update(cx, |app, c| app.accept_transform(&id, Ok(cropped), w, c));
+        draw(w, cx);
+        key("ctrl-z", w, cx);
+        check(
+            &mut log,
+            s.read(cx)
+                .selected_picture()
+                .is_some_and(|pic| pic.id() == id),
+            "crop is one reversible document edit",
+        )?;
+        change(s, Cmd::File(FileCmd::EditPhoto), w, cx);
+        adjust(Adjust::Grid, w, cx);
+        adjust(Adjust::Columns(1), w, cx);
+        let last = photo_at(0.85, 0.76, cx)?;
+        hit(last, last, w, cx);
+        let Dialog::Photo(editor) = &s.read(cx).files.dialog else {
+            return Err(Error::other("grid dialog closed unexpectedly").into());
+        };
+        let tile = editor.frame.current_tile().map_err(Error::other)?;
+        let cut = editor
+            .operation(cx)
+            .map_err(Error::other)?
+            .apply(s.read(cx).selected_picture().unwrap())
+            .map_err(Error::other)?;
+        check(
+            &mut log,
+            editor.frame.tile == Some(5)
+                && tile.x + tile.width == ow
+                && tile.y + tile.height == oh
+                && cut.size() == (ow - ow * 2 / 3, oh - oh / 2),
+            "last tile includes the bottom right pixel on an uneven grid",
+        )?;
+        write_png(&self.output.join("slice.png"), &pixels(w)?)?;
+        key("escape", w, cx);
+        check(
+            &mut log,
+            matches!(s.read(cx).files.dialog, Dialog::None)
+                && s.read(cx)
+                    .selected_picture()
+                    .is_some_and(|pic| pic.original() == original_bytes.as_slice())
+                && fs::read(&photo)? == original_bytes,
+            "cancelling a grid edit leaves the source file and board untouched",
+        )?;
         let save_path = dir.join("山海 图片");
         let written = crate::studio::export_to(save_path, s.read(cx).selected_picture().unwrap())
             .map_err(Error::other)?;
@@ -1190,6 +1342,37 @@ impl Job {
             "A, B and C remain independent files and the original backup is restorable",
         )?;
         key("escape", w, cx);
+        change(s, Cmd::File(FileCmd::Library), w, cx);
+        change(s, Cmd::File(FileCmd::Replace(Intent::Initial)), w, cx);
+        check(
+            &mut log,
+            matches!(s.read(cx).files.dialog, Dialog::Confirm(Intent::Initial)),
+            "restoring the initial state never discards a newer dirty graph silently",
+        )?;
+        key("escape", w, cx);
+        let restore = s
+            .read(cx)
+            .files
+            .initial
+            .clone()
+            .ok_or_else(|| Error::other("lost initial version"))?
+            .review();
+        s.update(cx, |app, c| app.accept_loaded(restore, w, c));
+        draw(w, cx);
+        check(
+            &mut log,
+            matches!(&s.read(cx).files.dialog,Dialog::Review(loaded,_) if loaded.project.path().is_none()&&loaded.board.picture(&id).is_some()),
+            "initial copy retains the first picture with no writable original path",
+        )?;
+        write_png(&self.output.join("initial.png"), &pixels(w)?)?;
+        key("escape", w, cx);
+        check(
+            &mut log,
+            fs::read(&dest)? == second
+                && fs::read(&backup)? == first
+                && s.read(cx).project().dirty(&s.read(cx).board),
+            "cancelling the initial copy preserves the disk, backup and current edit",
+        )?;
         change(s, Cmd::File(FileCmd::Tools), w, cx);
         let selected = s.read(cx).files.tools.len();
         change(
@@ -1386,6 +1569,39 @@ impl Job {
             "select all includes all five visible cards",
         )?;
         write_png(&self.output.join("group.png"), &pixels(w)?)?;
+        let before_layout: Vec<_> = s
+            .read(cx)
+            .board
+            .visible_nodes()
+            .map(|(_, n)| (n.x, n.y))
+            .collect();
+        change(
+            s,
+            Cmd::Select(crate::studio::SelectCmd::Layout(
+                crate::board::LayoutMode::Smart,
+            )),
+            w,
+            cx,
+        );
+        let graph = &s.read(cx).board.nodes;
+        check(
+            &mut log,
+            graph[0].x + graph[0].w <= graph[2].x && graph[2].x + graph[2].w <= graph[3].x,
+            "dependency layout puts upstream cards in earlier columns",
+        )?;
+        write_png(&self.output.join("layout.png"), &pixels(w)?)?;
+        key("ctrl-z", w, cx);
+        check(
+            &mut log,
+            s.read(cx)
+                .board
+                .visible_nodes()
+                .map(|(_, n)| (n.x, n.y))
+                .eq(before_layout),
+            "undo restores the exact geometry after layout",
+        )?;
+        key("ctrl-a", w, cx);
+
         change(
             s,
             Cmd::Select(crate::studio::SelectCmd::Arrange(
@@ -1513,6 +1729,62 @@ impl Job {
             &mut log,
             matches!(s.read(cx).files.dialog, Dialog::None),
             "Escape dismisses find",
+        )?;
+        key("5", w, cx);
+        key("ctrl-l", w, cx);
+        check(
+            &mut log,
+            s.read(cx).board.snap_fit && s.read(cx).board.counts() == (5, 4),
+            "Ctrl L arranges the entire graph without changing links",
+        )?;
+        s.update(cx, |app, c| app.accept_loaded(Ok(Loaded::blank()), w, c));
+        draw(w, cx);
+        let [ox, oy] = s.read(cx).origin;
+        let blank = pos(ox + 164., oy + 130.);
+        let location = s.read(cx).board.view.world(s.read(cx).local(blank));
+        send(
+            PlatformInput::MouseDown(MouseDownEvent {
+                position: blank,
+                button: MouseButton::Left,
+                click_count: 2,
+                ..Default::default()
+            }),
+            w,
+            cx,
+        );
+        send(
+            PlatformInput::MouseUp(MouseUpEvent {
+                position: blank,
+                button: MouseButton::Left,
+                click_count: 2,
+                ..Default::default()
+            }),
+            w,
+            cx,
+        );
+        check(
+            &mut log,
+            matches!(s.read(cx).files.dialog, Dialog::Find) && s.read(cx).finder.is_quick(),
+            "double click on empty space opens quick add",
+        )?;
+        key("enter", w, cx);
+        check(
+            &mut log,
+            s.read(cx)
+                .board
+                .current()
+                .is_some_and(|n| n.center() == location),
+            "an unobstructed double-click inserts at the indicated world position",
+        )?;
+        let first = s.read(cx).board.current().unwrap().clone();
+        change(s, Cmd::InsertAt(crate::board::Kind::Image, location), w, cx);
+        check(
+            &mut log,
+            s.read(cx)
+                .board
+                .current()
+                .is_some_and(|n| n.x + n.w + 28. <= first.x && n.y + n.h + 28. <= first.y),
+            "a second card at the same position avoids overlap by the original gap",
         )?;
         Ok(())
     }

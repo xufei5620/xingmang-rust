@@ -103,7 +103,7 @@ impl Raster {
     }
 }
 
-fn source_position(
+pub(super) fn source_position(
     orientation: Orientation,
     (width, height): (u32, u32),
     x: u32,
@@ -121,10 +121,10 @@ fn source_position(
     }
 }
 
-struct PngOutput {
-    bytes: Vec<u8>,
-    limit: usize,
-    failure: Option<MediaError>,
+pub(super) struct PngOutput {
+    pub(super) bytes: Vec<u8>,
+    pub(super) limit: usize,
+    pub(super) failure: Option<MediaError>,
 }
 
 impl Write for PngOutput {
