@@ -88,6 +88,26 @@ pub fn example_png(index: usize) -> ::image::ImageResult<Vec<u8>> {
     )?;
     Ok(bytes)
 }
+/// Draw the workbench header just once. Crossfade in the image buffer so
+/// resizing the view only changes placement, never re-rasterizes the scene.
+pub fn panorama(idx: usize, base: u32) -> Arc<RenderImage> {
+    const W: u32 = 832;
+    const H: u32 = 384;
+    let mut bytes = art::landscape(idx, W, H);
+    let [_, r, g, b] = base.to_be_bytes();
+    for row in bytes.as_chunks_mut::<{ 4 * W as usize }>().0 {
+        for (x, p) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let t = (x as f32 / (W as f32 * 0.58)).min(1.);
+            let blend = t * t * (3. - 2. * t);
+            for (dst, bg) in p.iter_mut().zip([r, g, b]) {
+                *dst = (*dst as f32 * blend + bg as f32 * (1. - blend)).round() as u8;
+            }
+            p.swap(0, 2);
+        }
+    }
+    image_from_bgra(bytes, W, H)
+}
+
 pub fn landscape(idx: usize) -> Arc<RenderImage> {
     let mut bytes = art::landscape(idx, 512, 288);
     for p in bytes.as_chunks_mut::<4>().0 {

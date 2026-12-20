@@ -16,26 +16,26 @@
 | DSK-008 | 欢迎页能力 | src/renderer-v2/features/auth/Welcome.tsx:91 | 验证登录、注册、步骤、协议、隐私和外观入口。历史站包不提供新注册，低配设备停止昂贵动画。 | 待迁移 |
 | DSK-009 | 协议阅读 | src/renderer-v2/features/auth/LegalDocument.tsx:24 | 从欢迎页或设置打开协议和隐私政策，显示排版内容，空内容有说明，读取失败可重试，返回后原界面可继续操作。 | 待迁移 |
 | DSK-010 | 启动提醒 | src/renderer-v2/features/app/startup-notice.test.ts:89 | 重复收到同一检查的结果只保留最新一张。不同检查分开展示，非紧急提示等引导结束后再出现，无异常不报错。 | 待迁移 |
-| DSK-011 | 主导航顺序 | src/renderer-v2/registry/shell.ts:16 | 主栏依次进入首页、创作、记录、遥控、插件，再进入教程、检查、反馈与客服。当前项高亮，页面标题和个人中心分页随之变化。 | 待迁移 |
+| DSK-011 | 主导航顺序 | src/renderer-v2/registry/shell.ts:16 | 主栏依次进入首页、创作、记录、遥控、插件，再进入教程、检查、反馈与客服。当前项高亮，页面标题和个人中心分页随之变化。 | 部分实现 |
 | DSK-012 | 固定入口 | src/renderer-v2/features/shell/Shell.test.tsx:164 | 缩短窗口并滚动菜单，设置、账号卡和有权限时的充值入口仍可见。无应用内充值权限时隐藏充值入口。 | 待迁移 |
-| DSK-013 | 侧栏折叠与窄窗 | src/renderer-v2/features/shell/Shell.tsx:319 | 宽窗收起侧栏后重开保留偏好。窄窗默认图标栏，展开浮层后切页、点外侧或按 Esc 收起，不改宽窗偏好。 | 待迁移 |
-| DSK-014 | 历史入口兼容 | src/renderer-v2/features/app/useAppNavigation.ts:119 | 从旧导航请求打开安装卸载、备份、更新、精选、外接工具、技能，分别落到首页、设置对应卡片或插件对应栏目。侧栏不重复列旧页。 | 待迁移 |
-| DSK-015 | 创作入口兼容 | src/renderer-v2/features/app/useAppNavigation.ts:125 | 从教程进入视频剪辑时转到创作的视频项目，从全局搜索打开作品库时定位到作品列表。直接打开画布仍唤起独立窗口。 | 待迁移 |
+| DSK-013 | 侧栏折叠与窄窗 | src/renderer-v2/features/shell/Shell.tsx:319 | 宽窗收起侧栏后重开保留偏好。窄窗默认图标栏，展开浮层后切页、点外侧或按 Esc 收起，不改宽窗偏好。 | 部分实现 |
+| DSK-014 | 历史入口兼容 | src/renderer-v2/features/app/useAppNavigation.ts:119 | 从旧导航请求打开安装卸载、备份、更新、精选、外接工具、技能，分别落到首页、设置对应卡片或插件对应栏目。侧栏不重复列旧页。 | 部分实现 |
+| DSK-015 | 创作入口兼容 | src/renderer-v2/features/app/useAppNavigation.ts:125 | 从教程进入视频剪辑时转到创作的视频项目，从全局搜索打开作品库时定位到作品列表。直接打开画布仍唤起独立窗口。 | 部分实现 |
 | DSK-016 | 受限入口 | src/renderer-v2/features/app/useAppNavigation.ts:128 | 未登录进入需账号的页面时引导登录，恢复登录中提示稍候。恢复暂时失败时保留登录态并自动重试。 | 待迁移 |
 | DSK-017 | 多次定位 | src/renderer-v2/features/app/useAppNavigation.ts:100 | 连续两次从其他位置跳转到同一设置行、教程章、个人中心分页或日志页，两次均到达指定内容，已在检查页时开始检查会重查。 | 待迁移 |
-| DSK-018 | 后退历史 | src/renderer-v2/features/app/useAppNavigation.ts:23 | 跨页后按 Windows 或 Linux 的 Alt+左箭头、macOS 的 ⌘[ 返回。跳过不可访问页，同页刷新不叠加记录，个人中心返回文案指向实际来源。 | 待迁移 |
-| DSK-019 | 焦点与读屏 | src/renderer-v2/features/shell/Shell.tsx:546 | 键盘可跳到正文，切页播报新页名并将焦点移入正文。打开的弹窗或已聚焦的正文输入框不会被抢焦点。 | 待迁移 |
-| DSK-020 | 滚动位置 | src/renderer-v2/features/shell/Shell.tsx:592 | 长页面滚动后切走再返回，内容加载完能恢复原位置。用户已滚动或按搜索定位到指定行时停止恢复旧位置。 | 待迁移 |
+| DSK-018 | 后退历史 | src/renderer-v2/features/app/useAppNavigation.ts:23 | 跨页后按 Windows 或 Linux 的 Alt+左箭头、macOS 的 ⌘[ 返回。跳过不可访问页，同页刷新不叠加记录，个人中心返回文案指向实际来源。 | 部分实现 |
+| DSK-019 | 焦点与读屏 | src/renderer-v2/features/shell/Shell.tsx:546 | 键盘可跳到正文，切页播报新页名并将焦点移入正文。打开的弹窗或已聚焦的正文输入框不会被抢焦点。 | 部分实现 |
+| DSK-020 | 滚动位置 | src/renderer-v2/features/shell/Shell.tsx:592 | 长页面滚动后切走再返回，内容加载完能恢复原位置。用户已滚动或按搜索定位到指定行时停止恢复旧位置。 | 部分实现 |
 | DSK-021 | 侧栏账号摘要 | src/renderer-v2/features/shell/Shell.test.tsx:98 | 分别模拟登录恢复、余额读取失败、余额为零和余额不足。展示占位、可重试的未知金额、真实零值和低余额提醒，历史账号有来源标记。 | 待迁移 |
 | DSK-022 | 状态栏与角标 | src/renderer-v2/features/shell/Shell.tsx:790 | 核对检查结果、Node.js、当前账号、余额、已装数量和应用版本。点对应入口到检查、账号、充值、首页或版本卡，遥控开启时才显示遥控状态。 | 待迁移 |
 | DSK-023 | 网络位置 | src/renderer-v2/features/shell/network.test.ts:44 | 状态栏只显示国家或未知，悬停可查看有效公网地址。点击刷新，旧扫描晚返回也不会覆盖新结果。 | 待迁移 |
 | DSK-024 | 离线提示 | src/renderer-v2/features/shell/online-status.test.ts:12 | 模拟系统断网、连续本机连接失败、代理要求认证和网络门户拦截，显示对应恢复建议。单次业务错误不误报断网，断网时保留最近余额信息。 | 待迁移 |
 | DSK-025 | 后台工作入口 | src/renderer-v2/features/shell/Shell.test.tsx:408 | 开始可后台运行的任务后切换页面，侧栏出现可返回任务页的状态提示。回到任务页或任务结束时隐藏。 | 待迁移 |
-| DSK-026 | 命令面板唤起 | src/renderer-v2/features/shell/Shell.tsx:525 | 点击顶栏搜索或按 Ctrl+K、⌘K 打开面板。正文按斜杠聚焦页内搜索，编辑文字、选菜单、输入法组字或弹窗占用快捷键时不抢焦点。 | 待迁移 |
-| DSK-027 | 命令模式与排序 | src/renderer-v2/features/shell/Shell.tsx:160 | 空查询优先展示常用操作和最近访问页。输入半角或全角大于号仅列操作与工具，斜杠仅列页面，切换筛选保留查询词。 | 待迁移 |
-| DSK-028 | 命令匹配 | src/renderer-v2/features/shell/command-search.test.ts:206 | 用旧页名、常用说法和多个关键词搜索。所有词都匹配，教程标题命中优先并限制条数，当前账号或平台不可用的项目不出现。 | 待迁移 |
-| DSK-029 | 命令执行 | src/renderer-v2/features/shell/Shell.tsx:462 | 从面板启动检查、切主题、打开帮助，或按工具状态选择安装、配置、打开。选择结果后面板关闭，同一目标的重名结果不重复展示。 | 待迁移 |
-| DSK-030 | 命令键盘操作 | src/renderer-v2/features/shell/Shell.tsx:825 | 用上下键循环选择，Home、End 到首尾，回车执行所选项，Esc 关闭。长列表随选择滚动，选中项始终可见。 | 待迁移 |
+| DSK-026 | 命令面板唤起 | src/renderer-v2/features/shell/Shell.tsx:525 | 点击顶栏搜索或按 Ctrl+K、⌘K 打开面板。正文按斜杠聚焦页内搜索，编辑文字、选菜单、输入法组字或弹窗占用快捷键时不抢焦点。 | 部分实现 |
+| DSK-027 | 命令模式与排序 | src/renderer-v2/features/shell/Shell.tsx:160 | 空查询优先展示常用操作和最近访问页。输入半角或全角大于号仅列操作与工具，斜杠仅列页面，切换筛选保留查询词。 | 部分实现 |
+| DSK-028 | 命令匹配 | src/renderer-v2/features/shell/command-search.test.ts:206 | 用旧页名、常用说法和多个关键词搜索。所有词都匹配，教程标题命中优先并限制条数，当前账号或平台不可用的项目不出现。 | 部分实现 |
+| DSK-029 | 命令执行 | src/renderer-v2/features/shell/Shell.tsx:462 | 从面板启动检查、切主题、打开帮助，或按工具状态选择安装、配置、打开。选择结果后面板关闭，同一目标的重名结果不重复展示。 | 部分实现 |
+| DSK-030 | 命令键盘操作 | src/renderer-v2/features/shell/Shell.tsx:825 | 用上下键循环选择，Home、End 到首尾，回车执行所选项，Esc 关闭。长列表随选择滚动，选中项始终可见。 | 部分实现 |
 | DSK-031 | 教程搜索延迟 | src/renderer-v2/features/shell/Shell.tsx:421 | 延迟加载教程正文，其他命令仍可选。回车等待中的首次教程查询只在原查询有效时跳转，换词或关闭取消跳转。无结果时可带词去教程搜索。 | 待迁移 |
 | DSK-032 | 全局快捷键 | src/renderer-v2/features/settings/SettingsPage.tsx:107 | 打开快捷键说明，核对设置、按编号打开工具、缩放、全屏和关弹窗操作。编号上限随平台实际工具变化，macOS 显示本机组合键。 | 待迁移 |
 | DSK-033 | 公告与帮助 | src/renderer-v2/features/shell/Shell.tsx:782 | 登录后顶栏铃铛可打开公告并表示未读状态，退出后隐藏公告。帮助入口仍可进入客服操作。 | 待迁移 |
@@ -117,9 +117,9 @@
 | DSK-109 | 错误报告 | electron/crash-report.test.ts:197 | 通过本地模拟接收器检查仅有脱敏异常、必要版本和系统信息，无账号、路径、密钥或对话。关闭、开发、本地包及 CI 环境不发送。 | 待迁移 |
 | DSK-110 | 错误报告限流 | electron/crash-reporter.test.ts:58 | 同一崩溃循环不上报多次。关闭后丢弃排队请求，遇限流、重定向或超时停止相应发送，主流程可继续。 | 待迁移 |
 | DSK-111 | 匿名使用统计 | electron/usage-stats.test.ts:148 | 用模拟时钟和接收器核对按 UTC 日汇总，正式包默认开启，手动关闭后停止。只带限定类别和计数，不含账号标识、密钥、设备标识和对话。 | 待迁移 |
-| DSK-112 | 新手引导选项 | src/renderer-v2/features/auth/StartGuide.test.tsx:683 | 首次进入时 Windows、macOS 推荐 Codex 桌面端，Linux 推荐 Codex CLI。可按用途选工具或创作，无视频权限时不显示做图做视频选项。 | 待迁移 |
+| DSK-112 | 新手引导选项 | src/renderer-v2/features/auth/StartGuide.test.tsx:683 | 首次进入时 Windows、macOS 推荐 Codex 桌面端，Linux 推荐 Codex CLI。可按用途选工具或创作，无视频权限时不显示做图做视频选项。 | 部分实现 |
 | DSK-113 | 引导断点 | src/renderer-v2/features/auth/guide-progress.test.ts:17 | 中途退出后按账号恢复工具和步骤，登录往返十分钟内回到原准备或连接步骤。损坏、不兼容或已退役路线记录不影响重新选择。 | 待迁移 |
-| DSK-114 | 准备工具 | src/renderer-v2/features/auth/StartGuide.test.tsx:244 | 缺运行环境时按平台能力提供一键准备或手动说明。已安装但环境不满足时仍可修复，安装返回后以实际检测结果决定是否就绪。 | 待迁移 |
+| DSK-114 | 准备工具 | src/renderer-v2/features/auth/StartGuide.test.tsx:244 | 缺运行环境时按平台能力提供一键准备或手动说明。已安装但环境不满足时仍可修复，安装返回后以实际检测结果决定是否就绪。 | 部分实现 |
 | DSK-115 | 引导前置条件 | src/renderer-v2/features/auth/StartGuide.test.tsx:372 | 需账号的安装和更新遇到未登录或无可用额度时，先引导登录或充值。登录后返回准备步骤，已可用的外部账号不被误判为当前账号欠费。 | 待迁移 |
 | DSK-116 | 引导连接确认 | src/renderer-v2/features/auth/StartGuide.test.tsx:784 | 只有工具已就绪且确认使用当前账号配置时才跳过连接。官方登录待完成、第三方配置、手填密钥和设置冲突分别展示实际状态。 | 待迁移 |
 | DSK-117 | 引导失败恢复 | src/renderer-v2/features/auth/StartGuide.test.tsx:499 | 模拟权限拒绝、网络失败和配置不可写，显示失败步骤及可行的重试、替换环境或找客服操作。复制排障内容含工具和步骤，敏感字段遮蔽。 | 待迁移 |
@@ -127,7 +127,7 @@
 | DSK-119 | 直接创作引导 | src/renderer-v2/features/auth/StartGuide.test.tsx:730 | 选择聊天或可用的视频创作路线，登录后进入创作对应位置，无须先安装工具或填写密钥。 | 待迁移 |
 | DSK-120 | 首页导览 | src/renderer-v2/registry/shell.ts:21 | 依次指向全局搜索、第一张工具卡和账号入口。工具卡暂不可见时指向首页，快捷键随操作系统切换，导览只在首页显示。 | 待迁移 |
 | DSK-121 | 重播引导与导览 | src/renderer-v2/features/shell/tour-state.test.ts:24 | 关闭或完成导览后不重复自动播放。不同账号分别记录，设置中可重开新手引导或重播导览，无法保存偏好时不阻断使用。 | 待迁移 |
-| DSK-122 | 教程目录与阅读 | src/renderer-v2/features/tutorial/TutorialPage.tsx:147 | 按分类进入章节，查看步骤和预计时间，按步骤跳转，用上篇下篇在当前列表浏览。返回目录后焦点回到原卡片。 | 待迁移 |
+| DSK-122 | 教程目录与阅读 | src/renderer-v2/features/tutorial/TutorialPage.tsx:147 | 按分类进入章节，查看步骤和预计时间，按步骤跳转，用上篇下篇在当前列表浏览。返回目录后焦点回到原卡片。 | 部分实现 |
 | DSK-123 | 教程搜索与复制 | src/renderer-v2/features/tutorial/TutorialPage.tsx:192 | 搜索正文或补充说明，自动展开匹配项并定位高亮。复制任务示例成功有反馈，剪贴板失败可手动选取，未解决可联系支持。 | 待迁移 |
 | DSK-124 | 阅读进度 | src/renderer-v2/features/tutorial/tutorial-progress.test.ts:20 | 读到中间退出，继续时定位首个未读步骤，读完可重看。向上滚不倒扣进度，损坏记录忽略，写入失败保留本次进度。 | 待迁移 |
 | DSK-125 | 教程平台差异 | src/renderer-v2/registry/tutorials.test.ts:269 | Linux 教程移除不适用的桌面端和 Mac 专章，改用可执行的安装与更新说明。历史站包的登录示例使用历史账号，不引导注册。 | 待迁移 |

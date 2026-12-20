@@ -29,7 +29,7 @@ fn require(ok: bool, msg: &str) -> gpui::Result<()> {
         Ok(())
     }
 }
-fn write_png(path: &Path, img: &RgbaImage) -> gpui::Result<()> {
+pub(crate) fn write_png(path: &Path, img: &RgbaImage) -> gpui::Result<()> {
     let mut e = png::Encoder::new(
         BufWriter::new(File::create_new(path)?),
         img.width(),
@@ -42,12 +42,12 @@ fn write_png(path: &Path, img: &RgbaImage) -> gpui::Result<()> {
     writer.finish()?;
     Ok(())
 }
-fn draw(w: &mut Window, cx: &mut App) {
+pub(crate) fn draw(w: &mut Window, cx: &mut App) {
     w.simulate_next_frame(cx);
     w.refresh();
     w.draw(cx).clear(cx);
 }
-fn pixels(w: &mut Window) -> gpui::Result<RgbaImage> {
+pub(crate) fn pixels(w: &mut Window) -> gpui::Result<RgbaImage> {
     let image = w.render_to_image()?;
     let size = w.viewport_size();
     let expected = (
@@ -59,7 +59,11 @@ fn pixels(w: &mut Window) -> gpui::Result<RgbaImage> {
             && image.height() > 250
             && (image.width() as f32 - expected.0).abs() < 2.
             && (image.height() as f32 - expected.1).abs() < 2.,
-        "invalid GPU target size",
+        &format!(
+            "invalid GPU target size {}x{}, expected {expected:?}",
+            image.width(),
+            image.height()
+        ),
     )?;
     Ok(image)
 }
@@ -73,7 +77,7 @@ impl Job {
         let kind = args.first()?.to_str()?;
         if !matches!(
             kind,
-            "--snapshot" | "--measure" | "--exercise" | "--present"
+            "--snapshot" | "--measure" | "--exercise" | "--present" | "--desk"
         ) {
             return None;
         }
@@ -94,6 +98,29 @@ impl Job {
             preset: get(3).unwrap_or("fit").to_string(),
             size: (width as f32, height as f32),
         })
+    }
+    pub fn is_desk(&self) -> bool {
+        self.kind == "--desk"
+    }
+    pub fn run_desk(&self, ok: std::rc::Rc<std::cell::Cell<bool>>, cx: &mut App) {
+        let output = self.output.clone();
+        let dims = self.size;
+        cx.spawn(async move |cx| {
+            if let Err(e) = fs::create_dir(&output) {
+                eprintln!("无法创建新的工作台检查目录 {e}");
+            } else {
+                match crate::desk::checks::run(&output, dims, cx).await {
+                    Ok(()) => ok.set(true),
+                    Err(e) => {
+                        if let Ok(mut out) = File::create_new(output.join("error.txt")) {
+                            let _ = writeln!(out, "{e:?}");
+                        }
+                    }
+                }
+            }
+            cx.update(|c| c.quit());
+        })
+        .detach();
     }
     pub fn display_test(&self) -> bool {
         self.kind == "--present"

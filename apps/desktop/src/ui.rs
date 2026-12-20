@@ -1,4 +1,4 @@
-//! One GPUI view tree. No browser, WebView, secondary window or external renderer.
+//! The independent native canvas window. Rendering stays entirely inside GPUI.
 use crate::{
     board::{Kind, PALETTES, SERIES},
     motion::{CASES, FRAMES, WARM, pct},
@@ -8,7 +8,6 @@ use crate::{
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use gpui_component::{
-    Icon,
     input::{Input, Textarea},
     tooltip::Tooltip,
 };
@@ -22,43 +21,8 @@ mod inspect;
 mod projects;
 mod tools;
 
-const SUBTLE: u32 = 0x7f91a9;
-const ACTIVE: u32 = 0x3a332a;
-const ROLL: u32 = 0x283447;
+use crate::chrome::*;
 const LABELS: [&str; 5] = ["山海来信", "1,000", "2,000", "5,000", "10,000"];
-fn row() -> Div {
-    div().flex().items_center()
-}
-fn stack() -> Div {
-    div().flex().flex_col()
-}
-fn dot(col: u32, r: f32) -> Div {
-    div()
-        .size(px(r))
-        .rounded(px(r / 2.))
-        .flex_shrink_0()
-        .bg(rgb(col))
-}
-fn split() -> Div {
-    div()
-        .h(px(19.))
-        .w(px(1.))
-        .mx(px(4.))
-        .bg(rgb(BORDER))
-        .flex_shrink_0()
-}
-fn rule() -> Div {
-    div().h(px(1.)).w_full().bg(rgb(BORDER)).flex_shrink_0()
-}
-fn gap() -> Div {
-    div().flex_1().min_w_0()
-}
-fn small(t: impl IntoElement) -> Div {
-    div().text_size(px(12.)).text_color(rgb(GREY)).child(t)
-}
-fn glyph(icon: I, s: f32) -> Icon {
-    Icon::new(icon).size(px(s))
-}
 fn flat(id: &'static str, cmd: Cmd, cx: &Context<Studio>) -> Stateful<Div> {
     row()
         .id(id)
@@ -131,6 +95,10 @@ impl Studio {
             .border_color(rgb(BORDER))
             .child(
                 row()
+                    .id("back-to-desk")
+                    .cursor_pointer()
+                    .tooltip(|w, c| Tooltip::new("显示工作台").build(w, c))
+                    .on_click(|_, _, cx| crate::windows::show_desk(cx))
                     .gap(px(9.))
                     .flex_shrink_0()
                     .child(star())

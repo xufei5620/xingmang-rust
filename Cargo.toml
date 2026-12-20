@@ -4,6 +4,8 @@ members = [
     "apps/desktop",
     "crates/account-core",
     "crates/route-policy",
+    "crates/records",
+    "crates/install-core",
     "crates/canvas-core",
     "crates/canvas-ui",
     "crates/flow",
@@ -22,6 +24,7 @@ edition = "2024"
 [workspace.dependencies]
 xingmang-account-core = { path = "crates/account-core" }
 xingmang-route-policy = { path = "crates/route-policy" }
+xingmang-records = { path = "crates/records" }
 xingmang-canvas-core = { path = "crates/canvas-core" }
 xingmang-canvas-ui = { path = "crates/canvas-ui" }
 xingmang-flow = { path = "crates/flow" }

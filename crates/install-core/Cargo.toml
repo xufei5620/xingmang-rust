@@ -1,0 +1,8 @@
+[package]
+name = "xingmang-install-core"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+xingmang-tool-planner.workspace = true

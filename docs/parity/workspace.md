@@ -4,33 +4,33 @@
 
 | 编号 | 功能 | 旧版依据 | 验收场景 | 状态 |
 | --- | --- | --- | --- | --- |
-| WRK-001 | 记录入口 | src/renderer-v2/features/tools/Home.tsx:1744 | 从首页最近对话点「全部记录」，进入本机工具的记录页，可查看早于首页列表的对话。 | 待迁移 |
-| WRK-002 | 跨工具历史 | electron/provider-sessions.test.ts:580 | 本机同时有 Codex、Claude Code、Grok CLI 和退役的 Gemini 记录时，前三种可在同一列表查看，Gemini 不进入列表及总数。 | 待迁移 |
-| WRK-003 | 主对话去重 | electron/provider-sessions.test.ts:644 | 打开含多个子任务的 Claude Code 历史，主对话只列一次，子任务的记录不单列。 | 待迁移 |
+| WRK-001 | 记录入口 | src/renderer-v2/features/tools/Home.tsx:1744 | 从首页最近对话点「全部记录」，进入本机工具的记录页，可查看早于首页列表的对话。 | 部分实现 |
+| WRK-002 | 跨工具历史 | electron/provider-sessions.test.ts:580 | 本机同时有 Codex、Claude Code、Grok CLI 和退役的 Gemini 记录时，前三种可在同一列表查看，Gemini 不进入列表及总数。 | 部分实现 |
+| WRK-003 | 主对话去重 | electron/provider-sessions.test.ts:644 | 打开含多个子任务的 Claude Code 历史，主对话只列一次，子任务的记录不单列。 | 部分实现 |
 | WRK-004 | 历史摘要缺失 | electron/provider-sessions.test.ts:1265 | Grok 的独立摘要读不到而原文仍在时，仍能搜索到对应历史。 | 待迁移 |
-| WRK-005 | 历史标题 | electron/provider-sessions.test.ts:1805 | 查看附带文件或编辑器上下文的 Codex 对话，标题优先显示用户请求。仅附文件时显示文件名。 | 待迁移 |
-| WRK-006 | 记录摘要 | src/renderer-v2/features/sessions/SessionsPage.tsx:99 | 查看有缺失字段的记录，列表展示工具、项目文件夹和最后活动时间，缺模型时有说明，消息数未知时省略条数，已归档项带标记。 | 待迁移 |
+| WRK-005 | 历史标题 | electron/provider-sessions.test.ts:1805 | 查看附带文件或编辑器上下文的 Codex 对话，标题优先显示用户请求。仅附文件时显示文件名。 | 部分实现 |
+| WRK-006 | 记录摘要 | src/renderer-v2/features/sessions/SessionsPage.tsx:99 | 查看有缺失字段的记录，列表展示工具、项目文件夹和最后活动时间，缺模型时有说明，消息数未知时省略条数，已归档项带标记。 | 部分实现 |
 | WRK-007 | 时间线分组 | src/renderer-v2/features/sessions/SessionsPage.test.tsx:47 | 查看跨午夜、近七天和更早的记录，按今天、昨天、近 7 天、更早分段，段内次序不变，缺时间的归入更早。 | 待迁移 |
-| WRK-008 | 工具筛选入口 | src/renderer-v2/features/sessions/SessionsPage.tsx:87 | 卸载工具但保留历史后仍可选中它。已安装的工具即使零记录也保留，检测完成后隐藏未安装且无记录的工具。 | 待迁移 |
-| WRK-009 | 分工具计数 | src/renderer-v2/features/sessions/SessionsPage.tsx:329 | 切换工具、搜索和翻页后，各按钮仍显示未筛选总数。读不全时隐藏不可靠的计数。 | 待迁移 |
-| WRK-010 | 列表翻页 | src/renderer-v2/features/sessions/SessionsPage.tsx:303 | 准备超过 20 条记录，翻页后每页最多 20 条，切换工具或修改搜索词回到第一页。 | 待迁移 |
-| WRK-011 | 普通搜索 | src/renderer-v2/features/sessions/SessionsPage.tsx:610 | 分别用标题、文件夹、模型和仅在正文中出现的词搜索，默认前三类可命中，正文独有的词不命中。清空后恢复当前工具列表。 | 待迁移 |
-| WRK-012 | 正文搜索范围 | electron/provider-sessions.test.ts:451 | 勾选「同时搜索对话内容」，能找到最近 100 条可用原文中的关键词，缺原文的摘要不占用这 100 个名额。 | 待迁移 |
-| WRK-013 | 正文搜索反馈 | src/renderer-v2/features/sessions/SessionsPage.tsx:630 | 连续输入关键词时显示搜索中，最终结果对应最后一个词。无匹配时明确限定在最近的对话中，可清除搜索。 | 待迁移 |
-| WRK-014 | 首次使用空态 | src/renderer-v2/features/sessions/SessionsPage.tsx:671 | 无筛选且确认没有记录时，隐藏筛选栏并提供「去打开工具」。筛选后为空仍能改筛选条件。 | 待迁移 |
-| WRK-015 | 部分记录不可读 | src/renderer-v2/features/sessions/SessionsPage.tsx:640 | 让一种工具的历史暂不可读，保留其他可读记录和工具筛选，显示未读全提示。全部未读到时不误报空历史，恢复后可重新读取。 | 待迁移 |
+| WRK-008 | 工具筛选入口 | src/renderer-v2/features/sessions/SessionsPage.tsx:87 | 卸载工具但保留历史后仍可选中它。已安装的工具即使零记录也保留，检测完成后隐藏未安装且无记录的工具。 | 部分实现 |
+| WRK-009 | 分工具计数 | src/renderer-v2/features/sessions/SessionsPage.tsx:329 | 切换工具、搜索和翻页后，各按钮仍显示未筛选总数。读不全时隐藏不可靠的计数。 | 部分实现 |
+| WRK-010 | 列表翻页 | src/renderer-v2/features/sessions/SessionsPage.tsx:303 | 准备超过 20 条记录，翻页后每页最多 20 条，切换工具或修改搜索词回到第一页。 | 部分实现 |
+| WRK-011 | 普通搜索 | src/renderer-v2/features/sessions/SessionsPage.tsx:610 | 分别用标题、文件夹、模型和仅在正文中出现的词搜索，默认前三类可命中，正文独有的词不命中。清空后恢复当前工具列表。 | 部分实现 |
+| WRK-012 | 正文搜索范围 | electron/provider-sessions.test.ts:451 | 勾选「同时搜索对话内容」，能找到最近 100 条可用原文中的关键词，缺原文的摘要不占用这 100 个名额。 | 部分实现 |
+| WRK-013 | 正文搜索反馈 | src/renderer-v2/features/sessions/SessionsPage.tsx:630 | 连续输入关键词时显示搜索中，最终结果对应最后一个词。无匹配时明确限定在最近的对话中，可清除搜索。 | 部分实现 |
+| WRK-014 | 首次使用空态 | src/renderer-v2/features/sessions/SessionsPage.tsx:671 | 无筛选且确认没有记录时，隐藏筛选栏并提供「去打开工具」。筛选后为空仍能改筛选条件。 | 部分实现 |
+| WRK-015 | 部分记录不可读 | src/renderer-v2/features/sessions/SessionsPage.tsx:640 | 让一种工具的历史暂不可读，保留其他可读记录和工具筛选，显示未读全提示。全部未读到时不误报空历史，恢复后可重新读取。 | 部分实现 |
 | WRK-016 | 返回页面刷新 | src/renderer-v2/features/sessions/SessionsPage.tsx:352 | 在工具中产生新消息后重新进入记录页，列表、计数和已打开的原文更新。窗口回到前台时距上次读取不足 30 秒可复用结果，继续对话后首次返回立即刷新。 | 待迁移 |
-| WRK-017 | 行内操作 | src/renderer-v2/features/sessions/SessionsPage.test.tsx:76 | 点击普通单元格或标题可打开详情。点行内图标、按钮或菜单项只执行相应操作，不额外弹出详情。 | 待迁移 |
-| WRK-018 | 记录详情与复制 | src/renderer-v2/features/sessions/SessionsPage.tsx:892 | 核对工具、模型、文件夹、消息数、开始和最后活动时间。复制得到工具原生对话编号，剪贴板不可用时提示手动复制。 | 待迁移 |
+| WRK-017 | 行内操作 | src/renderer-v2/features/sessions/SessionsPage.test.tsx:76 | 点击普通单元格或标题可打开详情。点行内图标、按钮或菜单项只执行相应操作，不额外弹出详情。 | 部分实现 |
+| WRK-018 | 记录详情与复制 | src/renderer-v2/features/sessions/SessionsPage.tsx:892 | 核对工具、模型、文件夹、消息数、开始和最后活动时间。复制得到工具原生对话编号，剪贴板不可用时提示手动复制。 | 部分实现 |
 | WRK-019 | 旧对话编号兼容 | electron/provider-sessions.test.ts:372 | 使用旧编号搜索编号发生变化的 Claude Code 记录，仍能找到它。详情、复制与导出使用可续接的编号。 | 待迁移 |
-| WRK-020 | 展开原文 | src/renderer-v2/features/sessions/SessionsPage.tsx:918 | 打开超过两条消息的记录，先显示两条和剩余数量，点「查看全部」展开本次读到的消息。用户与助手分别标为「您」和「AI」，切换记录恢复预览。 | 待迁移 |
-| WRK-021 | 摘要与读取失败 | src/renderer-v2/features/sessions/SessionsPage.tsx:901 | 打开仅有摘要的记录，说明本机已无原文并禁用导出。临时读取受阻的记录打开时再试，失败可重试，已读取但无消息时单独说明。 | 待迁移 |
+| WRK-020 | 展开原文 | src/renderer-v2/features/sessions/SessionsPage.tsx:918 | 打开超过两条消息的记录，先显示两条和剩余数量，点「查看全部」展开本次读到的消息。用户与助手分别标为「您」和「AI」，切换记录恢复预览。 | 部分实现 |
+| WRK-021 | 摘要与读取失败 | src/renderer-v2/features/sessions/SessionsPage.tsx:901 | 打开仅有摘要的记录，说明本机已无原文并禁用导出。临时读取受阻的记录打开时再试，失败可重试，已读取但无消息时单独说明。 | 部分实现 |
 | WRK-022 | 每轮活动 | src/renderer-v2/features/sessions/turn-activity.test.tsx:10 | 查看有命令、文件改动或失败步骤的回复，摘要按实际情况显示次数。展开只显示程序名和文件名，名单截短时注明总数，无名称时不提供空展开项。 | 待迁移 |
-| WRK-023 | 长对话提示 | src/renderer-v2/features/sessions/SessionsPage.tsx:958 | 详情达到展示上限时，明确提示只显示部分内容并提供导出指引，避免把展开后的预览当作完整对话。 | 待迁移 |
-| WRK-024 | 导出对话 | electron/ipc/handlers/sessions.ts:32 | 从列表或详情导出可读记录，系统保存框建议 Markdown 文件名。取消不产生文件或成功提示，保存后可定位文件。 | 待迁移 |
-| WRK-025 | 导出结果 | src/renderer-v2/features/sessions/SessionsPage.tsx:438 | 导出后核对路径和消息条数。源记录不完整时，界面和文件均标明缺失，保存失败时提供更换位置的提示。 | 待迁移 |
-| WRK-026 | 导出完整原文 | electron/provider-sessions.test.ts:867 | 对原文完整但预览被截短的长记录执行导出，文件包含全部可读消息，包括预览未显示的部分。 | 待迁移 |
-| WRK-027 | 避免错误覆盖 | electron/provider-sessions.test.ts:913 | 把导出目标设为已有的非 Markdown 文件，操作失败并保留原文件内容。 | 待迁移 |
+| WRK-023 | 长对话提示 | src/renderer-v2/features/sessions/SessionsPage.tsx:958 | 详情达到展示上限时，明确提示只显示部分内容并提供导出指引，避免把展开后的预览当作完整对话。 | 部分实现 |
+| WRK-024 | 导出对话 | electron/ipc/handlers/sessions.ts:32 | 从列表或详情导出可读记录，系统保存框建议 Markdown 文件名。取消不产生文件或成功提示，保存后可定位文件。 | 部分实现 |
+| WRK-025 | 导出结果 | src/renderer-v2/features/sessions/SessionsPage.tsx:438 | 导出后核对路径和消息条数。源记录不完整时，界面和文件均标明缺失，保存失败时提供更换位置的提示。 | 部分实现 |
+| WRK-026 | 导出完整原文 | electron/provider-sessions.test.ts:867 | 对原文完整但预览被截短的长记录执行导出，文件包含全部可读消息，包括预览未显示的部分。 | 部分实现 |
+| WRK-027 | 避免错误覆盖 | electron/provider-sessions.test.ts:913 | 把导出目标设为已有的非 Markdown 文件，操作失败并保留原文件内容。 | 部分实现 |
 | WRK-028 | 打开项目目录 | electron/ipc/handlers/sessions.ts:45 | 从记录的菜单或详情打开文件夹，系统定位到该条记录的实际目录。未记目录时无入口，目录已不存在时不能打开。 | 待迁移 |
 | WRK-029 | 按记录续接 | src/renderer-v2/features/tools/recent-workspaces.ts:239 | 在同一目录为三种工具分别准备新旧多条对话，从记录页选择较早且可续接的一条，打开对应工具并接上所选对话。 | 待迁移 |
 | WRK-030 | 无有效编号的旧记录 | electron/provider-sessions.test.ts:406 | 继续缺少有效原生编号的旧记录时，退回该项目目录最近的对话，不把其他目录的对话带入。 | 待迁移 |

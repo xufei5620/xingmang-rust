@@ -10,7 +10,7 @@
 | --- | --- | --- | --- | --- |
 | TLS-001 | 首页工具清单 | src/renderer-v2/registry/tools.ts#homeToolOrder | 在支持全部工具的电脑上核对 Claude Code、Claude Desktop、Codex CLI、Codex 桌面端、Antigravity 命令行及桌面端、Grok CLI、WorkBuddy，按已安装和可安装分区，各区保持此顺序且无重复。 | 部分实现 |
 | TLS-002 | 平台选择 | electron/platform-capabilities.ts#platformCapabilitiesFor | 切换 Windows、macOS、Linux 及处理器架构，核对 Node、Python、各 CLI 和 Codex 桌面端的安装、启动、卸载能力，Linux 不显示桌面端入口。 | 部分实现 |
-| TLS-003 | 推荐工具和快捷键 | src/renderer-v2/registry/tools.ts#guideRecommendedToolFor | 无工具时 Windows 和 macOS 推荐 Codex 桌面端，Linux 推荐 Codex CLI。按可见的主工具次序用 Ctrl 或 Command 加数字启动，Linux 隐藏桌面端后不留空号。 | 待迁移 |
+| TLS-003 | 推荐工具和快捷键 | src/renderer-v2/registry/tools.ts#guideRecommendedToolFor | 无工具时 Windows 和 macOS 推荐 Codex 桌面端，Linux 推荐 Codex CLI。按可见的主工具次序用 Ctrl 或 Command 加数字启动，Linux 隐藏桌面端后不留空号。 | 部分实现 |
 | TLS-004 | 首次使用 | src/renderer-v2/features/tools/Home.test.tsx:307 | 新装并已连接的 CLI 未使用过时给出首条命令和可复制的中文建议，新建空目录用建项目示例。安装中或未连接时不显示，关闭后切到下一项。 | 待迁移 |
 | TLS-005 | 首次检测 | electron/ipc/handlers/system.ts#registerSystemHandlers | 有上次快照时先填首页，静默启动期不提前启动盘点，缓存结果不发布为本轮完成。真实检测结束后以新结果替换，主动刷新跳过缓存。 | 待迁移 |
 | TLS-006 | 缓存下的操作 | src/renderer-v2/features/tools/Home.test.tsx:447 | 登录恢复已完成且密钥无变化时允许从上次快照打开已连接工具。安装、重试、连接等候实测结果，普通重扫期间防止重复操作。 | 待迁移 |
@@ -54,13 +54,13 @@
 
 | 编号 | 功能 | 旧版依据 | 验收场景 | 状态 |
 | --- | --- | --- | --- | --- |
-| TLS-037 | 安装资格 | electron/install-account-gate.test.ts:43 | 未登录、可用余额为零且无有效订阅时分别引导登录、充值，账户恢复中先等结果。有可用订阅或正余额可安装，余额未知时允许常规安装但不使用专用存储桶。 | 待迁移 |
-| TLS-038 | 安装权限复核 | electron/ipc/handlers/tools.ts:73 | 分别关闭工具安装开关和撤销安装资格，安装、更新、换装都在改动本机前停止。普通卸载不要求安装资格，打开按独立的启动开关判断。 | 待迁移 |
-| TLS-039 | 安装队列 | electron/installation-queue.test.ts:152 | 同时安装多个 CLI 时串行执行，打开同一工具等其安装结束，运行环境安装会暂缓各 CLI 的打开。互不依赖的桌面端与 CLI 可并行，前一项失败后释放队列。 | 待迁移 |
-| TLS-040 | 重复操作 | electron/system-service.install-cancel.test.ts:251 | 同一 CLI 同一版本双击只装一次，正在安装时另选版本予以拒绝。排队时显示等待，轮到它再报告当前步骤，结束后允许重试。 | 待迁移 |
+| TLS-037 | 安装资格 | electron/install-account-gate.test.ts:43 | 未登录、可用余额为零且无有效订阅时分别引导登录、充值，账户恢复中先等结果。有可用订阅或正余额可安装，余额未知时允许常规安装但不使用专用存储桶。 | 部分实现 |
+| TLS-038 | 安装权限复核 | electron/ipc/handlers/tools.ts:73 | 分别关闭工具安装开关和撤销安装资格，安装、更新、换装都在改动本机前停止。普通卸载不要求安装资格，打开按独立的启动开关判断。 | 部分实现 |
+| TLS-039 | 安装队列 | electron/installation-queue.test.ts:152 | 同时安装多个 CLI 时串行执行，打开同一工具等其安装结束，运行环境安装会暂缓各 CLI 的打开。互不依赖的桌面端与 CLI 可并行，前一项失败后释放队列。 | 部分实现 |
+| TLS-040 | 重复操作 | electron/system-service.install-cancel.test.ts:251 | 同一 CLI 同一版本双击只装一次，正在安装时另选版本予以拒绝。排队时显示等待，轮到它再报告当前步骤，结束后允许重试。 | 部分实现 |
 | TLS-041 | 安装空间 | electron/system-service.disk-space.test.ts:74 | 安装盘空间不足时在下载前给出磁盘空间提示。换装先检查能否装回，空间不足保留现用版本。单纯卸载无需预留重装空间。 | 待迁移 |
 | TLS-042 | 安装版本 | electron/cli-verified-versions.test.ts:188 | 默认选择已验证的推荐版，启用跟随最新版则取上游最新发布，显式指定的精确版本优先。切换设置后重新检查下一次安装目标。 | 待迁移 |
-| TLS-043 | 指定版本校验 | electron/ipc/parsers/tools.ts#parseCliInstallVersion | 传入具体合法版本时按该版本处理，拒绝 latest、范围或标签。校验失败不发起下载，不把非法版本默认为最新版。 | 待迁移 |
+| TLS-043 | 指定版本校验 | electron/ipc/parsers/tools.ts#parseCliInstallVersion | 传入具体合法版本时按该版本处理，拒绝 latest、范围或标签。校验失败不发起下载，不把非法版本默认为最新版。 | 部分实现 |
 | TLS-044 | 版本提示 | electron/cli-verified-versions.test.ts:233 | 已装较新版本不把降级标成升级，已知故障版提示原因和推荐版本。跟随最新版时平常不提示回退，但命中故障版本范围仍给出处理入口。 | 待迁移 |
 | TLS-045 | 更新前版本 | electron/cli-update-history.test.ts:63 | 完成升级后在 14 天窗口内可退回实际旧版。首次安装、同版重装、已换版、过期或旧版有已知问题时不提供这次回退。 | 待迁移 |
 | TLS-046 | 重装和降级确认 | src/renderer-v2/features/tools/useToolInstall.tsx:531 | 从卡片菜单重装同一工具，按当前版本策略选择目标。回到更旧的推荐版或退回上次升级前版本须先确认，取消不动现有程序，完成后保留用户配置。 | 待迁移 |
@@ -71,15 +71,15 @@
 | TLS-051 | npm 镜像回退 | electron/system-service.test.ts:2310 | 模拟镜像主机与官网不同但依赖树一致，允许使用。改动任一依赖版本或完整性值即拒绝该来源，所有来源失败时不替换已装工具。 | 待迁移 |
 | TLS-052 | 安装目录和脚本 | electron/cli-install-service.ts:1272 | macOS、Linux 使用与 Node 分离的用户托管目录。Windows 普通权限沿用可用的用户全局目录，提权时仅用受保护目录。用户 npm 配置不可改写安装源或脚本策略。 | 待迁移 |
 | TLS-053 | 本机程序包完整性 | electron/cli-native-package.test.ts:83 | 对内嵌、提升到上层和别名形式的本机包均可识别。模拟 npm 正常退出却漏装对应平台程序或只留下空目录，拒绝替换原件并尝试可用备源。 | 待迁移 |
-| TLS-054 | 下载进度 | electron/system-service.download-stall.test.ts:105 | 卡片显示步骤、来源和等待时间。连续 3 分钟没有进度才判停滞，持续有进度的下载最多等 30 分钟。休眠和无法取到进度不误判为卡住。 | 待迁移 |
-| TLS-055 | 换源边界 | electron/system-service.in-place-update.test.ts:316 | 网络异常或新暂存目录短暂占用可重试下一来源。磁盘满、现用目录被占用或拒绝写入时停止换源，保留本机原因并提示处理。 | 待迁移 |
-| TLS-056 | 托管安装事务 | electron/system-service.test.ts:2396 | 在暂存目录完成安装、版本和入口校验后再替换。替换后复检失败恢复旧目录，恢复也失败须保留恢复材料并明确提示，清理短暂失败不撤销已验证的新版本。 | 待迁移 |
-| TLS-057 | Windows 普通权限更新 | electron/system-service.in-place-update.test.ts:353 | 先在下载副本中核对平台包，未通过则原目录不变。开始写现用目录后拒绝取消，若转到另一来源重新下载则恢复可取消状态。 | 待迁移 |
+| TLS-054 | 下载进度 | electron/system-service.download-stall.test.ts:105 | 卡片显示步骤、来源和等待时间。连续 3 分钟没有进度才判停滞，持续有进度的下载最多等 30 分钟。休眠和无法取到进度不误判为卡住。 | 部分实现 |
+| TLS-055 | 换源边界 | electron/system-service.in-place-update.test.ts:316 | 网络异常或新暂存目录短暂占用可重试下一来源。磁盘满、现用目录被占用或拒绝写入时停止换源，保留本机原因并提示处理。 | 部分实现 |
+| TLS-056 | 托管安装事务 | electron/system-service.test.ts:2396 | 在暂存目录完成安装、版本和入口校验后再替换。替换后复检失败恢复旧目录，恢复也失败须保留恢复材料并明确提示，清理短暂失败不撤销已验证的新版本。 | 部分实现 |
+| TLS-057 | Windows 普通权限更新 | electron/system-service.in-place-update.test.ts:353 | 先在下载副本中核对平台包，未通过则原目录不变。开始写现用目录后拒绝取消，若转到另一来源重新下载则恢复可取消状态。 | 部分实现 |
 | TLS-058 | Windows Grok 来源 | electron/grok-installer.test.ts:628 | 优先取符合版本条件的星芒存储桶包，索引失效、版本不符或文件不合格时再试 xAI。指定版本回退仍须核对 xAI 发布者与程序版本，取消后不换源。 | 待迁移 |
 | TLS-059 | Windows Grok 恢复 | electron/grok-installer.test.ts:817 | 整体更新 grok、agent 与版本记录，替换至最终复检期间不接受取消。复检失败还原三项，模拟中断后下次安装应恢复未完成的事务。 | 待迁移 |
 | TLS-060 | macOS Grok | electron/cli-install-service.ts#inspectVerifiedDarwinGrokPostInstall | 从官方 npm 包安装后核对实际命令、签名、版本和受控副本。修复缺失或指向旧版的 agent 入口，不覆盖无关文件，复检失败恢复原有入口。 | 待迁移 |
 | TLS-061 | Linux Grok | electron/system-service.test.ts:3212 | 运行所需安装步骤后将实际程序与已核验的平台包逐字节比对，确认可从终端执行。内容不符则还原命令并报告失败。 | 待迁移 |
-| TLS-062 | 取消和进度 | electron/system-service.install-cancel.test.ts:158 | 排队中取消只移除该项，下载中取消停止当前请求且不再换源。环境准备、提交及收尾等不可取消时说明原因，等待实际任务结束再显示最终状态。 | 待迁移 |
+| TLS-062 | 取消和进度 | electron/system-service.install-cancel.test.ts:158 | 排队中取消只移除该项，下载中取消停止当前请求且不再换源。环境准备、提交及收尾等不可取消时说明原因，等待实际任务结束再显示最终状态。 | 部分实现 |
 | TLS-063 | 安装后关联 | src/renderer-v2/features/tools/useToolInstall.tsx:273 | 安装成功后在同一任务内关联当前账号并复检。期间换账号或退出时不沿用旧账号写入，密钥未写成则只报告程序安装结果。 | 待迁移 |
 | TLS-064 | 终检重试 | src/renderer-v2/features/tools/useToolInstall.tsx:265 | 让安装本身成功、首页刷新失败，显示已安装但状态尚未获取。重试只触发重新检测，不能再启动安装器或误报已经还原。 | 待迁移 |
 | TLS-065 | 中断残留 | electron/system-service.install-leftovers.test.ts:64 | 模拟上次中断留下的安装临时目录，后续成功安装后在空闲时清理已识别残留。Windows 提权时跳过本轮未验证权限的缓存目录，清理失败不影响安装结果。 | 待迁移 |

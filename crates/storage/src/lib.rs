@@ -1,4 +1,4 @@
-//! Bounded file storage for user-selected local canvas documents.
+//! Bounded local storage for user-selected projects, pictures and transcripts.
 //!
 //! New saves never overwrite an existing name. Updates compare the bytes the
 //! editor actually opened and keep one directly readable sibling backup.
@@ -30,6 +30,7 @@ pub enum StorageError {
     InvalidPath,
     WrongExtension,
     ImageExtension,
+    TranscriptExtension,
     Empty,
     TooLarge(usize),
     AlreadyExists,
@@ -43,6 +44,7 @@ impl fmt::Display for StorageError {
         match self {
             Self::InvalidPath => write!(f, "请选择本地文件或文件夹，路径中不能有链接或重定向。"),
             Self::WrongExtension => write!(f, "请另存为 .xmcanvas 文件，原工程只能导入。"),
+            Self::TranscriptExtension => write!(f, "请选择新的 .md 文件名。"),
             Self::ImageExtension => write!(f, "扩展名与实际图片格式不符。"),
             Self::Empty => write!(f, "文件内容为空。"),
             Self::TooLarge(limit) => write!(f, "文件超过允许的大小（{limit} 字节）。"),
@@ -154,6 +156,26 @@ pub fn create_picture(path: &Path, picture: &xingmang_media::Picture) -> Result<
     }
     local::parent(path)?;
     create(path, picture.original())
+}
+
+/// A conversation export can only create a new Markdown file. It can never
+/// rotate a canvas backup, overwrite a selected source or follow a link.
+pub fn create_markdown(path: &Path, content: &str) -> Result<()> {
+    const LIMIT: usize = 16 * 1024 * 1024;
+    if !path
+        .extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case("md"))
+    {
+        return Err(StorageError::TranscriptExtension);
+    }
+    if content.is_empty() {
+        return Err(StorageError::Empty);
+    }
+    if content.len() > LIMIT {
+        return Err(StorageError::TooLarge(LIMIT));
+    }
+    local::parent(path)?;
+    create(path, content.as_bytes())
 }
 
 fn create(path: &Path, bytes: &[u8]) -> Result<()> {

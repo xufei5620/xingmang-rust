@@ -4,7 +4,7 @@
 
 | 编号 | 功能 | 旧版依据 | 验收场景 | 状态 |
 | --- | --- | --- | --- | --- |
-| ART-001 | 创作入口与旧导航 | src/renderer-v2/registry/pages.ts:51 | 从聊天入口进入创作，旧视频剪辑入口接续最近的视频，旧画布入口仍打开独立窗口。 | 待迁移 |
+| ART-001 | 创作入口与旧导航 | src/renderer-v2/registry/pages.ts:51 | 从聊天入口进入创作，旧视频剪辑入口接续最近的视频，旧画布入口仍打开独立窗口。 | 部分实现 |
 | ART-002 | 视频入口无历史 | src/renderer-v2/features/create/CreatePage.tsx:447 | 首次从教程进入视频剪辑且没有工程时，新建空白视频，不打开空列表。 | 待迁移 |
 | ART-003 | 合并提示 | src/renderer-v2/features/create/CreatePage.tsx:704 | 已有创作内容的用户首次进入起始页会看到三页合并说明，关闭后不再重复展示，新用户不显示。 | 待迁移 |
 | ART-004 | 进阶创作卡片 | src/renderer-v2/features/create/CreatePage.tsx:658 | 支持视频生成的账号显示分镜视频和创作工坊，有现成视频才显示片段合成，视频不可用时保留工坊。 | 待迁移 |
