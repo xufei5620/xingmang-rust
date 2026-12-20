@@ -11,8 +11,10 @@ ui-tests = ["dep:png", "dep:image", "gpui/test-support", "gpui-kit/test-support"
 [dependencies]
 xingmang-canvas-core.workspace = true
 xingmang-canvas-ui.workspace = true
+xingmang-flow.workspace = true
 xingmang-legacy-import.workspace = true
 xingmang-storage.workspace = true
+xingmang-media.workspace = true
 xingmang-tool-planner.workspace = true
 gpui.workspace = true
 gpui-kit.workspace = true

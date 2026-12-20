@@ -4,10 +4,16 @@ use crate::{
     paint::Brush,
 };
 mod files;
+mod photo;
+mod projects;
+#[cfg(feature = "ui-tests")]
+pub(crate) use files::read_picture;
 pub use files::{Dialog, FileCmd, Files, Intent};
 use gpui::*;
 use gpui_component::input::TextareaState;
 use gpui_component::input::{InputEvent, InputState};
+#[cfg(feature = "ui-tests")]
+pub(crate) use photo::export_to;
 use std::time::Instant;
 
 pub struct Studio {
@@ -194,11 +200,16 @@ impl Studio {
             cx.notify();
             return false;
         }
-        self.inline = false;
-        self.board.update_selected(|n| {
+        if let Err(e) = self.board.try_update_selected(|n| {
             n.name = title.to_owned();
             n.text = text.to_string();
-        });
+        }) {
+            self.status = format!("{e}。请缩短内容或按 Esc 取消。");
+            w.focus(&self.body.read(cx).focus_handle(cx), cx);
+            cx.notify();
+            return false;
+        }
+        self.inline = false;
         self.sync_name(w, cx);
         true
     }
@@ -245,6 +256,17 @@ impl Studio {
                 return;
             }
         }
+        // Close the top layer first. Closing help must not cancel a name
+        // that was being edited when the overlay opened.
+        if cmd == Dismiss && (self.help || self.results.is_some()) {
+            self.help = false;
+            self.results = None;
+            if self.inline {
+                window.focus(&self.editor.read(cx).focus_handle(cx), cx);
+            }
+            cx.notify();
+            return;
+        }
         if self.inline && matches!(cmd, Dismiss) {
             self.inline = false;
             self.sync_name(window, cx);
@@ -272,31 +294,42 @@ impl Studio {
             Insert(_) | Duplicate if self.board.counts().0 >= crate::board::MAX_NODES => {
                 self.status = "本画布已达到节点上限".into()
             }
-            Insert(k) => {
-                self.board.insert(k, false);
-                self.sync_name(window, cx);
-                self.hand = false;
-                self.status = "已添加节点".into()
-            }
+            Insert(k) => match self.board.try_insert(k, false) {
+                Ok(()) => {
+                    self.sync_name(window, cx);
+                    self.hand = false;
+                    self.status = "已添加节点".into()
+                }
+                Err(e) => self.status = e.to_string(),
+            },
             Duplicate => {
                 if let Some(n) = self.board.current() {
-                    self.board.insert(n.kind, true);
-                    self.sync_name(window, cx);
-                    self.status = "已复制节点".into();
+                    match self.board.try_insert(n.kind, true) {
+                        Ok(()) => {
+                            self.sync_name(window, cx);
+                            self.status = "已复制节点".into();
+                        }
+                        Err(e) => self.status = e.to_string(),
+                    }
                 }
             }
-            Remove => {
-                if self.board.update_selected(|n| n.hidden = true) {
+            Remove => match self.board.try_update_selected(|n| n.hidden = true) {
+                Ok(true) => {
                     self.sync_name(window, cx);
-                    self.status = "节点已删除，Ctrl + Z 撤销".into()
+                    self.status = "节点已删除，可撤销".into()
                 }
-            }
+                Ok(false) => {}
+                Err(e) => self.status = e.to_string(),
+            },
             Picture(i) => {
-                if self.board.update_selected(|n| {
+                match self.board.try_update_selected(|n| {
                     n.art = i % 3;
+                    n.media_id = None;
                     n.missing_media = false;
                 }) {
-                    self.status = "已更换素材".into();
+                    Ok(true) => self.status = "已更换素材".into(),
+                    Ok(false) => {}
+                    Err(e) => self.status = e.to_string(),
                 }
             }
             Rename => self.status = "已应用节点编辑".into(),
@@ -453,11 +486,19 @@ impl Studio {
             match drag {
                 Drag::Pan { at, center } => {
                     self.board.snap_fit = false;
-                    v.x = center[0] - ((p[0] - at[0]) as f64) / v.z;
-                    v.y = center[1] - ((p[1] - at[1]) as f64) / v.z;
+                    let zoom = v.z;
+                    self.board.set_view_center(
+                        center[0] - ((p[0] - at[0]) as f64) / zoom,
+                        center[1] - ((p[1] - at[1]) as f64) / zoom,
+                    );
                 }
                 Drag::Card { at, index, old } => {
                     let z = v.z;
+                    if (p[0] - at[0]).hypot(p[1] - at[1]) < 3. {
+                        self.board.preview_move(*index, old.x, old.y);
+                        cx.notify();
+                        return;
+                    }
                     self.board.preview_move(
                         *index,
                         old.x + ((p[0] - at[0]) as f64) / z,
@@ -475,27 +516,24 @@ impl Studio {
     pub fn up(&mut self, e: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         let Some(drag) = self.drag.take() else { return };
         match drag {
-            Drag::Card { index, old, .. } => self.board.finish_drag(index, old),
+            Drag::Card { index, old, .. } => {
+                if let Err(e) = self.board.try_finish_drag(index, old) {
+                    self.status = e.to_string();
+                }
+            }
             Drag::Wire { from, .. } => {
                 let p = self.local(e.position);
                 let hit = self
                     .board
                     .hit(p, 0.)
                     .or_else(|| self.board.hit([p[0] + 6., p[1]], 0.));
-                let result = hit.and_then(|(target, _)| {
-                    if self.board.links.len() >= crate::board::MAX_LINKS
-                        && !self.board.links.contains(&(from, target))
-                    {
-                        return None;
-                    }
-                    self.board.link(from, target)
-                });
+                let result = hit.map_or(Ok(None), |(target, _)| self.board.try_link(from, target));
                 self.status = match result {
-                    Some(true) => "已连接节点",
-                    Some(false) => "已断开连接",
-                    None => "已取消连线",
-                }
-                .into();
+                    Ok(Some(true)) => "已连接节点".into(),
+                    Ok(Some(false)) => "已断开连接".into(),
+                    Ok(None) => "已取消连线".into(),
+                    Err(e) => e.to_string(),
+                };
             }
             Drag::Pan { .. } => {}
         }
@@ -523,7 +561,9 @@ impl Studio {
         }
         if e.modifiers.shift {
             self.board.snap_fit = false;
-            self.board.view.x -= (dy + f32::from(delta.x)) as f64 / self.board.view.z;
+            let v = &self.board.view;
+            self.board
+                .set_view_center(v.x - (dy + f32::from(delta.x)) as f64 / v.z, v.y);
         } else {
             self.board
                 .zoom(p, ((dy as f64 * 0.0035).clamp(-0.58, 0.58)).exp());
@@ -560,6 +600,11 @@ impl Studio {
                 _ => return,
             };
             self.file_cmd(cmd, w, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if key == "escape" && (self.help || self.results.is_some()) {
+            self.exec(Cmd::Dismiss, w, cx);
             cx.stop_propagation();
             return;
         }

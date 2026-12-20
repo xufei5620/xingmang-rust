@@ -6,6 +6,9 @@ use std::io::{self, Read};
 use std::path::{Component, Path};
 
 #[cfg(windows)]
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+
+#[cfg(windows)]
 fn is_link(meta: &Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
@@ -77,16 +80,24 @@ fn directory(path: &Path) -> Result<()> {
     Err(StorageError::InvalidPath)
 }
 
+pub(super) fn check_directory(path: &Path) -> Result<()> {
+    if !path.is_absolute() || !path.components().all(valid_component) {
+        return Err(StorageError::InvalidPath);
+    }
+    // Walk from the root, never inspecting a child through an unchecked parent.
+    for dir in path.ancestors().collect::<Vec<_>>().into_iter().rev() {
+        directory(dir)?;
+    }
+    Ok(())
+}
+
 pub(super) fn parent(path: &Path) -> Result<&Path> {
-    if !path.is_absolute() || path.file_name().is_none() || !path.components().all(valid_component)
-    {
+    let name = path.file_name().ok_or(StorageError::InvalidPath)?;
+    if !valid_component(Component::Normal(name)) {
         return Err(StorageError::InvalidPath);
     }
     let parent = path.parent().ok_or(StorageError::InvalidPath)?;
-    // Walk from the root, never inspecting a child through an unchecked parent.
-    for dir in parent.ancestors().collect::<Vec<_>>().into_iter().rev() {
-        directory(dir)?;
-    }
+    check_directory(parent)?;
     Ok(parent)
 }
 
@@ -135,13 +146,41 @@ pub(super) fn open(path: &Path, writable: bool) -> Result<File> {
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
         options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
     }
 
     let file = options.open(path)?;
     identity(&file)?;
     Ok(file)
+}
+
+/// Inspect a child of an already checked directory without requesting file data.
+pub(super) fn entry_metadata(entry: &fs::DirEntry) -> Result<Metadata> {
+    if !valid_component(Component::Normal(&entry.file_name())) {
+        return Err(StorageError::InvalidPath);
+    }
+    let meta = entry.metadata()?;
+    regular(&meta)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.nlink() != 1 {
+            return Err(StorageError::InvalidPath);
+        }
+        Ok(meta)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Directory enumeration does not reliably supply the link count on Windows.
+        const FILE_READ_ATTRIBUTES: u32 = 0x80;
+        let file = OpenOptions::new()
+            .access_mode(FILE_READ_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(entry.path())?;
+        identity(&file)?;
+        Ok(file.metadata()?)
+    }
 }
 
 pub(super) fn exists(path: &Path) -> Result<bool> {

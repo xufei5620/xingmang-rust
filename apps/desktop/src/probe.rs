@@ -172,6 +172,7 @@ impl Job {
             }),
             "detail" => change(s, Cmd::Detail, w, cx),
             "help" => change(s, Cmd::Help, w, cx),
+            "flow" => change(s, Cmd::File(FileCmd::Inspect), w, cx),
             "wide" => change(s, Cmd::Panel, w, cx),
             "edit" => change(s, Cmd::FocusName, w, cx),
             _ => {}
@@ -397,6 +398,12 @@ impl Job {
             "card selection via GPUI mouse events",
         )?;
         let original = s.read(cx).board.nodes[2].clone();
+        hit(center, center + point(px(1.), px(1.)), w, cx);
+        check(
+            &mut log,
+            s.read(cx).board.nodes[2] == original && s.read(cx).dirty_count() == 0,
+            "sub-threshold pointer jitter never commits a movement",
+        )?;
         let dest = center + point(px(33.), px(47.));
         hit(center, dest, w, cx);
         let calc = node(2, false, cx);
@@ -506,6 +513,26 @@ impl Job {
         )?;
         key("f2", w, cx);
         field.update(cx, |input, c| input.set_value("暮色山岚", w, c));
+        for press_escape in [false, true] {
+            change(s, Cmd::Help, w, cx);
+            if press_escape {
+                key("escape", w, cx)
+            } else {
+                change(s, Cmd::Dismiss, w, cx)
+            }
+            check(
+                &mut log,
+                !s.read(cx).help
+                    && s.read(cx).inline
+                    && field.read(cx).value().as_ref() == "暮色山岚"
+                    && field.read(cx).focus_handle(cx).is_focused(w),
+                if press_escape {
+                    "Escape closes help first and keeps the active title draft"
+                } else {
+                    "closing help restores inline editing without losing the draft"
+                },
+            )?;
+        }
         draw(w, cx);
         change(s, Cmd::Rename, w, cx);
         check(
@@ -857,19 +884,52 @@ impl Job {
         draw(w, cx);
         check(
             &mut log,
-            matches!(
-                s.read(cx).files.dialog,
-                Dialog::Report {
-                    save_copy: false,
-                    ..
-                }
-            ) && s.read(cx).dirty_count() == 1
-                && s.read(cx).project().path().is_none()
-                && s.read(cx).board.counts() == (3, 2),
-            "legacy input opens as a copy with a compatibility report",
+            matches!(s.read(cx).files.dialog, Dialog::Review(..))
+                && s.read(cx).board.counts() == (2, 0),
+            "import preview does not replace the working board",
         )?;
         write_png(&self.output.join("import.png"), &pixels(w)?)?;
         key("escape", w, cx);
+        check(
+            &mut log,
+            s.read(cx).project().path() == Some(path.as_path())
+                && s.read(cx).dirty_count() == 1
+                && s.read(cx).board.counts() == (2, 0),
+            "canceling import preserves the current edited graph and file identity",
+        )?;
+        s.update(cx, |app, c| {
+            app.accept_loaded(Loaded::open(&old, true), w, c);
+            if let Dialog::Review(_, since) = &mut app.files.dialog {
+                *since -= std::time::Duration::from_secs(601);
+            }
+        });
+        change(s, Cmd::File(FileCmd::AcceptCopy), w, cx);
+        check(
+            &mut log,
+            matches!(s.read(cx).files.dialog, Dialog::Report { .. })
+                && s.read(cx).project().path() == Some(path.as_path())
+                && s.read(cx).board.counts() == (2, 0),
+            "an expired preview is rejected without discarding edits",
+        )?;
+        key("escape", w, cx);
+        change(s, Cmd::File(FileCmd::AcceptCopy), w, cx);
+        check(
+            &mut log,
+            s.read(cx).project().path() == Some(path.as_path()),
+            "a discarded preview cannot be reused",
+        )?;
+        s.update(cx, |app, c| {
+            app.accept_loaded(Loaded::open(&old, true), w, c)
+        });
+        change(s, Cmd::File(FileCmd::AcceptCopy), w, cx);
+        check(
+            &mut log,
+            matches!(s.read(cx).files.dialog, Dialog::None)
+                && s.read(cx).dirty_count() == 1
+                && s.read(cx).project().path().is_none()
+                && s.read(cx).board.counts() == (3, 2),
+            "only explicit confirmation loads an independent unsaved copy",
+        )?;
         let missing = node(2, false, cx);
         hit(missing, missing, w, cx);
         check(
@@ -878,6 +938,38 @@ impl Job {
             "legacy image node is marked missing and remains selectable",
         )?;
         write_png(&self.output.join("placeholder.png"), &pixels(w)?)?;
+        let before_inspect = s.read(cx).board.content_id();
+        change(s, Cmd::File(FileCmd::Inspect), w, cx);
+        check(
+            &mut log,
+            matches!(&s.read(cx).files.dialog,Dialog::Inspection{report,..}
+            if report.node_count==3 && report.edge_count==2 && report.issues.iter().any(|e|e.node==2)),
+            "local inspection identifies the missing image in an imported workflow",
+        )?;
+        write_png(&self.output.join("flow.png"), &pixels(w)?)?;
+        change(s, Cmd::File(FileCmd::InspectThrough), w, cx);
+        check(
+            &mut log,
+            matches!(&s.read(cx).files.dialog,Dialog::Inspection{report,..} if report.node_count==3),
+            "upstream view includes both dependencies of the selected preview",
+        )?;
+        change(s, Cmd::File(FileCmd::Locate(0)), w, cx);
+        check(
+            &mut log,
+            matches!(s.read(cx).files.dialog, Dialog::None)
+                && s.read(cx).board.selection == Some(0)
+                && s.read(cx).board.content_id() == before_inspect,
+            "jumping to a node does not edit the graph",
+        )?;
+        change(s, Cmd::File(FileCmd::InspectFrom), w, cx);
+        change(s, Cmd::File(FileCmd::Locate(2)), w, cx);
+        check(
+            &mut log,
+            s.read(cx).board.selection == Some(2)
+                && s.read(cx).board.content_id() == before_inspect,
+            "downstream review navigates back to the missing image",
+        )?;
+        change(s, Cmd::Fit, w, cx);
         change(s, Cmd::Picture(1), w, cx);
         key("ctrl-z", w, cx);
         check(
@@ -885,6 +977,215 @@ impl Job {
             s.read(cx).board.current().is_some_and(|n| n.missing_media),
             "undo restores the offline media placeholder",
         )?;
+        // Use this synthetic run's rendered PNG. This never touches a user picture.
+        let photo = dir.join("start.png");
+        let original_bytes = fs::read(&photo)?;
+        let image = crate::studio::read_picture(&photo).map_err(Error::other)?;
+        let id = image.id().to_owned();
+        let (ow, oh) = image.size();
+        let rotated = image
+            .transform(xingmang_media::Transform::Rotate90)
+            .map_err(Error::other)?;
+        s.update(cx, |app, c| app.accept_picture(Ok(image), w, c));
+        draw(w, cx);
+        check(
+            &mut log,
+            s.read(cx)
+                .board
+                .current()
+                .is_some_and(|n| !n.missing_media && n.media_id.as_deref() == Some(id.as_str())),
+            "a local PNG replaces only the selected placeholder",
+        )?;
+        write_png(&self.output.join("picture.png"), &pixels(w)?)?;
+        let save_path = dir.join("山海 图片");
+        let written = crate::studio::export_to(save_path, s.read(cx).selected_picture().unwrap())
+            .map_err(Error::other)?;
+        check(
+            &mut log,
+            written.extension().is_some_and(|e| e == "png")
+                && fs::read(&written)? == original_bytes,
+            "image export uses original bytes and adds the missing extension",
+        )?;
+        check(
+            &mut log,
+            crate::studio::export_to(written.clone(), &rotated).is_err()
+                && fs::read(&written)? == original_bytes
+                && crate::studio::export_to(dir.join("错误格式.jpg"), &rotated).is_err(),
+            "export never overwrites existing photos or labels PNG data as JPEG",
+        )?;
+        s.update(cx, |app, c| app.accept_transform(&id, Ok(rotated), w, c));
+        draw(w, cx);
+        check(
+            &mut log,
+            s.read(cx)
+                .selected_picture()
+                .is_some_and(|p| p.size() == (oh, ow))
+                && fs::read(&photo)? == original_bytes,
+            "rotating the selected picture switches its full resolution without touching the on-disk original",
+        )?;
+        write_png(&self.output.join("rotated.png"), &pixels(w)?)?;
+        key("ctrl-z", w, cx);
+        check(
+            &mut log,
+            s.read(cx)
+                .selected_picture()
+                .is_some_and(|p| p.id() == id && p.original() == original_bytes.as_slice()),
+            "undoing a rotation restores byte-for-byte original",
+        )?;
+        key("ctrl-z", w, cx);
+        check(
+            &mut log,
+            s.read(cx)
+                .board
+                .current()
+                .is_some_and(|n| n.missing_media && n.media_id.is_none()),
+            "undo removes the new photo without losing the placeholder",
+        )?;
+        key("ctrl-y", w, cx);
+        let dest = dir.join("含有原图.xmcanvas");
+        let saved = s
+            .read(cx)
+            .project()
+            .write(&s.read(cx).board.snapshot(), Some(dest.clone()));
+        s.update(cx, |app, c| app.accept_saved(saved, None, w, c));
+        let reopened = Loaded::open(&dest, false).map_err(Error::other)?;
+        check(
+            &mut log,
+            reopened
+                .board
+                .picture(&id)
+                .is_some_and(|p| p.original() == original_bytes.as_slice()),
+            "saving and reopening restores original image bytes",
+        )?;
+        s.update(cx, |app, c| app.accept_loaded(Ok(reopened), w, c));
+        draw(w, cx);
+        check(
+            &mut log,
+            s.read(cx)
+                .board
+                .current()
+                .and_then(|n| s.read(cx).brush.preview(n))
+                .is_some()
+                && s.read(cx).brush.errors == 0,
+            "restored photo has a usable GPUI texture",
+        )?;
+        s.update(cx, |app, c| {
+            app.accept_picture(crate::studio::read_picture(&old), w, c)
+        });
+        check(
+            &mut log,
+            matches!(s.read(cx).files.dialog, Dialog::Report { .. })
+                && s.read(cx).board.picture(&id).is_some(),
+            "invalid replacement keeps the existing photo",
+        )?;
+        key("escape", w, cx);
+        change(s, Cmd::Picture(2), w, cx);
+        check(
+            &mut log,
+            s.read(cx)
+                .board
+                .current()
+                .is_some_and(|n| n.media_id.is_none() && !n.missing_media),
+            "explicit switch to sample releases the active image reference",
+        )?;
+        let projects = dir.join("本次项目");
+        fs::create_dir(&projects)?;
+        // All directory operations in this exercise are limited to synthetic fixtures.
+        fs::copy(&dest, projects.join("初夏湖畔.xmcanvas"))?;
+        fs::copy(&dest, projects.join("初夏湖畔.xmcanvas.bak"))?;
+        fs::copy(&old, projects.join("忽略这份文档.json"))?;
+        let listing = xingmang_storage::list_projects(&projects);
+        s.update(cx, |app, c| app.accept_folder(projects, listing, c));
+        draw(w, cx);
+        check(
+            &mut log,
+            matches!(s.read(cx).files.dialog, Dialog::Projects { .. })
+                && s.read(cx)
+                    .files
+                    .folder
+                    .as_ref()
+                    .is_some_and(|(_, group)| group.entries.len() == 2),
+            "project browser lists canvas and backup, omits arbitrary JSON",
+        )?;
+        write_png(&self.output.join("projects.png"), &pixels(w)?)?;
+        let edited = s.read(cx).board.content_id();
+        change(s, Cmd::File(FileCmd::Replace(Intent::Project(0))), w, cx);
+        check(
+            &mut log,
+            matches!(s.read(cx).files.dialog, Dialog::Confirm(Intent::Project(0))),
+            "opening from a folder protects the edited canvas with the same save prompt",
+        )?;
+        key("escape", w, cx);
+        check(
+            &mut log,
+            s.read(cx).board.content_id() == edited
+                && s.read(cx).dirty_count() == 1
+                && s.read(cx).project().path() == Some(dest.as_path()),
+            "canceling a project switch keeps the current document and dirty state",
+        )?;
+        // A contains the embedded photo. Saving B rotates A to the backup.
+        // A restore request while C is dirty must not rotate B over A.
+        let first = fs::read(&dest)?;
+        let saved = s
+            .read(cx)
+            .project()
+            .write(&s.read(cx).board.snapshot(), None);
+        s.update(cx, |app, c| app.accept_saved(saved, None, w, c));
+        let second = fs::read(&dest)?;
+        let backup = xingmang_storage::backup_path(&dest);
+        check(
+            &mut log,
+            first != second && fs::read(&backup)? == first,
+            "an in-place update retains version A next to version B",
+        )?;
+        change(s, Cmd::Picture(0), w, cx);
+        let group = xingmang_storage::list_projects(&dir).map_err(Error::other)?;
+        let index = group
+            .entries
+            .iter()
+            .position(|e| e.path == backup)
+            .ok_or_else(|| Error::other("backup missing from folder"))?;
+        s.update(cx, |app, c| app.accept_folder(dir.clone(), Ok(group), c));
+        change(
+            s,
+            Cmd::File(FileCmd::Replace(Intent::Project(index))),
+            w,
+            cx,
+        );
+        check(
+            &mut log,
+            matches!(s.read(cx).files.dialog,Dialog::Confirm(Intent::Project(i)) if i==index)
+                && s.read(cx).protect_backup(Intent::Project(index)),
+            "version C requires Save As before restoring version A from the project list",
+        )?;
+        key("escape", w, cx);
+        s.update(cx, |app, c| app.accept_path(backup.clone(), false, w, c));
+        draw(w, cx);
+        check(
+            &mut log,
+            matches!(s.read(cx).files.dialog, Dialog::Confirm(Intent::Open))
+                && s.read(cx).protect_backup(Intent::Open),
+            "a backup selected via File Open is protected in the same way",
+        )?;
+        write_png(&self.output.join("restore.png"), &pixels(w)?)?;
+        let separate = dir.join("保护备份另存.xmcanvas");
+        s.read(cx)
+            .project()
+            .write(&s.read(cx).board.snapshot(), Some(separate.clone()))
+            .map_err(Error::other)?;
+        check(
+            &mut log,
+            fs::read(&dest)? == second
+                && fs::read(&backup)? == first
+                && fs::read(&separate)? != second
+                && Loaded::open(&backup, false)
+                    .map_err(Error::other)?
+                    .board
+                    .picture(&id)
+                    .is_some(),
+            "A, B and C remain independent files and the original backup is restorable",
+        )?;
+        key("escape", w, cx);
         change(s, Cmd::File(FileCmd::Tools), w, cx);
         let selected = s.read(cx).files.tools.len();
         change(
@@ -900,6 +1201,18 @@ impl Job {
             "tool selection changes the offline plan",
         )?;
         write_png(&self.output.join("tools.png"), &pixels(w)?)?;
+        check(
+            &mut log,
+            s.read(cx).files.detected.is_none() && !s.read(cx).files.detecting,
+            "opening the tool planner and changing selection never scans the host",
+        )?;
+        // Populate the result view using a neutral synthetic response, never the host.
+        s.update(cx, |app, c| {
+            app.files.detected = Some(Default::default());
+            c.notify()
+        });
+        draw(w, cx);
+        write_png(&self.output.join("tools-result.png"), &pixels(w)?)?;
         key("escape", w, cx);
         change(s, Cmd::File(FileCmd::Library), w, cx);
         write_png(&self.output.join("library.png"), &pixels(w)?)?;

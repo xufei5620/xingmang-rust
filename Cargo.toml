@@ -4,9 +4,12 @@ members = [
     "apps/desktop",
     "crates/canvas-core",
     "crates/canvas-ui",
+    "crates/flow",
     "crates/legacy-import",
+    "crates/media",
     "crates/storage",
     "crates/tool-planner",
+    "tools/parity",
 ]
 default-members = ["apps/desktop"]
 
@@ -17,7 +20,9 @@ edition = "2024"
 [workspace.dependencies]
 xingmang-canvas-core = { path = "crates/canvas-core" }
 xingmang-canvas-ui = { path = "crates/canvas-ui" }
+xingmang-flow = { path = "crates/flow" }
 xingmang-legacy-import = { path = "crates/legacy-import" }
+xingmang-media = { path = "crates/media" }
 xingmang-storage = { path = "crates/storage" }
 xingmang-tool-planner = { path = "crates/tool-planner" }
 gpui = "=0.3.0"

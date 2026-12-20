@@ -50,6 +50,15 @@ impl Project {
         self.document.as_ref().map(|(p, _)| p.as_path())
     }
 
+    pub fn dialog_directory(&self) -> PathBuf {
+        let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+        self.path()
+            .and_then(|p| p.parent())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os(home).map(PathBuf::from))
+            .unwrap_or_default()
+    }
+
     pub fn suggestion(&self, copy: bool) -> String {
         let suffix = if copy && self.document.is_some() {
             " 副本"
@@ -163,7 +172,7 @@ impl Loaded {
                         board,
                         None,
                         vec![
-                            "已将备份作为独立副本打开。请另选文件名保存，原文件和备份保持不变。"
+                            "将从备份恢复一个独立副本。请另选文件名保存，原文件和备份保持不变。"
                                 .into(),
                         ],
                     )

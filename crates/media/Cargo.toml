@@ -1,0 +1,12 @@
+[package]
+name = "xingmang-media"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+base64 = "0.23.1"
+crc32fast = "1"
+image = { workspace = true, features = ["png", "jpeg", "webp"] }
+png = "0.18.1"
+sha2 = "0.11"

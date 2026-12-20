@@ -7,6 +7,11 @@
 
 mod backup;
 mod local;
+mod projects;
+
+pub use projects::{
+    MAX_DIRECTORY_ENTRIES, ProjectEntry, ProjectKind, ProjectListing, list_projects,
+};
 
 use std::error::Error;
 use std::fmt;
@@ -24,6 +29,7 @@ type Result<T> = std::result::Result<T, StorageError>;
 pub enum StorageError {
     InvalidPath,
     WrongExtension,
+    ImageExtension,
     Empty,
     TooLarge(usize),
     AlreadyExists,
@@ -35,8 +41,9 @@ pub enum StorageError {
 impl fmt::Display for StorageError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidPath => write!(f, "请直接选择本地普通文件，路径中不能有链接或重定向。"),
+            Self::InvalidPath => write!(f, "请选择本地文件或文件夹，路径中不能有链接或重定向。"),
             Self::WrongExtension => write!(f, "请另存为 .xmcanvas 文件，原工程只能导入。"),
+            Self::ImageExtension => write!(f, "扩展名与实际图片格式不符。"),
             Self::Empty => write!(f, "文件内容为空。"),
             Self::TooLarge(limit) => write!(f, "文件超过允许的大小（{limit} 字节）。"),
             Self::AlreadyExists => write!(f, "同名文件已存在，请选择其他文件名。"),
@@ -136,6 +143,26 @@ fn compare(path: &Path, expected: &[u8]) -> Result<()> {
     }
 }
 
+/// Only a picture validated by the media library can be exported. Its
+/// original bytes, MIME type and file suffix always describe the same format.
+pub fn create_picture(path: &Path, picture: &xingmang_media::Picture) -> Result<()> {
+    let ext = picture.extension();
+    if !path.extension().is_some_and(|s| {
+        s.eq_ignore_ascii_case(ext) || (ext == "jpg" && s.eq_ignore_ascii_case("jpeg"))
+    }) {
+        return Err(StorageError::ImageExtension);
+    }
+    local::parent(path)?;
+    create(path, picture.original())
+}
+
+fn create(path: &Path, bytes: &[u8]) -> Result<()> {
+    if local::exists(path)? {
+        return Err(StorageError::AlreadyExists);
+    }
+    install(stage(path, bytes)?, path, false).map(drop)
+}
+
 /// Pass None for a new file or Save As. For an update, pass the exact bytes
 /// previously read or saved. The previous document remains intact on failure.
 /// Writers using this API share a lock. An unrelated editor that ignores it
@@ -156,11 +183,7 @@ pub fn save(path: &Path, bytes: &[u8], expected: Option<&[u8]>) -> Result<()> {
     }
     local::parent(path)?;
     let Some(previous) = expected else {
-        if local::exists(path)? {
-            return Err(StorageError::AlreadyExists);
-        }
-        install(stage(path, bytes)?, path, false)?;
-        return Ok(());
+        return create(path, bytes);
     };
 
     compare(path, previous)?;

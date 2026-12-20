@@ -1,13 +1,16 @@
 //! Stable world coordinates, reversible edits and versioned canvas documents.
 //! No UI, filesystem or platform dependencies.
 mod document;
+mod pictures;
 
 pub use document::{
     DocumentError, MAX_DOCUMENT_BYTES, MAX_LINKS, MAX_NAME_BYTES, MAX_NODES, MAX_TEXT_BYTES,
 };
+pub use pictures::{MAX_PICTURE_BYTES, MAX_PICTURES};
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::mem;
+use xingmang_media::Picture;
 
 const MAX_HISTORY: usize = 96;
 const MAX_HISTORY_BYTES: usize = 8 * 1024 * 1024;
@@ -56,6 +59,9 @@ pub struct Node {
     /// A placeholder must be shown instead of unrelated sample artwork.
     #[serde(default)]
     pub missing_media: bool,
+    /// A content ID only. Original bytes are shared by all nodes using it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_id: Option<String>,
     // Tombstones exist only to give undo stable indices. Never load or save them.
     #[serde(skip)]
     pub hidden: bool,
@@ -80,6 +86,7 @@ impl Node {
             kind,
             art: art % PALETTES.len(),
             missing_media: false,
+            media_id: None,
             hidden: false,
         }
     }
@@ -92,6 +99,7 @@ impl Node {
         Self {
             name: String::new(),
             text: String::new(),
+            media_id: None,
             hidden: true,
             ..*self
         }
@@ -131,8 +139,16 @@ impl View {
         let anchor = self.world(p);
         self.z = z.clamp(0.01, 2.5);
         let moved = self.world(p);
-        self.x += anchor[0] - moved[0];
-        self.y += anchor[1] - moved[1];
+        self.set_center(
+            self.x + (anchor[0] - moved[0]),
+            self.y + (anchor[1] - moved[1]),
+        );
+    }
+    fn set_center(&mut self, x: f64, y: f64) {
+        if x.is_finite() && y.is_finite() {
+            self.x = x.clamp(-document::MAX_COORD, document::MAX_COORD);
+            self.y = y.clamp(-document::MAX_COORD, document::MAX_COORD);
+        }
     }
     pub fn rect(&self, n: &Node) -> [f32; 4] {
         [
@@ -166,6 +182,9 @@ enum Edit {
 struct HistoryEntry {
     edit: Edit,
     other_id: u64,
+    // Only the edit that removes the last live reference owns the picture.
+    // Dropping undo/redo history then releases the bytes automatically.
+    picture: Option<Picture>,
     // Reserve the larger string allocation in either direction. Undo can move
     // a large current value onto the redo stack without exceeding this budget.
     bytes: usize,
@@ -181,6 +200,7 @@ pub struct Board {
     pub revision: u64,
     content_id: u64,
     last_issued_id: u64,
+    pictures: BTreeMap<String, Picture>,
     past: VecDeque<HistoryEntry>,
     future: Vec<HistoryEntry>,
 }
@@ -258,6 +278,7 @@ impl Board {
             revision: 1,
             content_id: 1,
             last_issued_id: 1,
+            pictures: BTreeMap::new(),
             past: VecDeque::new(),
             future: Vec::new(),
         }
@@ -392,13 +413,16 @@ impl Board {
         }
         x.is_finite().then_some([x, y, r, s])
     }
+    /// Keep an interactive pan inside the coordinate range supported on disk.
+    pub fn set_view_center(&mut self, x: f64, y: f64) {
+        self.view.set_center(x, y);
+    }
     pub fn fit(&mut self) {
         self.snap_fit = true;
         if let Some([x, y, r, s]) = self.extent() {
             let z = ((self.view.width - 78.).max(80.) / (r - x))
                 .min((self.view.height - 138.).max(80.) / (s - y));
-            self.view.x = (x + r) * 0.5;
-            self.view.y = (y + s) * 0.5;
+            self.set_view_center((x + r) * 0.5, (y + s) * 0.5);
             self.view.z = z.clamp(0.01, 1.25);
         } else {
             self.view.x = 0.;
@@ -426,7 +450,7 @@ impl Board {
             .current()
             .map(|n| n.center())
             .unwrap_or([self.view.x, self.view.y]);
-        [self.view.x, self.view.y] = center;
+        self.set_view_center(center[0], center[1]);
         self.view.z = 1.;
     }
     pub fn zoom(&mut self, p: [f32; 2], factor: f64) {
@@ -501,6 +525,21 @@ impl Board {
                 } else {
                     *previous
                 };
+                if live.media_id != other.media_id {
+                    if let Some(picture) = entry.picture.take() {
+                        self.pictures
+                            .entry(picture.id().to_owned())
+                            .or_insert(picture);
+                    }
+                    if let Some(id) = &other.media_id
+                        && !self
+                            .nodes
+                            .iter()
+                            .any(|n| !n.hidden && n.media_id.as_ref() == Some(id))
+                    {
+                        entry.picture = self.pictures.remove(id);
+                    }
+                }
             }
             Edit::Link {
                 pair,
@@ -529,14 +568,25 @@ impl Board {
         let mut entry = HistoryEntry {
             edit,
             other_id: self.last_issued_id,
+            picture: None,
             bytes,
         };
         self.apply(&mut entry, true);
         self.future.clear();
         self.past.push_back(entry);
         let mut total: usize = self.past.iter().map(|e| e.bytes).sum();
-        while self.past.len() > MAX_HISTORY || (total > MAX_HISTORY_BYTES && self.past.len() > 1) {
-            total -= self.past.pop_front().unwrap().bytes;
+        let mut archived: usize = self
+            .past
+            .iter()
+            .filter_map(|e| e.picture.as_ref())
+            .map(|p| p.original().len())
+            .sum();
+        while self.past.len() > MAX_HISTORY
+            || ((total > MAX_HISTORY_BYTES || archived > MAX_PICTURE_BYTES) && self.past.len() > 1)
+        {
+            let dropped = self.past.pop_front().unwrap();
+            total -= dropped.bytes;
+            archived -= dropped.picture.as_ref().map_or(0, |p| p.original().len());
         }
     }
     fn commit_node(&mut self, index: usize, mut other: Node) {
@@ -589,36 +639,61 @@ impl Board {
         false
     }
     pub fn finish_drag(&mut self, index: usize, old: Node) {
+        let _ = self.try_finish_drag(index, old);
+    }
+    /// Validate the final position once, after the last preview frame. On
+    /// rejection the original node is already back in place, with no undo step.
+    pub fn try_finish_drag(&mut self, index: usize, old: Node) -> Result<(), DocumentError> {
         let Some(live) = self.nodes.get_mut(index).filter(|n| !n.hidden) else {
-            return;
+            return Ok(());
         };
         if *live != old {
             let new = mem::replace(live, old);
+            if let Err(error) = self.check_node_change(index, &new, None) {
+                if self.selection != Some(index) {
+                    self.changed();
+                }
+                return Err(error);
+            }
             self.commit_node(index, new);
         }
+        Ok(())
     }
     pub fn update_selected(&mut self, mutate: impl FnOnce(&mut Node)) -> bool {
+        self.try_update_selected(mutate).unwrap_or(false)
+    }
+    pub fn try_update_selected(
+        &mut self,
+        mutate: impl FnOnce(&mut Node),
+    ) -> Result<bool, DocumentError> {
         let Some(index) = self.selection else {
-            return false;
+            return Ok(false);
         };
         let Some(old) = self.current() else {
-            return false;
+            return Ok(false);
         };
         let mut new = old.clone();
         mutate(&mut new);
         if new == *old {
-            return false;
+            return Ok(false);
         }
+        self.check_node_change(index, &new, None)?;
         self.commit_node(index, new);
-        true
+        Ok(true)
     }
     pub fn link(&mut self, a: usize, b: usize) -> Option<bool> {
-        if a == b || self.nodes.get(a)?.hidden || self.nodes.get(b)?.hidden {
-            return None;
+        self.try_link(a, b).ok().flatten()
+    }
+    pub fn try_link(&mut self, a: usize, b: usize) -> Result<Option<bool>, DocumentError> {
+        if a == b || !self.visible(a) || !self.visible(b) {
+            return Ok(None);
         }
         let pair = (a, b);
         let existing = self.links.iter().position(|&link| link == pair);
         let present = existing.is_none();
+        if present {
+            self.check_added_link(pair)?;
+        }
         self.commit(
             Edit::Link {
                 pair,
@@ -628,9 +703,15 @@ impl Board {
             },
             0,
         );
-        Some(present)
+        Ok(Some(present))
     }
     pub fn insert(&mut self, kind: Kind, duplicate: bool) {
+        let _ = self.try_insert(kind, duplicate);
+    }
+    pub fn try_insert(&mut self, kind: Kind, duplicate: bool) -> Result<(), DocumentError> {
+        if self.nodes.len() >= MAX_NODES && self.visible_nodes().count() >= MAX_NODES {
+            return Err(DocumentError::TooManyNodes);
+        }
         let sample = if duplicate {
             self.current().cloned()
         } else {
@@ -670,6 +751,7 @@ impl Board {
             }
         }
         let index = self.nodes.len();
+        self.check_node_change(index, &new, None)?;
         self.nodes.push(new.tombstone());
         self.commit_node(index, new);
         let [x, y, w, h] = self.view.rect(&self.nodes[index]);
@@ -682,6 +764,7 @@ impl Board {
             self.detail()
         }
         self.snap_fit = false;
+        Ok(())
     }
 }
 #[cfg(test)]

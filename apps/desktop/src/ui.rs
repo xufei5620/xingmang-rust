@@ -15,6 +15,9 @@ use gpui_component::{
 use gpui_kit::assets::IconName as I;
 
 mod dialogs;
+mod inspect;
+mod projects;
+mod tools;
 
 const SUBTLE: u32 = 0x7f91a9;
 const ACTIVE: u32 = 0x3a332a;
@@ -310,6 +313,13 @@ impl Studio {
                 false,
             ))
             .child(gap())
+            .child(button(
+                "inspect",
+                I::CircleCheck,
+                "检查画布和连接顺序",
+                Cmd::File(FileCmd::Inspect),
+                false,
+            ))
             .when(height >= 550., |d| {
                 d.child(button(
                     "test",
@@ -463,7 +473,30 @@ impl Studio {
             );
         }
         if item.kind != Kind::Prompt {
-            if item.missing_media {
+            if matches!(item.kind, Kind::Image | Kind::Preview) {
+                let attached = item.media_id.is_some();
+                body = body.child(
+                    stack()
+                        .gap(px(7.))
+                        .child(
+                            flat("local-image", Cmd::File(FileCmd::Attach), cx)
+                                .w_full()
+                                .h(px(35.))
+                                .bg(rgb(CARD))
+                                .border_1()
+                                .border_color(rgb(BORDER))
+                                .text_size(px(13.))
+                                .child(glyph(I::FolderOpen, 15.).text_color(rgb(GOLD)))
+                                .child(if attached {
+                                    "更换本地图片"
+                                } else {
+                                    "从本地选择图片"
+                                }),
+                        )
+                        .child(small("直接保存会保留原图的元数据。").text_color(rgb(SUBTLE))),
+                );
+            }
+            if item.missing_media || self.brush.preview(item).is_none() {
                 body = body.child(
                     stack()
                         .gap(px(9.))
@@ -479,7 +512,74 @@ impl Studio {
                                 .child(glyph(I::ImageOff, 16.))
                                 .child("原素材未导入"),
                         )
-                        .child(small("此处只保留节点和连线。选择下方示例可以替换占位。")),
+                        .child(small("可重新选择本地原图，或使用下方示例。")),
+                );
+            } else if let Some(asset) = item
+                .media_id
+                .as_deref()
+                .and_then(|id| self.board.picture(id))
+                && let Some(full) = self.brush.preview(item)
+            {
+                use xingmang_media::Transform::*;
+                let (pw, ph) = asset.size();
+                let adjust = |id, label: &'static str, op| {
+                    flat(id, Cmd::File(FileCmd::Adjust(op)), cx)
+                        .h(px(30.))
+                        .flex_1()
+                        .text_size(px(12.))
+                        .border_1()
+                        .border_color(rgb(BORDER))
+                        .child(label)
+                };
+                body = body.child(
+                    stack()
+                        .gap(px(9.))
+                        .child(
+                            row()
+                                .justify_between()
+                                .child(small("当前图片"))
+                                .child(small(format!("{pw} × {ph}"))),
+                        )
+                        .child(small(format!(
+                            "{}   ·   {:.1} KiB",
+                            asset.mime(),
+                            asset.original().len() as f64 / 1024.
+                        )))
+                        .child(
+                            row()
+                                .gap(px(6.))
+                                .child(adjust("ccw", "左转 90°", Rotate270))
+                                .child(adjust("cw", "右转 90°", Rotate90)),
+                        )
+                        .child(
+                            row()
+                                .gap(px(6.))
+                                .child(adjust("flip-x", "左右镜像", FlipHorizontal))
+                                .child(adjust("flip-y", "上下镜像", FlipVertical)),
+                        )
+                        .child(
+                            small("旋转或镜像会生成不含原始元数据的 PNG，可撤销。")
+                                .text_color(rgb(SUBTLE)),
+                        )
+                        .child(
+                            flat("export-image", Cmd::File(FileCmd::ExportPhoto), cx)
+                                .w_full()
+                                .h(px(32.))
+                                .bg(rgb(ACTIVE))
+                                .text_color(rgb(GOLD))
+                                .text_size(px(12.))
+                                .child(format!(
+                                    "另存图片  ·  {}",
+                                    asset.extension().to_ascii_uppercase()
+                                )),
+                        )
+                        .child(
+                            img(full)
+                                .w(px(iw))
+                                .h(px(iw * 0.64))
+                                .rounded(px(8.))
+                                .object_fit(ObjectFit::Contain),
+                        ),
                 );
             } else if height >= 655. {
                 let preview = img(self.brush.images[item.art].clone())
@@ -507,7 +607,7 @@ impl Studio {
                 );
             }
             let thumbs = SERIES.iter().enumerate().map(|(i, &t)| {
-                let chosen = !item.missing_media && i == item.art;
+                let chosen = !item.missing_media && item.media_id.is_none() && i == item.art;
                 let wide = (iw - 14.) / 3.;
                 stack()
                     .id(("art", i))
@@ -1059,6 +1159,9 @@ impl Studio {
 }
 impl Render for Studio {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.live.is_none() {
+            self.brush.sync_pictures(&self.board, window);
+        }
         let screen = window.viewport_size();
         let width = f32::from(screen.width);
         let height = f32::from(screen.height);

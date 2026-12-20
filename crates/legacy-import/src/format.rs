@@ -1,5 +1,5 @@
-//! Read only the graph-bearing fields. In particular, no base64 string,
-//! asset location or workspace path becomes part of an imported board.
+//! Borrow the package, including embedded image payloads, from the file
+//! buffer. No asset location or workspace path becomes part of the board.
 use crate::{ImportError, MAX_INPUT_BYTES};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
@@ -23,6 +23,12 @@ struct Envelope<'a> {
 }
 
 #[derive(Deserialize)]
+struct PackageImages<'a> {
+    #[serde(borrow)]
+    assets: Vec<&'a RawValue>,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct WorkflowHeader {
     schema_version: u32,
@@ -37,8 +43,6 @@ struct WorkflowHeader {
 pub(crate) struct Graph {
     pub nodes: Vec<OldNode>,
     pub edges: Vec<OldEdge>,
-    #[serde(skip)]
-    pub has_media: bool,
     #[serde(skip)]
     pub has_timeline: bool,
 }
@@ -70,9 +74,18 @@ pub(crate) struct Data {
     pub output_text: Option<String>,
     #[serde(default)]
     pub settings: Settings,
-    pub result: Option<IgnoredAny>,
+    pub result: Option<AssetRef>,
     #[serde(default)]
     pub candidate_asset_ids: Vec<IgnoredAny>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AssetRef {
+    pub kind: String,
+    pub asset_id: Option<String>,
+    pub mime_type: Option<String>,
+    pub local_url: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -81,6 +94,8 @@ pub(crate) struct Settings {
     pub title: Option<String>,
     pub text: Option<String>,
     pub style_prompt: Option<String>,
+    pub adopted_asset_id: Option<IgnoredAny>,
+    pub image_edit_mask: Option<IgnoredAny>,
 }
 
 #[derive(Deserialize)]
@@ -147,7 +162,7 @@ fn is_project_id(id: &str) -> bool {
     id.len() == 36 && id.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-')
 }
 
-pub(crate) fn read(bytes: &[u8]) -> Result<Graph, ImportError> {
+pub(crate) fn read(bytes: &[u8]) -> Result<(Graph, Vec<&RawValue>), ImportError> {
     if bytes.len() > MAX_INPUT_BYTES {
         return Err(ImportError("旧画布项目不能超过 96 MiB"));
     }
@@ -209,7 +224,16 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Graph, ImportError> {
     }
     let mut graph: Graph = serde_json::from_str(workflow)
         .map_err(|_| ImportError("旧画布的节点或连线字段格式错误"))?;
-    graph.has_media = envelope.assets.is_some_and(|assets| !assets.is_empty());
     graph.has_timeline = !header.sequences.is_empty();
-    Ok(graph)
+    // Only a recognized v1 desktop container may supply image bytes. The
+    // envelope pass already bounded this array to 64 before allocation.
+    let images =
+        if envelope.format.is_some() && envelope.assets.is_some_and(|assets| !assets.is_empty()) {
+            serde_json::from_str::<PackageImages<'_>>(content)
+                .map_err(|_| ImportError("旧画布项目的素材清单无效"))?
+                .assets
+        } else {
+            Vec::new()
+        };
+    Ok((graph, images))
 }

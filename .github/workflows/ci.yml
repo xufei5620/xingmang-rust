@@ -27,10 +27,12 @@ jobs:
         with:
           persist-credentials: false
       - run: cargo fmt --all --check
+      - run: cargo run --locked -p xingmang-parity
       - run: >-
           cargo test --locked
           -p xingmang-canvas-core -p xingmang-legacy-import
           -p xingmang-storage -p xingmang-tool-planner
+          -p xingmang-media -p xingmang-parity -p xingmang-flow
 
   windows:
     runs-on: windows-2025

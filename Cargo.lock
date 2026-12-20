@@ -8700,6 +8700,7 @@ version = "0.1.0-dev.1"
 dependencies = [
  "serde",
  "serde_json",
+ "xingmang-media",
 ]
 
 [[package]]
@@ -8723,9 +8724,18 @@ dependencies = [
  "tempfile",
  "xingmang-canvas-core",
  "xingmang-canvas-ui",
+ "xingmang-flow",
  "xingmang-legacy-import",
+ "xingmang-media",
  "xingmang-storage",
  "xingmang-tool-planner",
+]
+
+[[package]]
+name = "xingmang-flow"
+version = "0.1.0-dev.1"
+dependencies = [
+ "xingmang-canvas-core",
 ]
 
 [[package]]
@@ -8735,7 +8745,23 @@ dependencies = [
  "serde",
  "serde_json",
  "xingmang-canvas-core",
+ "xingmang-media",
 ]
+
+[[package]]
+name = "xingmang-media"
+version = "0.1.0-dev.1"
+dependencies = [
+ "base64 0.23.1",
+ "crc32fast",
+ "image",
+ "png 0.18.1",
+ "sha2",
+]
+
+[[package]]
+name = "xingmang-parity"
+version = "0.1.0-dev.1"
 
 [[package]]
 name = "xingmang-storage"
@@ -8745,11 +8771,16 @@ dependencies = [
  "sha2",
  "tempfile",
  "winapi-util",
+ "xingmang-media",
 ]
 
 [[package]]
 name = "xingmang-tool-planner"
 version = "0.1.0-dev.1"
+dependencies = [
+ "tempfile",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "xkbcommon"

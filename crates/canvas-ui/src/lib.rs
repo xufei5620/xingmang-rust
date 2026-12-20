@@ -4,7 +4,7 @@ use xingmang_canvas_core::{Board, Kind, Node, PALETTES, Projection, View};
 mod art;
 mod overview;
 use gpui::*;
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 #[cfg(target_os = "windows")]
 pub const FONT: &str = "Microsoft YaHei UI";
@@ -23,6 +23,12 @@ pub const GOLD: u32 = 0xeac17d;
 fn bounds(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
     Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
 }
+fn contain(x: f32, y: f32, w: f32, h: f32, ratio: f32) -> Bounds<Pixels> {
+    let w2 = w.min(h * ratio);
+    let h2 = (w / ratio).min(h);
+    bounds(x + (w - w2) * 0.5, y + (h - h2) * 0.5, w2, h2)
+}
+
 fn rect(win: &mut Window, x: f32, y: f32, w: f32, h: f32, r: f32, c: u32) {
     if w <= 0. || h <= 0. {
         return;
@@ -127,6 +133,7 @@ impl MapKey {
 pub struct Brush {
     pub extended: bool,
     pub images: [Arc<RenderImage>; 3],
+    pictures: HashMap<String, (Arc<RenderImage>, f32)>,
     pub last: Metrics,
     projection: Projection,
     map: Option<(MapKey, Arc<RenderImage>)>,
@@ -141,6 +148,7 @@ impl Brush {
     pub fn new() -> Self {
         Self {
             images: std::array::from_fn(landscape),
+            pictures: HashMap::new(),
             last: Metrics::default(),
             extended: true,
             projection: Projection::default(),
@@ -148,6 +156,47 @@ impl Brush {
             errors: 0,
         }
     }
+    /// Keep one preview per active picture. The inspector and the canvas
+    /// share the same texture. No full-resolution image is uploaded to the GPU.
+    pub fn sync_pictures(&mut self, b: &Board, win: &mut Window) {
+        self.pictures.retain(|id, (texture, _)| {
+            if b.picture(id).is_some() {
+                return true;
+            }
+            if win.drop_image(texture.clone()).is_err() {
+                self.errors += 1;
+            }
+            false
+        });
+        for pic in b.pictures() {
+            if self.pictures.contains_key(pic.id()) {
+                continue;
+            }
+            let (rgba, w, h) = pic.preview();
+            let mut bytes = rgba.to_vec();
+            for px in bytes.as_chunks_mut::<4>().0 {
+                px.swap(0, 2)
+            }
+            self.pictures.insert(
+                pic.id().to_owned(),
+                (image_from_bgra(bytes, w, h), w as f32 / h as f32),
+            );
+        }
+    }
+
+    fn source(&self, n: &Node) -> Option<(&Arc<RenderImage>, f32)> {
+        if n.missing_media {
+            return None;
+        }
+        if let Some(id) = n.media_id.as_deref() {
+            return self.pictures.get(id).map(|(image, ratio)| (image, *ratio));
+        }
+        Some((&self.images[n.art], 16. / 9.))
+    }
+    pub fn preview(&self, n: &Node) -> Option<Arc<RenderImage>> {
+        self.source(n).map(|(img, _)| img.clone())
+    }
+
     pub fn clear_map(&mut self, win: &mut Window) {
         if let Some((_, old)) = self.map.take()
             && win.drop_image(old).is_err()
@@ -262,7 +311,7 @@ impl Brush {
                     if !node(
                         win,
                         cx,
-                        &self.images[n.art],
+                        self.source(n),
                         n,
                         [a + x, t + y, nw, nh],
                         CardStyle {
@@ -338,7 +387,7 @@ struct CardStyle {
 fn node(
     win: &mut Window,
     cx: &mut App,
-    art: &Arc<RenderImage>,
+    art: Option<(&Arc<RenderImage>, f32)>,
     n: &Node,
     q: [f32; 4],
     style: CardStyle,
@@ -389,8 +438,10 @@ fn node(
             2. * z,
             0x7b8ea3,
         );
-        if matches!(n.kind, Kind::Image | Kind::Preview) && !n.missing_media {
-            let r = bounds(x + inner, y + 24. * z, w - inner * 2., h - 32. * z);
+        if matches!(n.kind, Kind::Image | Kind::Preview)
+            && let Some((art, ratio)) = art
+        {
+            let r = contain(x + inner, y + 24. * z, w - inner * 2., h - 32. * z, ratio);
             ok = win
                 .paint_image(r, r, px(4. * z).into(), art.clone(), 0, false)
                 .is_ok()
@@ -479,41 +530,48 @@ fn node(
         let room = h - (body_y - y) - inner;
         match n.kind {
             Kind::Image | Kind::Preview => {
-                if n.missing_media {
+                if let Some((art, ratio)) = art {
+                    if room > 0. && body_w > 0. {
+                        let photo = n.media_id.is_some();
+                        let dh = if photo {
+                            room
+                        } else {
+                            (body_w / ratio).min(room)
+                        };
+                        let frame = contain(ix, body_y, body_w, dh, ratio);
+                        ok = win
+                            .paint_image(frame, frame, px(6. * z).into(), art.clone(), 0, false)
+                            .is_ok();
+                        if !photo && room - dh > 20. * z && body_w > 118. * z {
+                            line(
+                                win,
+                                cx,
+                                [ix, body_y + dh + 10. * z],
+                                "示例插画",
+                                11.5 * z,
+                                GREY,
+                                false,
+                            );
+                            line(
+                                win,
+                                cx,
+                                [x + w - inner - 36. * z, body_y + dh + 10. * z],
+                                "16 ∶ 9",
+                                11.5 * z,
+                                GREY,
+                                false,
+                            );
+                        }
+                    }
+                } else if room > 0. {
                     rect(win, ix, body_y, body_w, room, 5. * z, 0x131b29);
-                    line(
-                        win,
-                        cx,
-                        [ix + 6. * z, body_y + 6. * z],
-                        "素材未导入",
-                        11. * z,
-                        GREY,
-                        false,
-                    );
-                } else if room > 0. && body_w > 0. {
-                    let dh = (body_w * 9. / 16.).min(room);
-                    let frame = bounds(ix, body_y, body_w, dh);
-                    let ih = body_w * 9. / 16.;
-                    let full = bounds(ix, body_y - (ih - dh) * 0.5, body_w, ih);
-                    ok = win
-                        .paint_image(frame, full, px(6. * z).into(), art.clone(), 0, false)
-                        .is_ok();
-                    if room - dh > 20. * z {
+                    if body_w > 75. * z && room > 22. * z {
                         line(
                             win,
                             cx,
-                            [ix, body_y + dh + 10. * z],
-                            "风景插画",
-                            11.5 * z,
-                            GREY,
-                            false,
-                        );
-                        line(
-                            win,
-                            cx,
-                            [x + w - inner - 36. * z, body_y + dh + 10. * z],
-                            "16 : 9",
-                            11.5 * z,
+                            [ix + 6. * z, body_y + 6. * z],
+                            "素材未导入",
+                            11. * z,
                             GREY,
                             false,
                         );

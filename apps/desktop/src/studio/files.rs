@@ -4,6 +4,8 @@ use super::Studio;
 use crate::project::{Loaded, Project};
 use gpui::*;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
+use xingmang_media::{Picture, Transform};
 use xingmang_tool_planner::Tool;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -12,6 +14,7 @@ pub enum Intent {
     Example,
     Open,
     Import,
+    Project(usize),
     Close,
 }
 
@@ -20,11 +23,25 @@ pub enum FileCmd {
     Replace(Intent),
     Save,
     SaveAs,
+    Attach,
+    Adjust(Transform),
+    ExportPhoto,
+    AcceptCopy,
     SaveFirst,
     Discard,
     Library,
     Tools,
     Toggle(Tool),
+    Detect,
+    Projects,
+    ChooseFolder,
+    RefreshFolder,
+    ShowPage(usize),
+    Inspect,
+    InspectThrough,
+    InspectFrom,
+    Locate(usize),
+    Page(usize),
     Back,
 }
 
@@ -34,7 +51,16 @@ pub enum Dialog {
     None,
     Library,
     Tools,
+    Projects {
+        page: usize,
+    },
+    Inspection {
+        scope: xingmang_flow::Scope,
+        report: Box<xingmang_flow::Report>,
+        page: usize,
+    },
     Confirm(Intent),
+    Review(Box<Loaded>, Instant),
     Busy(&'static str),
     Report {
         title: &'static str,
@@ -46,7 +72,11 @@ pub enum Dialog {
 pub struct Files {
     pub dialog: Dialog,
     pub tools: Vec<Tool>,
+    pub folder: Option<(PathBuf, xingmang_storage::ProjectListing)>,
+    pub detected: Option<xingmang_tool_planner::Detection>,
+    pub detecting: bool,
     projects: [Project; 5],
+    chosen: Option<PathBuf>,
 }
 
 impl Files {
@@ -54,9 +84,27 @@ impl Files {
         Self {
             projects: std::array::from_fn(Project::example),
             tools: vec![Tool::Claude, Tool::Codex],
+            folder: None,
+            chosen: None,
+            detected: None,
+            detecting: false,
             dialog: Dialog::None,
         }
     }
+}
+
+#[derive(Clone, Copy)]
+enum Selection {
+    Native,
+    Legacy,
+    Picture,
+}
+
+/// Reads only the explicit file selected by the user. No source path is retained.
+pub(crate) fn read_picture(path: &std::path::Path) -> Result<Picture, String> {
+    let bytes = xingmang_storage::read_limited(path, xingmang_media::MAX_IMAGE_BYTES)
+        .map_err(|e| e.to_string())?;
+    Picture::decode(bytes).map_err(|e| e.to_string())
 }
 
 impl Studio {
@@ -102,6 +150,7 @@ impl Studio {
             index = self.board.scale;
         }
         self.switch(index, window, cx);
+        self.files.chosen = None;
         self.files.dialog = Dialog::Confirm(Intent::Close);
         window.focus(&self.focus, cx);
         cx.notify();
@@ -117,16 +166,43 @@ impl Studio {
         if !matches!(self.files.dialog, Dialog::None) {
             // Prevent keyboard shortcuts from acting on the hidden canvas.
             let allowed = match self.files.dialog {
+                Dialog::Review(..) => matches!(cmd, Back | AcceptCopy),
+                Dialog::Inspection { .. } => matches!(
+                    cmd,
+                    Inspect | InspectThrough | InspectFrom | Locate(_) | Page(_) | Back
+                ),
                 Dialog::Confirm(_) => matches!(cmd, Back | Discard | SaveFirst),
                 Dialog::Report { save_copy, .. } => cmd == Back || (cmd == SaveAs && save_copy),
-                Dialog::Tools => matches!(cmd, Toggle(_) | Back),
-                Dialog::Library => matches!(cmd, Replace(_) | Save | SaveAs | Back),
+                Dialog::Tools => matches!(cmd, Toggle(_) | Back | Detect),
+                Dialog::Library => matches!(cmd, Replace(_) | Save | SaveAs | Back | Projects),
+                Dialog::Projects { .. } => matches!(
+                    cmd,
+                    Replace(Intent::Project(_))
+                        | Replace(Intent::Open)
+                        | ChooseFolder
+                        | RefreshFolder
+                        | ShowPage(_)
+                        | Back
+                ),
                 _ => false,
             };
             if !allowed {
                 return;
             }
-        } else if matches!(cmd, Back | Discard | SaveFirst | Toggle(_)) || !self.apply_fields(w, cx)
+        } else if matches!(
+            cmd,
+            Back | Discard
+                | SaveFirst
+                | Toggle(_)
+                | Detect
+                | ChooseFolder
+                | RefreshFolder
+                | ShowPage(_)
+                | Replace(Intent::Project(_))
+                | Locate(_)
+                | Page(_)
+                | AcceptCopy
+        ) || !self.apply_fields(w, cx)
         {
             return;
         }
@@ -135,9 +211,101 @@ impl Studio {
         self.status.clear();
         let prior = std::mem::take(&mut self.files.dialog);
         match cmd {
-            Back => {}
+            Back => {
+                self.files.chosen = None;
+                if matches!(prior, Dialog::Review(..)) {
+                    self.status = "已取消导入，原画布保持不变".into();
+                }
+            }
+            AcceptCopy => {
+                if let Dialog::Review(mut loaded, since) = prior {
+                    if since.elapsed() >= Duration::from_secs(600) {
+                        self.files.dialog = Dialog::Report {
+                            title: "预览已过期",
+                            lines: vec![
+                                "预览已超过 10 分钟，请重新选择文件。当前画布保持不变。".into(),
+                            ],
+                            save_copy: false,
+                        };
+                        cx.notify();
+                        return;
+                    }
+                    loaded.notes.clear();
+                    self.accept_loaded(Ok(*loaded), w, cx);
+                    self.status = "已打开独立副本，请另选文件名保存".into();
+                }
+            }
             Library => self.files.dialog = Dialog::Library,
             Tools => self.files.dialog = Dialog::Tools,
+            Projects => {
+                if let Some((path, _)) = &self.files.folder {
+                    self.load_folder(path.clone(), w, cx)
+                } else {
+                    self.choose_folder(w, cx)
+                }
+            }
+            ShowPage(page) => self.files.dialog = Dialog::Projects { page },
+            ChooseFolder => self.choose_folder(w, cx),
+            RefreshFolder => {
+                if let Some((path, _)) = &self.files.folder {
+                    self.load_folder(path.clone(), w, cx);
+                }
+            }
+            Attach => self.choose(Selection::Picture, w, cx),
+            Adjust(op) => self.adjust_picture(op, w, cx),
+            ExportPhoto => self.export_picture(w, cx),
+            Inspect | InspectThrough | InspectFrom => {
+                use xingmang_flow::Scope;
+                let scope = match (cmd, self.board.selection) {
+                    (InspectThrough, Some(i)) => Scope::Through(i),
+                    (InspectFrom, Some(i)) => Scope::From(i),
+                    _ => Scope::All,
+                };
+                let report = Box::new(xingmang_flow::inspect(&self.board, scope));
+                self.files.dialog = Dialog::Inspection {
+                    scope,
+                    report,
+                    page: 0,
+                };
+            }
+            Page(page) => {
+                if let Dialog::Inspection { scope, report, .. } = prior {
+                    self.files.dialog = Dialog::Inspection {
+                        scope,
+                        report,
+                        page,
+                    }
+                }
+            }
+            Locate(i) => {
+                if let Dialog::Inspection { report, .. } = prior
+                    && (report.ordered.contains(&i) || report.issues.iter().any(|e| e.node == i))
+                    && self.board.nodes.get(i).is_some_and(|n| !n.hidden)
+                {
+                    self.board.selection = Some(i);
+                    self.board.detail();
+                    self.sync_name(w, cx);
+                    self.status = "已定位到节点".into()
+                }
+            }
+            Detect => {
+                self.files.dialog = Dialog::Tools;
+                if !self.files.detecting && cfg!(target_os = "windows") {
+                    self.files.detecting = true;
+                    cx.spawn_in(w, async move |this, cx| {
+                        let result = cx
+                            .background_executor()
+                            .spawn(async { xingmang_tool_planner::detect_local() })
+                            .await;
+                        let _ = this.update_in(cx, |s, _, c| {
+                            s.files.detecting = false;
+                            s.files.detected = Some(result);
+                            c.notify();
+                        });
+                    })
+                    .detach()
+                }
+            }
             Toggle(tool) => {
                 let tools = &mut self.files.tools;
                 if tools.contains(&tool) {
@@ -150,7 +318,7 @@ impl Studio {
             Save | SaveAs => self.begin_save(cmd == SaveAs, None, w, cx),
             SaveFirst => {
                 if let Dialog::Confirm(action) = prior {
-                    self.begin_save(false, Some(action), w, cx)
+                    self.begin_save(self.protect_backup(action), Some(action), w, cx)
                 }
             }
             Discard => {
@@ -158,73 +326,150 @@ impl Studio {
                     self.proceed(action, w, cx)
                 }
             }
-            Replace(action) => {
-                // The four stress scenes are independent scratch documents.
-                // File operations replacing the working project target slot 0.
-                if action != Intent::Close {
-                    self.switch(0, w, cx);
-                }
-                if self.slot_dirty(self.board.scale) {
-                    self.files.dialog = Dialog::Confirm(action);
-                } else {
-                    self.proceed(action, w, cx);
-                }
-            }
+            // Choose the destination of an open operation *before* deciding
+            // how to save the current document. Saving can rotate its backup.
+            Replace(Intent::Open) => self.choose(Selection::Native, w, cx),
+            Replace(Intent::Import) => self.choose(Selection::Legacy, w, cx),
+            Replace(action) => self.request_switch(action, w, cx),
         }
         cx.notify()
     }
 
+    pub(crate) fn accept_path(
+        &mut self,
+        path: PathBuf,
+        legacy: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.files.chosen = Some(path);
+        self.request_switch(if legacy { Intent::Import } else { Intent::Open }, w, cx);
+        cx.notify();
+    }
+    fn request_switch(&mut self, action: Intent, w: &mut Window, cx: &mut Context<Self>) {
+        let slot = if action == Intent::Close {
+            self.board.scale
+        } else {
+            0
+        };
+        if self.slot_dirty(slot) {
+            self.switch(slot, w, cx);
+            self.files.dialog = Dialog::Confirm(action);
+        } else {
+            self.proceed(action, w, cx);
+        }
+    }
+    // Avoid relying on string equality for a path that may have multiple
+    // spellings. A selected backup always means save the edit to a new file.
+    pub fn protect_backup(&self, action: Intent) -> bool {
+        let target = match action {
+            Intent::Open | Intent::Import => self.files.chosen.as_ref(),
+            Intent::Project(i) => self
+                .files
+                .folder
+                .as_ref()
+                .and_then(|(_, list)| list.entries.get(i))
+                .map(|entry| &entry.path),
+            _ => None,
+        };
+        target
+            .and_then(|p| p.extension())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("bak"))
+    }
     fn proceed(&mut self, action: Intent, w: &mut Window, cx: &mut Context<Self>) {
         match action {
             Intent::Close => w.remove_window(),
             Intent::New => self.accept_loaded(Ok(Loaded::blank()), w, cx),
             Intent::Example => self.accept_loaded(Ok(Loaded::sample()), w, cx),
             Intent::Open | Intent::Import => {
-                let legacy = action == Intent::Import;
-                self.files.dialog = Dialog::Busy("请选择一个本地工程");
-                let picker = cx.prompt_for_paths(PathPromptOptions {
-                    files: true,
-                    directories: false,
-                    multiple: false,
-                    prompt: Some(
-                        if legacy {
-                            "导入旧工程"
-                        } else {
-                            "打开画布"
-                        }
-                        .into(),
-                    ),
-                });
-                cx.spawn_in(w, async move |this, cx| {
-                    let path = match picker.await {
-                        Ok(Ok(Some(mut selected))) if selected.len() == 1 => selected.remove(0),
-                        other => {
-                            let canceled = matches!(other, Ok(Ok(None)));
-                            let _ = this.update_in(cx, |s, _, c| s.picker_ended(canceled, c));
-                            return;
-                        }
-                    };
-                    if this
-                        .update_in(cx, |s, _, c| {
-                            s.files.dialog = Dialog::Busy("正在读取并检查工程…");
-                            c.notify()
-                        })
-                        .is_err()
-                    {
-                        return;
-                    }
-                    let loaded = cx
-                        .background_executor()
-                        .spawn(async move { Loaded::open(&path, legacy) })
-                        .await;
-                    let _ = this.update_in(cx, |s, w, c| s.accept_loaded(loaded, w, c));
-                })
-                .detach();
+                if let Some(path) = self.files.chosen.take() {
+                    self.load_path(path, action == Intent::Import, w, cx);
+                }
             }
+            Intent::Project(i) => self.load_list_item(i, w, cx),
         }
     }
 
+    fn choose(&mut self, kind: Selection, w: &mut Window, cx: &mut Context<Self>) {
+        let (label, prompt) = match kind {
+            Selection::Native => ("请选择一个本地工程", "打开画布"),
+            Selection::Legacy => ("请选择旧工程或工作流 JSON", "导入旧工程"),
+            Selection::Picture => ("请选择 PNG、JPEG 或静态 WebP", "选择原图"),
+        };
+        self.files.dialog = Dialog::Busy(label);
+        let picker = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(prompt.into()),
+        });
+        cx.spawn_in(w, async move |this, cx| {
+            let path = match picker.await {
+                Ok(Ok(Some(mut selected))) if selected.len() == 1 => selected.remove(0),
+                other => {
+                    let canceled = matches!(other, Ok(Ok(None)))
+                        || matches!(&other,Ok(Ok(Some(v))) if v.is_empty());
+                    let _ = this.update_in(cx, |s, _, c| s.picker_ended(canceled, c));
+                    return;
+                }
+            };
+            if this
+                .update_in(cx, |s, _, c| {
+                    s.files.dialog = Dialog::Busy("正在读取并检查文件…");
+                    c.notify()
+                })
+                .is_err()
+            {
+                return;
+            }
+            if matches!(kind, Selection::Picture) {
+                let photo = cx
+                    .background_executor()
+                    .spawn(async move { read_picture(&path) })
+                    .await;
+                let _ = this.update_in(cx, |s, w, c| s.accept_picture(photo, w, c));
+            } else {
+                let _ = this.update_in(cx, |s, w, c| {
+                    s.accept_path(path, matches!(kind, Selection::Legacy), w, c)
+                });
+            }
+        })
+        .detach()
+    }
+
+    pub(crate) fn accept_picture(
+        &mut self,
+        result: Result<Picture, String>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.files.dialog = Dialog::None;
+        match result.and_then(|photo| self.board.attach_picture(photo).map_err(|e| e.to_string())) {
+            Ok(changed) => {
+                self.status = if changed {
+                    "已替换图片，保存时会保留原图"
+                } else {
+                    "已在使用这张图片"
+                }
+                .into();
+            }
+            Err(err) => {
+                self.files.dialog = Dialog::Report {
+                    title: "图片未导入",
+                    lines: vec![
+                        err,
+                        "原节点没有改动。请选择大小合适的 PNG、JPEG 或静态 WebP。".into(),
+                    ],
+                    save_copy: false,
+                }
+            }
+        }
+        w.focus(&self.focus, cx);
+        cx.notify()
+    }
+
     pub(crate) fn picker_ended(&mut self, canceled: bool, cx: &mut Context<Self>) {
+        self.files.chosen = None;
         self.files.dialog = if canceled {
             Dialog::None
         } else {
@@ -257,10 +502,11 @@ impl Studio {
                     save_copy: false,
                 }
             }
+            Ok(loaded) if !loaded.notes.is_empty() => {
+                self.files.dialog = Dialog::Review(Box::new(loaded), Instant::now());
+            }
             Ok(Loaded {
-                mut board,
-                project,
-                notes,
+                mut board, project, ..
             }) => {
                 self.switch(0, w, cx);
                 board.resize(self.board.view.width as f32, self.board.view.height as f32);
@@ -270,13 +516,6 @@ impl Studio {
                 self.inline = false;
                 self.brush.clear_map(w);
                 self.sync_name(w, cx);
-                if !notes.is_empty() {
-                    self.files.dialog = Dialog::Report {
-                        title: "已作为副本打开",
-                        lines: notes,
-                        save_copy: false,
-                    };
-                }
                 self.status = if self.board.nodes.is_empty() {
                     "按 T 添加文本，按 I 添加图像"
                 } else {
@@ -301,13 +540,7 @@ impl Studio {
             self.write_document(None, after, w, cx);
             return;
         }
-        let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-        let dir = project
-            .path()
-            .and_then(|p| p.parent())
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os(home).map(PathBuf::from))
-            .unwrap_or_default();
+        let dir = project.dialog_directory();
         let picker = cx.prompt_for_new_path(&dir, Some(&project.suggestion(copy)));
         self.files.dialog = Dialog::Busy("请选择新的 .xmcanvas 文件名");
         cx.spawn_in(w, async move |this, cx| {
@@ -351,6 +584,7 @@ impl Studio {
         self.files.dialog = Dialog::None;
         match result {
             Err(error) => {
+                self.files.chosen = None;
                 self.files.dialog = Dialog::Report {
                     title: "未能保存",
                     lines: vec![error, "当前编辑还在，可以返回画布或另存到新文件。".into()],

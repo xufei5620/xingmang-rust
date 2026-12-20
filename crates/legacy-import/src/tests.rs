@@ -233,3 +233,177 @@ fn empty_workflows_do_not_create_example_nodes_or_invalid_selections() {
     assert_eq!(result.board.selection, None);
     result.board.encode().unwrap();
 }
+
+// A 1 x 1 opaque black PNG. The legacy random ID and the native content
+// digest intentionally differ; neither is an external lookup key.
+const IMAGE_A: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+const IMAGE_B: &str = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+const PNG: &str =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+const DIGEST: &str = "431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460";
+
+fn asset(id: &str) -> Value {
+    json!({"assetId":id,"mimeType":"image/png","bytesBase64":PNG,"sha256":DIGEST})
+}
+
+fn with_image(id: &str, kind: &str, asset_id: &str) -> Value {
+    let mut value = node(id, kind);
+    value["data"]["prompt"] = json!("保留文字");
+    value["data"]["result"] = json!({
+        "kind":"image", "assetId":asset_id, "mimeType":"image/png",
+        "localUrl":format!("xingmang-asset://image/{asset_id}"), "width":1, "height":1
+    });
+    value
+}
+
+fn illustrated() -> Value {
+    let mut file = package();
+    file["assets"] = json!([asset(IMAGE_A)]);
+    file["workflow"]["nodes"] = json!([
+        with_image("in", "image-input", IMAGE_A),
+        with_image("out", "output", IMAGE_A)
+    ]);
+    file["workflow"]["edges"] = json!([{
+        "id":"link","source":"in","sourceHandle":"out:image","target":"out","targetHandle":"in:image"
+    }]);
+    file
+}
+
+#[test]
+fn shared_original_survives_native_save_and_reload_without_legacy_locations() {
+    let imported = load(&illustrated()).unwrap();
+    assert!(!imported.warnings.join("").contains("缺少"));
+    assert_eq!(imported.board.pictures().count(), 1);
+    let bytes = imported.board.encode().unwrap();
+    let text = std::str::from_utf8(&bytes).unwrap();
+    assert!(!text.contains("xingmang-asset:"));
+    assert!(!text.contains(IMAGE_A));
+    let copy = Board::decode(&bytes).unwrap();
+    assert_eq!(copy.links, [(0, 1)]);
+    assert_eq!(copy.nodes[0].kind, Kind::Image);
+    assert_eq!(copy.nodes[1].kind, Kind::Preview);
+    for item in &copy.nodes {
+        assert_eq!(item.text, "保留文字");
+        assert_eq!(item.media_id.as_deref(), Some(DIGEST));
+        assert!(!item.missing_media);
+    }
+    assert_eq!(copy.pictures().count(), 1);
+    assert_eq!(copy.picture(DIGEST).unwrap().encoded(), PNG);
+}
+
+#[test]
+fn two_ids_can_share_bytes_but_a_forged_digest_does_not_reuse_a_valid_picture() {
+    let mut file = illustrated();
+    file["workflow"]["nodes"][1] = with_image("out", "output", IMAGE_B);
+    file["assets"] = json!([asset(IMAGE_A), asset(IMAGE_B)]);
+    let board = load(&file).unwrap().board;
+    assert_eq!(board.pictures().count(), 1);
+    assert!(
+        board
+            .nodes
+            .iter()
+            .all(|node| node.media_id.as_deref() == Some(DIGEST))
+    );
+
+    file["assets"][1]["bytesBase64"] = json!("AAAA");
+    let imported = load(&file).unwrap();
+    assert_eq!(imported.board.nodes[0].media_id.as_deref(), Some(DIGEST));
+    assert!(imported.board.nodes[1].media_id.is_none());
+    assert!(imported.board.nodes[1].missing_media);
+    assert!(imported.warnings.join("").contains("校验失败"));
+    assert!(
+        Board::decode(&imported.board.encode().unwrap())
+            .unwrap()
+            .nodes[1]
+            .missing_media
+    );
+}
+
+#[test]
+fn duplicated_ids_disable_every_reference_even_if_only_one_record_is_readable() {
+    for duplicate in [asset(IMAGE_A), json!({"assetId":IMAGE_A})] {
+        let mut file = illustrated();
+        file["assets"] = json!([asset(IMAGE_A), duplicate]);
+        let imported = load(&file).unwrap();
+        assert_eq!(imported.board.pictures().count(), 0);
+        assert!(
+            imported
+                .board
+                .nodes
+                .iter()
+                .all(|n| n.missing_media && n.media_id.is_none())
+        );
+        assert!(imported.warnings.join("").contains("重复"));
+    }
+}
+
+#[test]
+fn mismatched_media_and_nonlocal_references_cannot_fill_a_missing_node() {
+    for (path, value) in [
+        ("/assets/0/sha256", json!("0".repeat(64))),
+        ("/assets/0/bytesBase64", json!("broken")),
+        ("/assets/0/mimeType", json!("image/jpeg")),
+        ("/assets/0/assetId", json!("bad-id")),
+        ("/workflow/nodes/0/data/result/kind", json!("video")),
+        (
+            "/workflow/nodes/0/data/result/mimeType",
+            json!("image/webp"),
+        ),
+        (
+            "/workflow/nodes/0/data/result/localUrl",
+            json!("file:///never-read-this"),
+        ),
+        (
+            "/workflow/nodes/0/data/result/localUrl",
+            json!(format!("xingmang-asset://image/{IMAGE_B}")),
+        ),
+    ] {
+        let mut file = illustrated();
+        *file.pointer_mut(path).unwrap() = value;
+        let imported = load(&file).unwrap();
+        let item = &imported.board.nodes[0];
+        assert!(item.media_id.is_none() && item.missing_media, "{path}");
+        assert_eq!(item.text, "保留文字");
+        let warnings = imported.warnings.join("");
+        assert!(warnings.contains("缺少"), "{path}");
+        assert!(!warnings.contains("never-read-this"));
+        assert!(!warnings.contains(IMAGE_A));
+        assert!(!warnings.contains(DIGEST));
+    }
+}
+
+#[test]
+fn candidate_only_or_unreferenced_assets_are_never_substituted_for_a_missing_result() {
+    let mut file = illustrated();
+    file["assets"] = json!([asset(IMAGE_B)]);
+    file["workflow"]["nodes"][0]["data"]["candidateAssetIds"] = json!([IMAGE_B]);
+    file["workflow"]["nodes"][1]["data"]["settings"] = json!({"adoptedAssetId":IMAGE_B});
+    let imported = load(&file).unwrap();
+    assert_eq!(imported.board.pictures().count(), 0);
+    assert!(imported.board.nodes.iter().all(|node| node.missing_media));
+    let warnings = imported.warnings.join("");
+    assert!(warnings.contains("候选图"));
+    assert!(warnings.contains("2 个节点缺少"));
+    file["assets"] = json!(vec![asset(IMAGE_A); 65]);
+    assert!(load(&file).is_err());
+}
+
+#[test]
+fn only_desktop_packages_can_bind_originals_and_partial_loss_is_reported() {
+    let mut file = illustrated();
+    file["workflow"]["nodes"][0] = with_image("in", "image-crop", IMAGE_A);
+    file["workflow"]["nodes"][0]["data"]["candidateAssetIds"] = json!([IMAGE_A, IMAGE_B]);
+    file["assets"] = json!([asset(IMAGE_A), asset(IMAGE_B)]);
+    let imported = load(&file).unwrap();
+    assert_eq!(imported.board.nodes[0].media_id.as_deref(), Some(DIGEST));
+    let warnings = imported.warnings.join("");
+    assert!(warnings.contains("候选图"));
+    assert!(warnings.contains("编辑步骤"));
+    assert!(!warnings.contains("缺少"));
+
+    let mut plain = file["workflow"].clone();
+    plain["assets"] = file["assets"].clone();
+    let imported = load(&plain).unwrap();
+    assert_eq!(imported.board.pictures().count(), 0);
+    assert!(imported.board.nodes.iter().all(|node| node.missing_media));
+}

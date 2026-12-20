@@ -3,3 +3,9 @@ name = "xingmang-tool-planner"
 version.workspace = true
 edition.workspace = true
 publish = false
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+tempfile.workspace = true

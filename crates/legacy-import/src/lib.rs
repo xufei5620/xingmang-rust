@@ -2,11 +2,12 @@
 //! The caller selects and reads the file. Nothing here resolves a URI,
 //! starts a workflow, follows a path, or writes a project.
 mod format;
+mod pictures;
 
 use format::{OldNode, Position, valid_id, valid_string};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
-use xingmang_canvas_core::{Board, Kind, MAX_NAME_BYTES, MAX_TEXT_BYTES, Node};
+use xingmang_canvas_core::{Board, DocumentError, Kind, MAX_NAME_BYTES, MAX_TEXT_BYTES, Node};
 
 /// Bound the caller's file read too, before allocating a large buffer.
 pub const MAX_INPUT_BYTES: usize = 96 * 1024 * 1024;
@@ -30,7 +31,7 @@ impl std::error::Error for ImportError {}
 /// Import a v1 project package, v3 local project record or v2 workflow.
 /// The board is independent of the original. Present warnings before saving.
 pub fn import(bytes: &[u8]) -> Result<Imported, ImportError> {
-    let graph = format::read(bytes)?;
+    let (graph, images) = format::read(bytes)?;
     let mut indices = HashMap::with_capacity(graph.nodes.len());
     for (index, node) in graph.nodes.iter().enumerate() {
         node.validate()?;
@@ -43,7 +44,7 @@ pub fn import(bytes: &[u8]) -> Result<Imported, ImportError> {
     let mut board = Board::blank();
     let mut groups = 0;
     let mut unsupported = 0;
-    let mut has_media = graph.has_media;
+    let mut transforms = 0;
     for (old, pos) in graph.nodes.iter().zip(positions) {
         // Old saves omit dimensions for cards that were never resized.
         let (kind, label, default_w, default_h) = match old.kind.as_str() {
@@ -54,6 +55,11 @@ pub fn import(bytes: &[u8]) -> Result<Imported, ImportError> {
             "image-input" => (Kind::Image, "图像素材", 280., 340.),
             "image" | "image-generate" => (Kind::Image, "生成图像", 280., 280.),
             "image-edit" => (Kind::Image, "编辑图像", 280., 280.),
+            "image-crop" | "image-collage" | "image-grid-split" | "image-tile" | "image-layer"
+            | "image-compare" | "image-panorama" | "frame-extract" => {
+                transforms += 1;
+                (Kind::Image, "图像处理结果", 280., 280.)
+            }
             "output" => (Kind::Preview, "输出", 240., 182.),
             "gallery" => (Kind::Preview, "图库", 360., 300.),
             "group" => {
@@ -90,7 +96,6 @@ pub fn import(bytes: &[u8]) -> Result<Imported, ImportError> {
         node.missing_media = matches!(kind, Kind::Image | Kind::Preview)
             || old.data.result.is_some()
             || !old.data.candidate_asset_ids.is_empty();
-        has_media |= node.missing_media;
         board.nodes.push(node);
     }
 
@@ -121,11 +126,14 @@ pub fn import(bytes: &[u8]) -> Result<Imported, ImportError> {
     board.fit();
 
     let mut warnings = vec![
-        "已导入静态节点图和文字。原工作流的模型、运行参数、端口、锁定状态和视图不会恢复。"
+        "副本保留静态节点图和文字。原工作流的模型、运行参数、端口、锁定状态和视图不会恢复。"
             .to_owned(),
     ];
-    if has_media {
-        warnings.push("未导入图片、视频、音频和生成素材，相关节点已标记为缺少素材。".into());
+    pictures::restore(&mut board, &graph.nodes, &images, &mut warnings);
+    if transforms > 0 {
+        warnings.push(format!(
+            "{transforms} 个图像处理节点已转成静态图像节点，编辑步骤未恢复。"
+        ));
     }
     if graph.has_timeline {
         warnings.push("未导入时间线、字幕和剪辑信息。".into());
@@ -143,6 +151,12 @@ pub fn import(bytes: &[u8]) -> Result<Imported, ImportError> {
     if skipped > 0 {
         warnings.push(format!("已略过 {skipped} 条自连线或方向相同的重复连线。"));
     }
+    // A valid graph and 20 MiB of originals may together exceed the native
+    // 32 MiB document budget after Base64 encoding. Fail before handing off.
+    board.encode().map_err(|error| match error {
+        DocumentError::TooLarge => ImportError("导入后的画布超过 32 MiB，请在旧版中拆分项目后重试"),
+        _ => ImportError("导入结果无法保存为新版画布，原项目未改动"),
+    })?;
     Ok(Imported { board, warnings })
 }
 
