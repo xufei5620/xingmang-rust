@@ -18,8 +18,9 @@ pub enum Stage {
     Cleaning,
 }
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Receipt {
+    pub sha256: [u8; 32],
     pub version: String,
     pub bytes: u64,
 }
@@ -62,11 +63,16 @@ pub fn verify(
         }
     };
     let bytes = file.bytes;
+    let sha256 = file.sha256;
     let result = active(cancel).and_then(|_| inspect(tool, &ctx, &file, cancel, &mut progress));
     progress(Stage::Cleaning);
     file.close()?;
     active(cancel)?;
-    result.map(|version| Receipt { version, bytes })
+    result.map(|version| Receipt {
+        version,
+        bytes,
+        sha256,
+    })
 }
 
 #[cfg(windows)]

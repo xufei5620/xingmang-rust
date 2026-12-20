@@ -18,6 +18,8 @@ use xingmang_distribution::desktop_sources::{Failure, Identity};
 use xingmang_tool_planner::Tool;
 
 #[cfg(target_os = "macos")]
+pub(crate) use native::retire_first;
+#[cfg(target_os = "macos")]
 pub use native::{Replacement, promote, review};
 
 const INVALID: Failure = Failure::InstallRejected;
@@ -250,6 +252,58 @@ mod native {
         }
     }
 
+    // No recursive removal. A settled first install has only a short journal
+    // file. For a cancellation the original candidate must first be returned
+    // to its own private download directory. Updates always retain evidence.
+    fn retire_marker(tx: &Dir, root: &Dir, marker: &[u8]) -> Result<()> {
+        use rustix::fs::{AtFlags, unlinkat};
+        let leaf = tx.path.file_name().ok_or(INVALID)?;
+        if tx.path.parent() != Some(root.path.as_path())
+            || !leaf.to_str().is_some_and(|s| s.starts_with("xm-mac-swap-"))
+        {
+            return Err(INVALID);
+        }
+        root.confirm(true)?;
+        let stamp = tx.confirm(true)?;
+        let contents = fs::read_dir(&tx.path)
+            .map_err(io)?
+            .collect::<std::io::Result<Vec<_>>>()
+            .map_err(io)?;
+        if contents.len() != 1
+            || contents[0].file_name() != "state"
+            || tools::marker(&tx.path).map_err(|_| INVALID)?.as_deref() != Some(marker)
+            || tx.confirm(true)? != stamp
+        {
+            return Err(INVALID);
+        }
+        unlinkat(&tx.fd, "state", AtFlags::empty()).map_err(posix)?;
+        tx.sync()?;
+        root.confirm(true)?;
+        if tx.confirm(true)? != stamp {
+            return Err(INVALID);
+        }
+        unlinkat(&root.fd, leaf, AtFlags::REMOVEDIR).map_err(posix)?;
+        root.sync()
+    }
+
+    pub(crate) fn retire_first(
+        tool: Tool,
+        dest: &Path,
+        transaction: &Path,
+        root: &Path,
+    ) -> Result<()> {
+        let pair = Pair {
+            name: bundle(tool, dest)?,
+            apps: Dir::pin(dest.parent().ok_or(INVALID)?, false)?,
+            tx: Dir::pin(transaction, true)?,
+        };
+        let (layout, marker) = pair.observe()?;
+        if layout.saved.is_some() || layout.review(pair.name, &marker)? != Review::Committed {
+            return Err(INVALID);
+        }
+        retire_marker(&pair.tx, &Dir::pin(root, true)?, &marker)
+    }
+
     /// Inspect a host-selected transaction without replaying it. Unknown
     /// occupants, missing/corrupt records and unexpected entries are errors.
     pub fn review(tool: Tool, dest: &Path, transaction: &Path) -> Result<Review> {
@@ -387,7 +441,21 @@ mod native {
             _old: previous,
         };
         replacement.check(original, "pending")?;
-        verify_and_seal(&path.join(name))?;
+        if let Err(reason) = verify_and_seal(&path.join(name)) {
+            if original.live.is_none() {
+                replacement.check(original, "pending")?;
+                attempt.confirm(false)?;
+                root.confirm(true)?;
+                let tx = &replacement.pair.tx;
+                tx.move_to(name, &attempt, false)?;
+                if attempt.child(name)?.as_ref().map(id).transpose()? != Some(new) {
+                    return Err(INVALID);
+                }
+                attempt.sync()?;
+                retire_marker(tx, &root, &original.marker(name, "pending")?)?;
+            }
+            return Err(reason);
+        }
         replacement.check(original, "pending")?;
         let pair = &replacement.pair;
         pair.tx.move_to(name, &pair.apps, original.live.is_some())?;
@@ -611,6 +679,43 @@ mod tests {
                     }
                 }
             }
+        }
+
+        #[test]
+        fn cancellation_allows_a_fresh_retry_and_success_can_retire_its_own_marker() {
+            let f = Fixture::new(false);
+            assert!(matches!(
+                f.start(|_| Err(Failure::Cancelled)),
+                Err(Failure::Cancelled)
+            ));
+            assert!(fs::read_dir(&f.store).unwrap().next().is_none());
+            assert_eq!(
+                fs::read(f.work.path().join(NAME).join("sample")).unwrap(),
+                b"new"
+            );
+            assert!(!f.dest.try_exists().unwrap());
+            let tx = f.start(|_| Ok(())).unwrap();
+            let folder = tx.directory().to_owned();
+            assert!(retire_first(TOOL, &f.dest, &folder, &f.store).is_err());
+            tx.finish_replacement(true).unwrap();
+            fs::write(folder.join("other"), b"untouched").unwrap();
+            assert!(retire_first(TOOL, &f.dest, &folder, &f.store).is_err());
+            assert_eq!(fs::read(folder.join("other")).unwrap(), b"untouched");
+            fs::remove_file(folder.join("other")).unwrap();
+            retire_first(TOOL, &f.dest, &folder, &f.store).unwrap();
+            assert!(fs::read_dir(&f.store).unwrap().next().is_none());
+            assert_eq!(fs::read(f.dest.join("sample")).unwrap(), b"new");
+        }
+
+        #[test]
+        fn committed_update_keeps_the_original_even_if_first_install_cleanup_is_requested() {
+            let f = Fixture::new(true);
+            let tx = f.start(|_| Ok(())).unwrap();
+            let folder = tx.directory().to_owned();
+            tx.finish_replacement(true).unwrap();
+            assert!(retire_first(TOOL, &f.dest, &folder, &f.store).is_err());
+            assert_eq!(fs::read(folder.join(NAME).join("sample")).unwrap(), b"old");
+            assert_eq!(review(TOOL, &f.dest, &folder), Ok(Review::Committed));
         }
 
         #[test]

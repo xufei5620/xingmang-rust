@@ -5,8 +5,8 @@ use xingmang_desktop_install::preview::Info;
 const MIB: f64 = 1024.0 * 1024.0;
 const STEPS: [&str; 4] = ["检查版本", "下载", "核验", "清理"];
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum StepState {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum StepState {
     Done,
     Active,
     Pending,
@@ -98,11 +98,11 @@ pub(super) fn progress(stage: official::Stage, cancelled: bool, cx: &Context<Des
         .children(cancel_row)
 }
 
-fn wrap_row(space: f32) -> Div {
+pub(super) fn wrap_row(space: f32) -> Div {
     row().flex_wrap().items_center().gap(px(space))
 }
 
-fn format_mib(bytes: u64) -> String {
+pub(super) fn format_mib(bytes: u64) -> String {
     let mib = bytes as f64 / MIB;
     if bytes > 0 && mib < 0.1 {
         "< 0.1 MiB".to_string()
@@ -173,7 +173,7 @@ fn stage_copy(stage: &official::Stage, cancelled: bool) -> (&'static str, &'stat
     (label, note, tone)
 }
 
-fn step_cell(label: &'static str, state: StepState) -> Div {
+pub(super) fn step_cell(label: &'static str, state: StepState) -> Div {
     let (bar, text) = match state {
         StepState::Done => (rgb(MINT), rgb(MINT)),
         StepState::Active => (rgb(BLUE), rgb(TEXT)),
@@ -188,7 +188,7 @@ fn step_cell(label: &'static str, state: StepState) -> Div {
         .child(small(label).text_color(text))
 }
 
-fn download_bar(done: u64, total: u64, cancelled: bool) -> Div {
+pub(super) fn download_bar(done: u64, total: u64, cancelled: bool) -> Div {
     let fill = if cancelled { GOLD } else { BLUE };
     if total == 0 {
         let downloaded = if done == 0 {

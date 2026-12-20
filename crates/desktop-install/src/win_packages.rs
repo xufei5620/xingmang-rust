@@ -1,6 +1,8 @@
 //! Current-user MSIX registration only. No other accounts, process inventory,
 //! filesystem search or launch. A version is not authorization to deploy a package.
 use xingmang_tool_planner::Tool;
+#[cfg(any(windows, test))]
+pub(crate) mod msix_add;
 
 /// Only a complete, empty query of every applicable family means absence.
 /// Callers must keep independent evidence if this probe returns an error.

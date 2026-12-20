@@ -1,6 +1,8 @@
 //! Isolated native CLI preview. All file and network work is explicit.
 mod cli_update;
+mod desktop_add;
 mod desktop_card;
+mod first_install;
 mod first_run;
 mod install;
 mod instructions;
@@ -115,6 +117,7 @@ fn default_path() -> Option<PathBuf> {
 
 enum Pending {
     CheckPackage(Tool),
+    AddDesktop(Box<desktop_add::Confirmation>),
     Source,
     Location(Box<launch::Query>),
     Starter(Box<launch::Starter>),
@@ -136,6 +139,7 @@ enum Pending {
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Activity {
+    AddDesktop,
     LocalDesktop,
     Package,
     DesktopVersion,
@@ -154,6 +158,7 @@ enum Activity {
     Inspect,
 }
 struct Active {
+    handoff: Arc<xingmang_desktop_install::first_install::Gate>,
     stamp: std::sync::Weak<()>,
     local: bool,
     status: Activity,
@@ -354,6 +359,7 @@ impl Manager {
             self.cli_version = None;
         }
         self.active = Some(Active {
+            handoff: Arc::default(),
             stamp: std::sync::Weak::new(),
             local: false,
             status: activity,
@@ -368,6 +374,7 @@ impl Manager {
 }
 
 enum Work {
+    AddDesktop(Box<desktop_add::Job>),
     CliVersion,
     LocalDesktop,
     Package,
@@ -407,6 +414,7 @@ enum Work {
 }
 
 enum Receipt {
+    AddedDesktop(Tool, xingmang_desktop_install::first_install::Outcome),
     CliVersion(distribution::cli_versions::Report),
     LocalDesktop(Tool, inventory::Installed),
     Package(Tool, official::Receipt),
@@ -430,6 +438,7 @@ impl Work {
             Work::Launch(_) => Activity::Launch,
             Work::LocalDesktop => Activity::LocalDesktop,
             Work::Package => Activity::Package,
+            Work::AddDesktop(_) => Activity::AddDesktop,
             Work::CliVersion | Work::DesktopVersion => Activity::DesktopVersion,
             Work::OpenNotes | Work::ReviewNotes(..) | Work::PreviewOfficial => Activity::Preview,
             Work::SaveNotes(..) => Activity::Commit,
@@ -501,6 +510,7 @@ impl Work {
                 }
                 inventory::probe(tool, stop).map(|r| Receipt::LocalDesktop(tool, r))
             }
+            Work::AddDesktop(job) => job.run(root, tool, stop, package),
             Work::Package => official::verify(tool, root, stop, |next| {
                 if let Ok(mut current) = package.lock() {
                     *current = next;
@@ -674,7 +684,7 @@ impl Desk {
 
     fn cancel_package(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(job) = &self.manager.active
-            && job.status == Activity::Package
+            && matches!(job.status, Activity::Package | Activity::AddDesktop)
             && job.package.lock().is_ok_and(|s| {
                 !matches!(
                     *s,
@@ -682,7 +692,11 @@ impl Desk {
                 )
             })
         {
-            job.cancel.store(true, Ordering::Release);
+            if job.status == Activity::AddDesktop {
+                job.handoff.cancel(&job.cancel);
+            } else {
+                job.cancel.store(true, Ordering::Release);
+            }
             cx.notify();
         }
     }
@@ -757,6 +771,11 @@ impl Desk {
             return;
         }
         let job = m.active.take().expect("active work");
+        if job.status == Activity::AddDesktop {
+            m.installed_desktop = None;
+            m.verified = None;
+            m.desktop_version = None;
+        }
         match out {
             Err(error) => {
                 if matches!(
@@ -772,9 +791,28 @@ impl Desk {
                 let cancelled = matches!(
                     (job.status, error),
                     (Activity::Package, official::CANCELLED)
+                        | (
+                            Activity::AddDesktop,
+                            xingmang_desktop_install::first_install::CANCELLED
+                        )
                         | (Activity::LocalDesktop, inventory::CANCELLED)
                 );
                 m.mark(error, !cancelled);
+            }
+            Ok(Receipt::AddedDesktop(tool, outcome)) => {
+                if job.status == Activity::AddDesktop && tool == m.tool && job.handoff.sealed() {
+                    m.installed_desktop = Some((tool, outcome.installed));
+                    if outcome.cleanup_pending {
+                        m.mark("安装已完成，临时文件未清理完。无需重复安装。", true);
+                    } else {
+                        m.mark(
+                            "安装完成，已复检本机版本。尚未向桌面应用写入账号配置。",
+                            false,
+                        );
+                    }
+                } else {
+                    m.mark("无法确认安装结果，请重新检测本机。", true);
+                }
             }
             Ok(Receipt::Running(session, fresh)) => {
                 let tool = m.tool;
@@ -948,6 +986,9 @@ impl Desk {
         let tag = self.manager.start(activity);
         let live = self.manager.active.as_mut().unwrap();
         live.stamp = self.account.profile_stamp();
+        if let Work::AddDesktop(item) = &job {
+            live.handoff = Arc::clone(&item.gate);
+        }
         live.local = matches!(&job, Work::Install(job) if job.path.is_some());
         let cancel = Arc::clone(&live.cancel);
         let stage = Arc::clone(&live.progress);
@@ -956,7 +997,10 @@ impl Desk {
         let international = self.manager.international;
         w.focus(&self.focus, cx);
         self.scrolls[Page::Manage as usize].scroll_to_item(0);
-        if matches!(activity, Activity::Install | Activity::Package) {
+        if matches!(
+            activity,
+            Activity::Install | Activity::Package | Activity::AddDesktop
+        ) {
             cx.spawn_in(w, async move |this, cx| {
                 loop {
                     cx.background_executor()
@@ -1163,6 +1207,15 @@ impl Desk {
             return;
         };
         let job = match choice {
+            Pending::AddDesktop(item) => {
+                let Some(job) = self.prepare_desktop_add(*item, cx) else {
+                    self.manager
+                        .mark("账号或安装状态已变化，请重新检测并验证安装包。", true);
+                    cx.notify();
+                    return;
+                };
+                job
+            }
             Pending::CheckPackage(t) => {
                 if t != self.manager.tool || self.desktop_action(cx).is_none() {
                     self.dismiss_tool(w, cx);

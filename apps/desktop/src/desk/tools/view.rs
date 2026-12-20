@@ -88,6 +88,15 @@ impl Desk {
                 .gap(px(12.))
                 .child(self.tool_confirmation(choice, cx));
         }
+        // Never put a real system install below the isolated CLI banner.
+        if let Some(job) = &m.active
+            && job.status == Activity::AddDesktop
+        {
+            return stack().child(self.tool_progress(job, cx));
+        }
+        if let Some(choice @ Pending::AddDesktop(_)) = &m.pending {
+            return stack().child(self.tool_confirmation(choice, cx));
+        }
         let tiles = TOOLS_MANAGED
             .iter()
             .copied()
@@ -334,6 +343,8 @@ impl Desk {
                 .map(|(_, r)| r);
             return Some(
                 desktop_card::render(tool, &plan, info, local, receipt, cx)
+                    .child(rule())
+                    .child(first_install::action(self.add_mode(), cx))
                     .children(self.uninstall_help(cx)),
             );
         }
@@ -1018,6 +1029,9 @@ impl Desk {
         let m = &self.manager;
         let t = m.tool;
         let (label, detail, note, button) = match choice {
+            Pending::AddDesktop(confirm) => {
+                return first_install::confirm(confirm.tool, &confirm.verified, cx);
+            }
             Pending::CheckPackage(requested) => {
                 let info = m
                     .desktop_version
@@ -1241,12 +1255,21 @@ impl Desk {
     fn tool_progress(&self, job: &Active, cx: &Context<Self>) -> Div {
         let stage = job.progress.lock().map(|s| *s).unwrap_or(Stage::Preparing);
         let caption = match job.status {
-            Activity::Package => {
+            Activity::Package | Activity::AddDesktop => {
                 let progress = job
                     .package
                     .lock()
                     .map(|s| *s)
                     .unwrap_or(official::Stage::CheckingVersion);
+                if job.status == Activity::AddDesktop {
+                    return first_install::progress(
+                        self.manager.tool,
+                        progress,
+                        job.handoff.sealed(),
+                        job.cancel.load(Ordering::Acquire),
+                        cx,
+                    );
+                }
                 return home::frame()
                     .child(heading(self.manager.tool.title()))
                     .child(package_check::progress(

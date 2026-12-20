@@ -9,6 +9,8 @@ use xingmang_distribution::desktop_sources::Failure;
 use xingmang_tool_planner::Tool;
 
 #[cfg(target_os = "macos")]
+pub(crate) use native::directory_acl;
+#[cfg(target_os = "macos")]
 pub use native::{inspect, inspect_installed, machine, pkg_chain};
 
 #[cfg(not(target_os = "macos"))]
@@ -99,6 +101,12 @@ mod checks {
     }
 
     impl Probe {
+        #[cfg(target_os = "macos")]
+        pub(super) fn directory_acl(path: &Path) -> Self {
+            let mut p = Self::new("/bin/ls", &["-ldne"], 16384, 5);
+            p.command.arg(path);
+            p
+        }
         fn new(program: &'static str, args: &[&str], limit: usize, seconds: u64) -> Self {
             let mut command = Command::new(program);
             command
@@ -546,6 +554,11 @@ mod native {
             let _ = child.wait();
         }
         result
+    }
+
+    pub(crate) fn directory_acl(path: &Path) -> Result<Vec<u8>> {
+        checks::check_path(path)?;
+        run(Probe::directory_acl(path))
     }
 
     pub fn machine() -> Result<(&'static str, String)> {

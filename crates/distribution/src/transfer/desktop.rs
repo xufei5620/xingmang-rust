@@ -17,12 +17,20 @@ use xingmang_storage::tools;
 
 pub struct DesktopArchive {
     work: TempDir,
+    target: Target,
+    sha512: Option<String>,
     package: PathBuf,
     pub version: Option<String>,
     pub bytes: u64,
     pub sha256: [u8; 32],
 }
 impl DesktopArchive {
+    pub fn target(&self) -> Target {
+        self.target
+    }
+    pub fn sha512(&self) -> Option<&str> {
+        self.sha512.as_deref()
+    }
     pub fn path(&self) -> &Path {
         &self.package
     }
@@ -141,10 +149,14 @@ pub fn download_desktop(
         Identity::MacBundle { .. } => ("xm-mac-", "package.zip", 6_u64 * 1024 * 1024 * 1024),
     };
     crate::space::preflight_archive(staging, package.max_bytes.saturating_add(extra))?;
-    let work = Builder::new()
-        .prefix(prefix)
-        .tempdir_in(staging)
-        .map_err(|_| SAVE)?;
+    let mut builder = Builder::new();
+    builder.prefix(prefix);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    let work = builder.tempdir_in(staging).map_err(|_| SAVE)?;
     tools::check_directory(work.path())?;
     let path = work.path().join(name);
     let (bytes, digest) = run(cancel, async {
@@ -199,6 +211,8 @@ pub fn download_desktop(
     })?;
     Ok(DesktopArchive {
         work,
+        target,
+        sha512,
         package: path,
         version,
         bytes,

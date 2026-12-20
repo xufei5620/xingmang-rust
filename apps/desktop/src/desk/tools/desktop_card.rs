@@ -17,7 +17,7 @@ pub(super) fn render(
     let header = wrap_row(8.0)
         .justify_between()
         .child(heading(tool.title()))
-        .child(badge("预览版暂不代装", GOLD));
+        .child(badge("桌面应用", GREY));
     let intro = stack().gap(px(4.0)).child(header).child(small(summary));
     home::frame()
         .gap(px(10.))

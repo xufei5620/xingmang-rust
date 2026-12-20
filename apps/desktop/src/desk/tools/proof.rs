@@ -1187,6 +1187,7 @@ fn verify_package_card(
         Receipt::Package(
             Tool::CodexDesktop,
             official::Receipt {
+                sha256: [42; 32],
                 version: "1.2.3.4".into(),
                 bytes: 128 * 1024 * 1024,
             },
@@ -1235,6 +1236,76 @@ fn verify_package_card(
         "package verification does not imply deployment",
     )?;
     report.capture("tools-package-verified", w, c)?;
+    desk.update(c, |s, c| {
+        s.manager.installed_desktop = Some((Tool::CodexDesktop, inventory::Installed::Missing));
+        s.request_desktop_add(w, c);
+    });
+    report.test(
+        !desk.read(c).manager.confirming() && !desk.read(c).manager.busy(),
+        "verified packages cannot be deployed by an offline account",
+    )?;
+    // These are inert presentation fixtures. They never construct a live job.
+    desk.update(c, |s, c| {
+        let verified = s.manager.verified.as_ref().unwrap().1.clone();
+        s.manager.pending = Some(Pending::AddDesktop(Box::new(desktop_add::Confirmation {
+            tool: Tool::CodexDesktop,
+            verified,
+            owner: s.account.profile_stamp(),
+        })));
+        c.notify();
+    });
+    report.capture("tools-desktop-add-review", w, c)?;
+    click(
+        if wide { 284. } else { 171. },
+        if wide { 363. } else { 356. },
+        w,
+        c,
+    );
+    report.test(
+        !desk.read(c).manager.confirming()
+            && !desk.read(c).manager.busy()
+            && matches!(desk.read(c).manager.status, Some((_, true))),
+        "an inert confirmation cannot install a desktop app",
+    )?;
+    let stage = desk.update(c, |s, c| {
+        let tag = s.manager.start(Activity::AddDesktop);
+        *s.manager.active.as_ref().unwrap().package.lock().unwrap() =
+            official::Stage::Downloading(76 * 1024 * 1024, 128 * 1024 * 1024);
+        c.notify();
+        tag
+    });
+    report.capture("tools-desktop-add-progress", w, c)?;
+    click(
+        if wide { 268. } else { 150. },
+        if wide { 322. } else { 315. },
+        w,
+        c,
+    );
+    report.test(
+        desk.read(c)
+            .manager
+            .active
+            .as_ref()
+            .is_some_and(|job| job.cancel.load(Ordering::Acquire) && !job.handoff.sealed()),
+        "desktop cancellation stops at native handoff",
+    )?;
+    desk.update(c, |s, c| {
+        s.finish_tool(
+            stage,
+            Err(xingmang_desktop_install::first_install::CANCELLED),
+            w,
+            c,
+        );
+    });
+    report.test(
+        desk.read(c).manager.verified.is_none() && desk.read(c).manager.installed_desktop.is_none(),
+        "another attempt needs fresh inventory and verification",
+    )?;
+    desk.update(c, |s, c| {
+        let tag = s.manager.start(Activity::Package);
+        s.finish_tool(tag, Ok(make_package()), w, c);
+    });
+
     desk.update(c, |s, c| {
         let tag = s.manager.start(Activity::LocalDesktop);
         s.finish_tool(

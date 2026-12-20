@@ -4,7 +4,10 @@
 
 pub mod desktop_macos;
 pub mod desktop_windows;
+pub mod first_install;
 pub mod inventory;
+#[cfg(any(target_os = "macos", test))]
+mod mac_add;
 pub mod mac_bundle;
 pub mod mac_inventory;
 pub mod mac_swap;
