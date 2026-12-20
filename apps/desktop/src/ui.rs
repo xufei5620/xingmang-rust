@@ -15,6 +15,8 @@ use gpui_component::{
 use gpui_kit::assets::IconName as I;
 
 mod dialogs;
+pub(crate) mod find;
+mod group;
 mod inspect;
 mod projects;
 mod tools;
@@ -160,6 +162,14 @@ impl Studio {
                     .child(glyph(I::Boxes, 16.))
                     .child("工具"),
             )
+            .child(icon_button(
+                "find-node",
+                I::Search,
+                "查找节点  Ctrl + F",
+                Cmd::File(Find(false)),
+                false,
+                cx,
+            ))
             .child(gap())
             .child(
                 row()
@@ -312,6 +322,15 @@ impl Studio {
                 Cmd::Insert(Kind::Palette),
                 false,
             ))
+            .when(height >= 590., |d| {
+                d.child(button(
+                    "quick-node",
+                    I::Plus,
+                    "快速添加  Ctrl + K",
+                    Cmd::File(FileCmd::Find(true)),
+                    false,
+                ))
+            })
             .child(gap())
             .child(button(
                 "inspect",
@@ -348,6 +367,7 @@ impl Studio {
         let short = height < 740.;
         let pad = if short { 14. } else { 18. };
         let iw = w - 2. * pad - 1.;
+        let batch = self.multi.active() && self.live.is_none();
         let mut panel = stack()
             .w(px(w))
             .h_full()
@@ -364,9 +384,13 @@ impl Studio {
                     .border_b_1()
                     .border_color(rgb(BORDER))
                     .child(glyph(I::SlidersHorizontal, 16.).text_color(rgb(GREY)))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child("节点属性"))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(if batch {
+                        "多选编辑"
+                    } else {
+                        "节点属性"
+                    }))
                     .child(gap())
-                    .when_some(self.board.current(), |d, n| {
+                    .when_some(self.board.current().filter(|_| !batch), |d, n| {
                         d.child(
                             row()
                                 .gap(px(6.))
@@ -377,6 +401,9 @@ impl Studio {
                         )
                     }),
             );
+        if batch {
+            return panel.child(self.group_panel(cx));
+        }
         let Some(item) = self.board.current() else {
             return panel.child(
                 stack()
@@ -716,15 +743,16 @@ impl Studio {
                         None
                     };
                     s.brush.paint(&s.board, area, wire, w, c);
+                    s.paint_group(area, w);
                 })
             },
         )
         .size_full();
-        let cursor = if matches!(self.drag, Some(Drag::Wire { .. })) {
+        let cursor = if matches!(self.drag, Some(Drag::Wire { .. } | Drag::Marquee { .. })) {
             CursorStyle::Crosshair
         } else if self.drag.is_some() {
             CursorStyle::ClosedHand
-        } else if self.hand {
+        } else if self.hand || self.space_pan {
             CursorStyle::OpenHand
         } else {
             CursorStyle::Arrow
@@ -735,11 +763,14 @@ impl Studio {
             .cursor(cursor)
             .on_mouse_down(MouseButton::Left, cx.listener(Self::down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::down))
+            .on_mouse_down(MouseButton::Middle, cx.listener(Self::down))
             .on_mouse_move(cx.listener(Self::moved))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::up))
             .on_mouse_up(MouseButton::Right, cx.listener(Self::up))
+            .on_mouse_up(MouseButton::Middle, cx.listener(Self::up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::up))
             .on_mouse_up_out(MouseButton::Right, cx.listener(Self::up))
+            .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::up))
             .on_scroll(cx.listener(Self::wheel))
             .on_pinch(cx.listener(|s, e: &PinchEvent, _, cx| {
                 if !s.locked() && !s.inline && s.drag.is_none() {
@@ -996,7 +1027,7 @@ impl Studio {
         let idle = if self.board.view.overview() {
             "双击节点近看    ·    滚轮缩放"
         } else {
-            "拖动空白处平移    ·    从右侧圆点拖出连线"
+            "左拖框选    ·    右拖平移    ·    从圆点拖出连线"
         };
         let hint = if self.inline && self.status.is_empty() {
             "输入名称后按 Enter 应用，Esc 取消"
@@ -1025,6 +1056,9 @@ impl Studio {
             .child(split())
             .child(small(format!("{n} 节点")))
             .child(small(format!("{m} 连线")))
+            .when(self.multi.active() && self.live.is_none(), |d| {
+                d.child(small(format!("已选 {}", self.multi.group.len())).text_color(rgb(GOLD)))
+            })
             .when(width >= 1050., |d| {
                 d.child(split()).child(small(if self.board.view.overview() {
                     "简图模式"
@@ -1043,7 +1077,7 @@ impl Studio {
                     .child(small("Rust   /   GPUI").text_color(rgb(SUBTLE)))
             })
     }
-    fn overlay(&self, cx: &Context<Self>) -> Div {
+    fn overlay(&self, height: f32, cx: &Context<Self>) -> Div {
         let has_perf = self.results.is_some();
         let mut inner = stack()
             .rounded(px(14.))
@@ -1127,10 +1161,21 @@ impl Studio {
                         .child(action("ok", Cmd::Dismiss, "返回画布", I::Check, cx)),
                 );
         } else {
+            let mut hints = stack()
+                .id("help-scroller")
+                .gap(px(9.))
+                .overflow_y_scroll()
+                .max_h(px((height - 200.).max(110.)));
             for (hint, key) in [
                 ("选择  /  平移工具", "V  /  H"),
                 ("添加文本  /  图像", "T  /  I"),
-                ("复制  /  删除节点", "Ctrl + D  /  Delete"),
+                ("查找节点  /  快速添加", "Ctrl + F  /  Ctrl + K"),
+                ("框选  /  增减选择", "左键拖动  /  Shift + 单击"),
+                ("平移画布", "右键拖动  /  按住空格拖动"),
+                ("全选  /  复制  /  粘贴", "Ctrl + A  /  C  /  V"),
+                ("创建副本  /  拖出副本", "Ctrl + D  /  Alt + 拖动"),
+                ("复制并保留选区外的输入", "Shift + Alt + 拖动"),
+                ("删除  /  取消操作", "Delete  /  Esc"),
                 ("撤销  /  重做", "Ctrl + Z  /  Ctrl + Y"),
                 ("全览  /  近看", "F  /  0"),
                 ("压力图  /  工作画布", "1 ～ 4  /  5"),
@@ -1138,15 +1183,18 @@ impl Studio {
                 ("导入  /  另存为", "Ctrl + Shift + I  /  S"),
                 ("重命名  /  性能测试", "F2  /  B"),
             ] {
-                inner = inner.child(
+                hints = hints.child(
                     row()
+                        .flex_shrink_0()
                         .justify_between()
                         .text_size(px(13.))
                         .child(hint)
                         .child(small(key).text_color(rgb(GOLD))),
                 );
             }
-            inner=inner.child(rule()).child(small("滚轮缩放，双击节点可近看或改名。从右侧圆点拖到其他卡片可连接，再连一次断开。按 Ctrl + S 保存。在 macOS 上用 ⌘ 代替 Ctrl。"));
+            inner = inner.child(hints).child(rule()).child(small(
+                "滚动查看全部快捷键。拖动节点右侧圆点可连接，再连一次断开。macOS 用 ⌘ 代替 Ctrl。",
+            ));
         }
         row()
             .absolute()
@@ -1175,6 +1223,7 @@ impl Render for Studio {
             .text_color(rgb(TEXT))
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(Self::capture))
+            .capture_key_up(cx.listener(Self::release_key))
             .on_key_down(cx.listener(Self::key))
             .child(self.top(width, cx))
             .child(
@@ -1189,7 +1238,7 @@ impl Render for Studio {
             )
             .child(self.foot(width));
         if self.help || self.results.is_some() {
-            root = root.child(self.overlay(cx));
+            root = root.child(self.overlay(height, cx));
         }
         if !matches!(self.files.dialog, Dialog::None) {
             root = root.child(self.file_dialog(width, height, cx));

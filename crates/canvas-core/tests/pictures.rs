@@ -161,6 +161,40 @@ fn rejected_changes_preserve_shared_picture_references_and_redo() {
 }
 
 #[test]
+fn shared_images_follow_batch_deletion_and_cross_board_clipboard_history() {
+    let mut b = board();
+    let a = picture(0);
+    let second = picture(1);
+    b.attach_picture(a.clone()).unwrap();
+    b.try_duplicate_set(&[0]).unwrap();
+    b.try_insert(Kind::Preview, false).unwrap();
+    b.attach_picture(second.clone()).unwrap();
+    b.try_link(0, 1).unwrap();
+    b.try_link(1, 2).unwrap();
+    let saved = b.encode().unwrap();
+    let clipboard = b.copy_set(&[0, 1, 2]).unwrap();
+    assert!(b.try_remove_set(&[1, 2]).unwrap());
+    assert_eq!(b.pictures().count(), 1);
+    assert!(b.picture(a.id()).is_some());
+    assert!(b.picture(second.id()).is_none());
+    assert!(b.history(false));
+    assert_eq!(b.encode().unwrap(), saved);
+    b.try_remove_set(&[0, 1, 2]).unwrap();
+    assert_eq!(b.pictures().count(), 0);
+    assert!(b.history(false));
+    assert_eq!(b.encode().unwrap(), saved);
+    drop(b);
+    let mut pasted = Board::blank();
+    pasted.try_paste(&clipboard, 0., 0.).unwrap();
+    assert_eq!(pasted.pictures().count(), 2);
+    assert_eq!(pasted.encode().unwrap(), saved);
+    assert!(pasted.history(false));
+    assert_eq!(pasted.pictures().count(), 0);
+    assert!(pasted.history(true));
+    assert_eq!(pasted.encode().unwrap(), saved);
+}
+
+#[test]
 fn replacement_is_one_edit_and_forking_drops_the_abandoned_source() {
     let mut b = board();
     b.nodes[0].kind = Kind::Preview;
@@ -264,6 +298,15 @@ fn max_picture_count_allows_replacing_but_not_silently_adding_another_source() {
     b.selection = Some(0);
     let bytes = b.encode().unwrap();
     let extra = picture(MAX_PICTURES as u8);
+    let mut source = board();
+    source.attach_picture(extra.clone()).unwrap();
+    let clipboard = source.copy_set(&[0]).unwrap();
+    assert_eq!(
+        b.try_paste(&clipboard, 5., 7.),
+        Err(DocumentError::TooManyPictures)
+    );
+    assert!(b.picture(extra.id()).is_none());
+    assert!(!b.can_undo());
     assert_eq!(
         b.register_picture(extra.clone()),
         Err(DocumentError::TooManyPictures)
@@ -306,6 +349,14 @@ fn full_original_budget_rejects_additions_but_allows_reversible_replacement() {
         b.attach_picture(picture(0)),
         Err(DocumentError::PictureBytes)
     );
+    let mut source = board();
+    source.attach_picture(picture(0)).unwrap();
+    let clipboard = source.copy_set(&[0]).unwrap();
+    assert_eq!(
+        b.try_paste(&clipboard, 0., 0.),
+        Err(DocumentError::PictureBytes)
+    );
+    assert_eq!(b.nodes.len(), 2);
     assert_eq!(b.content_id(), saved);
     assert!(b.nodes[1].media_id.is_none());
     assert_eq!(b.pictures().count(), 1);

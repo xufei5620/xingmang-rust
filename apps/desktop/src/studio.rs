@@ -6,6 +6,7 @@ use crate::{
 mod files;
 mod photo;
 mod projects;
+mod selection;
 #[cfg(feature = "ui-tests")]
 pub(crate) use files::read_picture;
 pub use files::{Dialog, FileCmd, Files, Intent};
@@ -14,6 +15,7 @@ use gpui_component::input::TextareaState;
 use gpui_component::input::{InputEvent, InputState};
 #[cfg(feature = "ui-tests")]
 pub(crate) use photo::export_to;
+pub use selection::{GroupMode, SelectCmd, Selection};
 use std::time::Instant;
 
 pub struct Studio {
@@ -25,6 +27,9 @@ pub struct Studio {
     pub editor: Entity<InputState>,
     pub body: Entity<TextareaState>,
     pub files: Files,
+    pub finder: crate::ui::find::Finder,
+    pub multi: Selection,
+    pub space_pan: bool,
     pub drag: Option<Drag>,
     pub hand: bool,
     pub panel: bool,
@@ -40,6 +45,7 @@ pub struct Studio {
 #[derive(Clone, Copy, PartialEq)]
 pub enum Cmd {
     File(FileCmd),
+    Select(SelectCmd),
     Scale(usize),
     Fit,
     Detail,
@@ -58,6 +64,16 @@ pub enum Cmd {
     FocusName,
 }
 pub enum Drag {
+    Marquee {
+        at: [f32; 2],
+        tip: [f32; 2],
+        append: bool,
+    },
+    Group {
+        at: [f32; 2],
+        tip: [f32; 2],
+        mode: GroupMode,
+    },
     Pan {
         at: [f32; 2],
         center: [f64; 2],
@@ -109,6 +125,7 @@ impl Studio {
         });
         let activation = cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
+                this.space_pan = false;
                 this.cancel_gesture();
                 if this.live.is_some() {
                     this.stop_test(false, window, cx);
@@ -127,6 +144,9 @@ impl Studio {
             editor,
             body,
             files: Files::new(),
+            finder: crate::ui::find::Finder::new(window, cx),
+            multi: Selection::default(),
+            space_pan: false,
             drag: None,
             hand: false,
             panel: true,
@@ -218,6 +238,7 @@ impl Studio {
         if self.board.scale == k || k >= self.others.len() {
             return;
         }
+        self.multi.clear();
         let mut new = self.others[k].take().unwrap_or_else(|| Board::new(k));
         new.resize(self.board.view.width as f32, self.board.view.height as f32);
         let idx = self.board.scale;
@@ -267,6 +288,11 @@ impl Studio {
             cx.notify();
             return;
         }
+        if cmd == Dismiss && self.drag.is_some() {
+            self.cancel_gesture();
+            cx.notify();
+            return;
+        }
         if self.inline && matches!(cmd, Dismiss) {
             self.inline = false;
             self.sync_name(window, cx);
@@ -280,17 +306,21 @@ impl Studio {
         window.focus(&self.focus, cx);
         match cmd {
             File(_) => return,
+            Select(mode) => self.group_cmd(mode, window, cx),
             Scale(k) => self.switch(k, window, cx),
             Fit => self.board.fit(),
             Detail => self.board.detail(),
             Zoom(s) => self.board.zoom(self.board.view.center(), s),
             History(redo) => {
                 if self.board.history(redo) {
+                    self.multi.clear();
                     self.sync_name(window, cx);
                     self.status = if redo { "已重做" } else { "已撤销" }.into();
                 }
             }
             Tool(hand) => self.hand = hand,
+            Duplicate if self.multi.active() => self.group_cmd(SelectCmd::Duplicate, window, cx),
+            Remove if self.multi.active() => self.group_cmd(SelectCmd::Delete, window, cx),
             Insert(_) | Duplicate if self.board.counts().0 >= crate::board::MAX_NODES => {
                 self.status = "本画布已达到节点上限".into()
             }
@@ -298,6 +328,7 @@ impl Studio {
                 Ok(()) => {
                     self.sync_name(window, cx);
                     self.hand = false;
+                    self.multi.clear();
                     self.status = "已添加节点".into()
                 }
                 Err(e) => self.status = e.to_string(),
@@ -339,10 +370,12 @@ impl Studio {
                 self.help = !self.help;
             }
             Dismiss => {
+                self.multi.clear();
                 self.help = false;
                 self.results = None;
             }
             FocusName => {
+                self.multi.clear();
                 if self.board.current().is_some() {
                     let r = self.board.view.rect(self.board.current().unwrap());
                     if self.board.view.z < 0.8
@@ -434,13 +467,23 @@ impl Studio {
         window.focus(&self.focus, cx);
         self.status.clear();
         let p = self.local(e.position);
-        if !self.hand
-            && e.button == MouseButton::Left
-            && let Some((index, port)) = self.board.hit(p, 10.)
-        {
-            let different = self.board.selection != Some(index);
-            self.board.selection = Some(index);
-            if different {
+        if self.hand || self.space_pan || e.button != MouseButton::Left {
+            self.drag = Some(Drag::Pan {
+                at: p,
+                center: [self.board.view.x, self.board.view.y],
+            });
+        } else if let Some((index, port)) = self.board.hit(p, 10.) {
+            if e.modifiers.shift && !e.modifiers.alt {
+                self.toggle_card(index, window, cx);
+                return;
+            }
+            let multiple =
+                self.multi.group.binary_search(&index).is_ok() && !port && e.click_count < 2;
+            if !multiple {
+                self.multi.clear()
+            }
+            if self.board.selection != Some(index) {
+                self.board.selection = Some(index);
                 self.sync_name(window, cx)
             }
             if e.click_count >= 2 {
@@ -455,6 +498,23 @@ impl Studio {
                     tip: p,
                 });
                 self.status = "拖到目标卡片连接，再连一次可断开".into();
+            } else if multiple || e.modifiers.alt {
+                let mode = match (e.modifiers.alt, e.modifiers.shift) {
+                    (true, true) => GroupMode::CopyWithInputs,
+                    (true, false) => GroupMode::Copy,
+                    _ => GroupMode::Move,
+                };
+                self.drag = Some(Drag::Group {
+                    at: p,
+                    tip: p,
+                    mode,
+                });
+                self.status = match mode {
+                    GroupMode::CopyWithInputs => "松开复制并保留上游输入，Esc 取消",
+                    GroupMode::Copy => "松开复制节点，Esc 取消",
+                    GroupMode::Move => "松开移动选区，Esc 取消",
+                }
+                .into();
             } else {
                 self.drag = Some(Drag::Card {
                     index,
@@ -462,13 +522,13 @@ impl Studio {
                     old: self.board.nodes[index].clone(),
                 });
             }
-            cx.notify();
-            return;
+        } else {
+            self.drag = Some(Drag::Marquee {
+                at: p,
+                tip: p,
+                append: e.modifiers.shift,
+            });
         }
-        self.drag = Some(Drag::Pan {
-            at: p,
-            center: [self.board.view.x, self.board.view.y],
-        });
         cx.notify();
     }
     pub fn moved(&mut self, e: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -506,16 +566,22 @@ impl Studio {
                     );
                     self.board.snap_fit = false;
                 }
-                Drag::Wire { tip, .. } => {
+                Drag::Marquee { tip, .. } | Drag::Group { tip, .. } | Drag::Wire { tip, .. } => {
                     *tip = p;
                 }
             }
             cx.notify();
         }
     }
-    pub fn up(&mut self, e: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+    pub fn up(&mut self, e: &MouseUpEvent, w: &mut Window, cx: &mut Context<Self>) {
         let Some(drag) = self.drag.take() else { return };
+        let tip = self.local(e.position);
         match drag {
+            Drag::Marquee { at, append, .. } => self.select_rect(at, tip, append, w, cx),
+            Drag::Group { at, mode, .. } => {
+                self.status.clear();
+                self.finish_group(at, tip, mode, w, cx)
+            }
             Drag::Card { index, old, .. } => {
                 if let Err(e) = self.board.try_finish_drag(index, old) {
                     self.status = e.to_string();
@@ -545,7 +611,7 @@ impl Studio {
                 self.board.nodes[index] = old;
                 self.board.changed();
             }
-            Some(Drag::Wire { .. }) => self.status.clear(),
+            Some(Drag::Wire { .. } | Drag::Group { .. }) => self.status.clear(),
             _ => {}
         }
     }
@@ -572,7 +638,18 @@ impl Studio {
         cx.stop_propagation();
         cx.notify();
     }
+    pub fn release_key(&mut self, e: &KeyUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.space_pan && e.keystroke.key.as_str() == "space" {
+            self.space_pan = false;
+            cx.notify()
+        }
+    }
+
     pub fn capture(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.files.dialog, Dialog::Find) {
+            self.find_key(e, w, cx);
+            return;
+        }
         let mods = e.keystroke.modifiers;
         let key = e.keystroke.key.as_str();
         if self.composing(cx) {
@@ -591,6 +668,8 @@ impl Studio {
                 "s" => FileCmd::Save,
                 "o" => FileCmd::Replace(Intent::Open),
                 "n" => FileCmd::Replace(Intent::New),
+                "f" if !self.editing(w, cx) => FileCmd::Find(false),
+                "k" if !self.editing(w, cx) => FileCmd::Find(true),
                 "i" if mods.shift => FileCmd::Replace(Intent::Import),
                 "enter" if self.editing(w, cx) => {
                     self.exec(Cmd::Rename, w, cx);
@@ -621,7 +700,10 @@ impl Studio {
         use Cmd::*;
         let key = e.keystroke.key.as_str();
         let mods = e.keystroke.modifiers;
-        if self.editing(window, cx) || self.composing(cx) {
+        if matches!(self.files.dialog, Dialog::Find)
+            || self.editing(window, cx)
+            || self.composing(cx)
+        {
             return;
         }
         let command = if mods.control || mods.platform {
@@ -629,6 +711,9 @@ impl Studio {
                 "z" => History(mods.shift),
                 "y" => History(true),
                 "d" => Duplicate,
+                "a" => Select(SelectCmd::All),
+                "c" => Select(SelectCmd::Copy),
+                "v" => Select(SelectCmd::Paste),
                 _ => return,
             }
         } else if mods.alt {
@@ -637,6 +722,19 @@ impl Studio {
             match key {
                 "escape" => Dismiss,
                 "f" => Fit,
+                "z" => {
+                    if self.board.snap_fit {
+                        Detail
+                    } else {
+                        Fit
+                    }
+                }
+                "space" if !self.locked() => {
+                    self.space_pan = true;
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
                 "0" => Detail,
                 "1" => Scale(1),
                 "2" => Scale(2),

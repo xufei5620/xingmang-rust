@@ -4,7 +4,7 @@ use super::pictures::{picture_node, valid_media_id};
 use super::{Board, MAX_PICTURE_BYTES, MAX_PICTURES, Node, PALETTES};
 use serde::de::{SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
 use std::io::{self, Write};
 use std::marker::PhantomData;
@@ -44,6 +44,7 @@ pub enum DocumentError {
     UnusedPicture,
     TooManyPictures,
     PictureBytes,
+    HistoryBytes,
 }
 
 impl fmt::Display for DocumentError {
@@ -72,6 +73,7 @@ impl fmt::Display for DocumentError {
             Self::UnusedPicture => write!(f, "画布中存在没有节点引用的图片"),
             Self::TooManyPictures => write!(f, "画布最多支持 {MAX_PICTURES} 张不同的图片"),
             Self::PictureBytes => write!(f, "画布内的原图总大小不能超过 20 MiB"),
+            Self::HistoryBytes => write!(f, "本次操作需要的撤销空间超过 8 MiB，请分批处理"),
         }
     }
 }
@@ -137,11 +139,11 @@ struct Document<N> {
     pictures: Option<Items<EmbeddedPicture, MAX_PICTURES>>,
 }
 
-fn valid_position(x: f64, y: f64) -> bool {
+pub(super) fn valid_position(x: f64, y: f64) -> bool {
     x.abs() <= MAX_COORD && y.abs() <= MAX_COORD
 }
 
-fn check_node(i: usize, n: &Node) -> Result<(), DocumentError> {
+pub(super) fn check_node(i: usize, n: &Node) -> Result<(), DocumentError> {
     if !valid_position(n.x, n.y)
         || !(1.0..=MAX_SIZE).contains(&n.w)
         || !(1.0..=MAX_SIZE).contains(&n.h)
@@ -224,6 +226,7 @@ struct Output<W> {
 enum WriteMode<'a> {
     Save,
     Measure(Option<&'a Picture>),
+    Paste(&'a BTreeMap<String, Picture>),
 }
 impl<W: Write> Write for Output<W> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
@@ -316,35 +319,34 @@ impl Board {
         let ids = picture_ids(doc.nodes.0.iter().copied())?;
         let mut raw_bytes = 0;
         let mut remaining = MAX_DOCUMENT_BYTES;
-        let candidate = match mode {
-            WriteMode::Save => None,
-            WriteMode::Measure(candidate) => {
-                // Selection and camera are not history edits. Measure with
-                // fixed short values, reserving space for any future camera
-                // (three f64 values, <= 25 bytes each) and five-digit index.
-                doc.view = Camera {
-                    x: 0.,
-                    y: 0.,
-                    z: 1.,
-                };
-                doc.selection = None;
-                remaining -= 72;
-                candidate
-            }
-        };
+        if !matches!(mode, WriteMode::Save) {
+            // Selection and camera are not history edits. Measure with
+            // fixed short values, reserving space for any future camera
+            // (three f64 values, <= 25 bytes each) and five-digit index.
+            doc.view = Camera {
+                x: 0.,
+                y: 0.,
+                z: 1.,
+            };
+            doc.selection = None;
+            remaining -= 72;
+        }
         let mut pictures = Vec::with_capacity(ids.len());
         for id in ids {
-            let picture = candidate
-                .filter(|p| p.id() == id)
-                .or_else(|| self.picture(id))
-                .ok_or(DocumentError::PictureMissing)?;
+            let picture = match mode {
+                WriteMode::Save => None,
+                WriteMode::Measure(candidate) => candidate.filter(|p| p.id() == id),
+                WriteMode::Paste(pictures) => pictures.get(id),
+            }
+            .or_else(|| self.picture(id))
+            .ok_or(DocumentError::PictureMissing)?;
             raw_bytes += picture.original().len();
             if raw_bytes > MAX_PICTURE_BYTES {
                 return Err(DocumentError::PictureBytes);
             }
             // The Base64 alphabet never needs JSON escaping. During an edit
             // count the exact payload size without encoding or copying images.
-            let bytes_base64 = if matches!(mode, WriteMode::Measure(_)) {
+            let bytes_base64 = if !matches!(mode, WriteMode::Save) {
                 let encoded_size = picture.original().len().div_ceil(3) * 4;
                 remaining = remaining
                     .checked_sub(encoded_size)
@@ -429,6 +431,38 @@ impl Board {
         let mut doc = self.document(|node| node);
         doc.links.0.push((self.file_index(a), self.file_index(b)));
         self.write_document(doc, WriteMode::Measure(None), io::sink())
+    }
+
+    pub(super) fn check_position_batch(&self) -> Result<(), DocumentError> {
+        if self.fits_without_serializing(None, None) {
+            return Ok(());
+        }
+        self.write_document(self.document(|n| n), WriteMode::Measure(None), io::sink())
+    }
+
+    pub(super) fn check_fragment(
+        &self,
+        nodes: &[Node],
+        links: &[(usize, usize)],
+        pictures: &BTreeMap<String, Picture>,
+    ) -> Result<(), DocumentError> {
+        let mut doc = self.document(|n| n);
+        // Incoming links can start on the existing board. Compact both the
+        // old and the proposed slots in one pass, including gaps from deletes.
+        let mut remap = vec![None; self.nodes.len()];
+        for (file_id, (slot, _)) in self.visible_nodes().enumerate() {
+            remap[slot] = Some(file_id);
+        }
+        let base = doc.nodes.0.len();
+        remap.extend((base..base + nodes.len()).map(Some));
+        doc.nodes.0.extend(nodes);
+        for &(a, b) in links {
+            let (Some(Some(source)), Some(Some(target))) = (remap.get(a), remap.get(b)) else {
+                return Err(DocumentError::Link(doc.links.0.len()));
+            };
+            doc.links.0.push((*source, *target));
+        }
+        self.write_document(doc, WriteMode::Paste(pictures), io::sink())
     }
 
     /// Save live nodes without changing in-memory undo indices.

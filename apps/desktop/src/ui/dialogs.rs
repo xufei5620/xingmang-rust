@@ -64,6 +64,7 @@ impl Studio {
                 .child(*label),
             Dialog::Tools => self.planner(width, height, cx),
             Dialog::Library => self.library(cx),
+            Dialog::Find => self.find_dialog(height, cx),
             Dialog::Projects { page } => self.projects_dialog(*page, height, cx),
             Dialog::Inspection {
                 scope,

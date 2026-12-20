@@ -73,6 +73,14 @@ fn full_graph_allows_unlinking_and_reuses_capacity_freed_by_hidden_endpoints() {
         .collect();
     b.selection = Some(0);
     assert_eq!(b.try_link(320, 319), Err(DocumentError::TooManyLinks));
+    assert_eq!(
+        b.try_duplicate_with_inputs(&[1], 1., 1.),
+        Err(DocumentError::TooManyLinks)
+    );
+    assert_eq!(
+        b.try_duplicate_set(&[0, 1]),
+        Err(DocumentError::TooManyLinks)
+    );
     assert_eq!(b.content_id(), 1);
     assert_eq!(b.selection, Some(0));
     assert!(!b.can_undo());
@@ -153,6 +161,11 @@ fn byte_limit_checks_all_content_edits_then_recovers_after_a_smaller_change() {
         Err(DocumentError::TooLarge)
     );
     assert_eq!(b.try_link(0, 1), Err(DocumentError::TooLarge));
+    assert_eq!(
+        b.try_translate(&[0, 1], 132., 23.),
+        Err(DocumentError::TooLarge)
+    );
+    assert_eq!(b.try_duplicate_set(&[0, 1]), Err(DocumentError::TooLarge));
     b.preview_move(0, 1234.5, -9999.75);
     assert_eq!(
         b.try_finish_drag(0, original.clone()),

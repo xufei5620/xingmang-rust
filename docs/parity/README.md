@@ -35,10 +35,13 @@
 
 | 场景 | 现有证据 | 仍需验证或迁移 |
 | --- | --- | --- |
+| ACC-001 至 005、007 至 009、011 至 014、016 至 033 | [身份与表单回归](../../crates/account-core/tests) | 正式界面、服务端响应、临时密码登录、加密存储及平台差异 |
+| ACC-172 至 189 | [线路决策与请求回归](../../crates/route-policy/tests)、[两站预览](../../apps/desktop/src/ui/tools.rs) | 网络层、持久化、重启生效、独立工具线路及真实切换 |
 | TLS-001、002、007、008、017、019 至 022 | [工具目录与检测测试](../../crates/tool-planner/src)、[整窗工具视图](../../apps/desktop/src/probe.rs) | 安装与启动、签名、版本、真实环境判定及多平台检测 |
 | CNV-020、033、037、041 至 043、045、046 | [工程事务](../../apps/desktop/src/project.rs)、[文档边界与图片测试](../../crates/canvas-core/tests)、[文件保护](../../crates/storage/tests) | 账号切换、完整分组、自动保存和真实跨进程竞争 |
 | CNV-052、053、056、060、063、064、067、068 | [旧版导入测试](../../crates/legacy-import/src/tests.rs)、[打开与保存流程](../../apps/desktop/src/studio/files.rs) | 完整工作流、真实工程及系统选择器，尤其是导入取消和恢复 |
-| CNV-069、070、073、076、084、096、097、120、121、273 | [编辑控制器](../../apps/desktop/src/studio.rs)、[整窗回归](../../apps/desktop/src/probe.rs) | 多选、输入法和跨平台键盘、完整端口规则及历史一致性 |
+| CNV-069 至 071、073、076、081 至 087、096、097、120、121、273 | [编辑控制器](../../apps/desktop/src/studio.rs)、[整窗回归](../../apps/desktop/src/probe.rs) | 输入法和跨平台键盘、模型检索、连续插入、完整端口规则及历史一致性 |
+| CNV-092、103、104、109、111 至 115 | [批量编辑](../../crates/canvas-core/src/batch.rs)、[框选与组合键](../../apps/desktop/src/studio/selection.rs)、[整窗回归](../../apps/desktop/src/probe.rs) | 嵌套分组、锁定、候选结果、系统剪贴板与真实跨项目操作 |
 | CNV-165、166、169 | [流程范围检查](../../crates/flow/tests/inspection.rs) | 模型、费用、执行、结果、待更新节点与并行调度 |
 | CNV-313、323、324 | [图片像素和方向测试](../../crates/media/src/tests/editing.rs)、[原图另存](../../apps/desktop/src/studio/photo.rs) | 裁剪、音视频、多图、蒙版及完整工程参数 |
 

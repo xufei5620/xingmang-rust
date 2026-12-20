@@ -1,0 +1,5 @@
+[package]
+name = "xingmang-account-core"
+version.workspace = true
+edition.workspace = true
+publish = false

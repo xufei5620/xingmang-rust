@@ -171,6 +171,8 @@ impl Job {
                 app.brush.clear_map(w);
             }),
             "detail" => change(s, Cmd::Detail, w, cx),
+            "group" => change(s, Cmd::Select(crate::studio::SelectCmd::All), w, cx),
+            "find" => change(s, Cmd::File(FileCmd::Find(false)), w, cx),
             "help" => change(s, Cmd::Help, w, cx),
             "flow" => change(s, Cmd::File(FileCmd::Inspect), w, cx),
             "wide" => change(s, Cmd::Panel, w, cx),
@@ -464,7 +466,9 @@ impl Job {
         )?;
         let origin = s.read(cx).origin;
         let a = pos(origin[0] + 30., origin[1] + 22.);
+        key("h", w, cx);
         hit(a, a + point(px(17.), px(10.)), w, cx);
+        key("v", w, cx);
         check(
             &mut log,
             (s.read(cx).board.view.x - after.x).abs() > 0.1,
@@ -1201,6 +1205,19 @@ impl Job {
             "tool selection changes the offline plan",
         )?;
         write_png(&self.output.join("tools.png"), &pixels(w)?)?;
+        change(
+            s,
+            Cmd::File(FileCmd::PreviewRealm(xingmang_account_core::Realm::Legacy)),
+            w,
+            cx,
+        );
+        check(
+            &mut log,
+            s.read(cx).files.preview_realm == xingmang_account_core::Realm::Legacy
+                && s.read(cx).files.tools.len() == selected + 1,
+            "realm planning does not change the tool selection",
+        )?;
+        write_png(&self.output.join("legacy-plan.png"), &pixels(w)?)?;
         check(
             &mut log,
             s.read(cx).files.detected.is_none() && !s.read(cx).files.detecting,
@@ -1232,6 +1249,270 @@ impl Job {
             &mut log,
             s.read(cx).board.counts() == (3, 2) && s.read(cx).brush.errors == 0,
             "return to exact working graph after tool and stress tabs",
+        )?;
+        // Re-enter a clean sample for group actions and search. Drive GPUI's
+        // event path; no OS clipboard, global hotkeys or desktop automation.
+        s.update(cx, |app, c| app.accept_loaded(Ok(Loaded::sample()), w, c));
+        draw(w, cx);
+        let first = node(0, false, cx);
+        let center = node(2, false, cx);
+        let modified_hit = |a: Point<Pixels>,
+                            b: Point<Pixels>,
+                            modifiers: Modifiers,
+                            w: &mut Window,
+                            c: &mut App| {
+            send(
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position: a,
+                    ..Default::default()
+                }),
+                w,
+                c,
+            );
+            send(
+                PlatformInput::MouseDown(MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: a,
+                    click_count: 1,
+                    modifiers,
+                    ..Default::default()
+                }),
+                w,
+                c,
+            );
+            if a != b {
+                send(
+                    PlatformInput::MouseMove(MouseMoveEvent {
+                        position: b,
+                        pressed_button: Some(MouseButton::Left),
+                        modifiers,
+                    }),
+                    w,
+                    c,
+                )
+            }
+            send(
+                PlatformInput::MouseUp(MouseUpEvent {
+                    button: MouseButton::Left,
+                    position: b,
+                    click_count: 1,
+                    modifiers,
+                }),
+                w,
+                c,
+            );
+        };
+        hit(first, first, w, cx);
+        let shift = Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        modified_hit(center, center, shift, w, cx);
+        check(
+            &mut log,
+            s.read(cx).ids() == [0, 2],
+            "Shift click adds one card to the group",
+        )?;
+        modified_hit(first, first, shift, w, cx);
+        check(
+            &mut log,
+            s.read(cx).ids() == [2],
+            "Shift click removes a member without losing the primary",
+        )?;
+        let [x, y] = s.read(cx).origin;
+        let corner = pos(x + 14., y + 12.);
+        hit(corner, first, w, cx);
+        check(
+            &mut log,
+            s.read(cx).ids().contains(&0) && !s.read(cx).ids().contains(&2),
+            "marquee crosses a card and replaces the old selection",
+        )?;
+        modified_hit(center, center, shift, w, cx);
+        let offset = point(px(27.), px(-16.));
+        hit(center, center + offset, w, cx);
+        let displacement = |a: Point<Pixels>, b: Point<Pixels>| {
+            f32::from(a.x - b.x).abs() + f32::from(a.y - b.y).abs()
+        };
+        check(
+            &mut log,
+            displacement(node(2, false, cx), center + offset) < 0.04
+                && displacement(node(0, false, cx), first + offset) < 0.04,
+            "the entire selection translates equally",
+        )?;
+        key("ctrl-z", w, cx);
+        check(
+            &mut log,
+            displacement(node(2, false, cx), center) < 0.04
+                && displacement(node(0, false, cx), first) < 0.04,
+            "one undo restores all card positions",
+        )?;
+        modified_hit(
+            first,
+            first + offset,
+            Modifiers {
+                alt: true,
+                ..Default::default()
+            },
+            w,
+            cx,
+        );
+        check(
+            &mut log,
+            s.read(cx).board.counts() == (6, 4) && displacement(node(0, false, cx), first) < 0.04,
+            "Alt drag creates a copy without moving the original",
+        )?;
+        key("ctrl-z", w, cx);
+        modified_hit(
+            center,
+            center + offset,
+            Modifiers {
+                alt: true,
+                shift: true,
+                ..Default::default()
+            },
+            w,
+            cx,
+        );
+        check(
+            &mut log,
+            s.read(cx).board.counts() == (6, 6),
+            "Shift Alt drag retains two external inputs without duplicating outputs",
+        )?;
+        key("ctrl-z", w, cx);
+        key("ctrl-a", w, cx);
+        check(
+            &mut log,
+            s.read(cx).ids().len() == 5,
+            "select all includes all five visible cards",
+        )?;
+        write_png(&self.output.join("group.png"), &pixels(w)?)?;
+        change(
+            s,
+            Cmd::Select(crate::studio::SelectCmd::Arrange(
+                crate::board::Arrangement::Left,
+            )),
+            w,
+            cx,
+        );
+        let left = s.read(cx).board.nodes[0].x;
+        check(
+            &mut log,
+            s.read(cx).board.visible_nodes().all(|(_, n)| n.x == left),
+            "align all cards on their left edge",
+        )?;
+        key("ctrl-z", w, cx);
+        key("ctrl-a", w, cx);
+        key("ctrl-c", w, cx);
+        key("ctrl-v", w, cx);
+        check(
+            &mut log,
+            s.read(cx).ids().len() == 5 && s.read(cx).board.counts() == (10, 8),
+            "window-local paste reproduces internal links",
+        )?;
+        key("delete", w, cx);
+        check(
+            &mut log,
+            s.read(cx).board.counts() == (5, 4) && !s.read(cx).multi.active(),
+            "batch deletion retires only the pasted subgraph",
+        )?;
+        key("ctrl-z", w, cx);
+        check(
+            &mut log,
+            s.read(cx).board.counts() == (10, 8),
+            "one undo restores the removed subgraph",
+        )?;
+        key("ctrl-z", w, cx);
+        check(
+            &mut log,
+            s.read(cx).board.counts() == (5, 4) && !s.read(cx).project().dirty(&s.read(cx).board),
+            "undo of paste returns to the clean sample",
+        )?;
+        key("ctrl-f", w, cx);
+        check(
+            &mut log,
+            matches!(s.read(cx).files.dialog, Dialog::Find) && !s.read(cx).finder.is_quick(),
+            "Ctrl F opens find",
+        )?;
+        let query = |q: &str, w: &mut Window, cx: &mut App| {
+            s.update(cx, |app, c| app.set_find_query(q, w, c));
+            draw(w, cx);
+        };
+        key("tab", w, cx);
+        key("shift-tab", w, cx);
+        key("delete", w, cx);
+        check(
+            &mut log,
+            s.read(cx).board.counts() == (5, 4)
+                && !s.read(cx).editing(w, cx)
+                && matches!(s.read(cx).files.dialog, Dialog::Find),
+            "Tab and Delete stay in search, leaving the canvas alone",
+        )?;
+        query("绝对没有这段搜索结果", w, cx);
+        key("enter", w, cx);
+        check(
+            &mut log,
+            matches!(s.read(cx).files.dialog, Dialog::Find)
+                && s.read(cx).finder.result_count() == 0,
+            "Enter with no results keeps the current graph",
+        )?;
+        query("薄雾", w, cx);
+        check(
+            &mut log,
+            s.read(cx).finder.selected_index() == Some(0),
+            "Chinese search finds a node by name or body",
+        )?;
+        write_png(&self.output.join("find.png"), &pixels(w)?)?;
+        key("enter", w, cx);
+        check(
+            &mut log,
+            matches!(s.read(cx).files.dialog, Dialog::None)
+                && s.read(cx).board.selection == Some(0),
+            "Enter navigates to the chosen result",
+        )?;
+        key("ctrl-k", w, cx);
+        check(
+            &mut log,
+            s.read(cx).finder.is_quick() && s.read(cx).finder.result_count() == 4,
+            "quick add offers all native card types",
+        )?;
+        key("down", w, cx);
+        key("enter", w, cx);
+        check(
+            &mut log,
+            s.read(cx).board.counts() == (6, 4)
+                && s.read(cx)
+                    .board
+                    .current()
+                    .is_some_and(|n| n.kind == crate::board::Kind::Image),
+            "quick add commits exactly one image via keyboard",
+        )?;
+        key("ctrl-z", w, cx);
+        key("1", w, cx);
+        key("ctrl-f", w, cx);
+        query("文本", w, cx);
+        check(
+            &mut log,
+            s.read(cx).finder.result_count() == 250
+                && s.read(cx).finder.selected_index() == Some(0),
+            "large-board type search returns all pages",
+        )?;
+        key("pagedown", w, cx);
+        check(
+            &mut log,
+            s.read(cx).finder.selected_index() == Some(80),
+            "page down selects the first item on the next page",
+        )?;
+        key("end", w, cx);
+        check(
+            &mut log,
+            s.read(cx).finder.selected_index() == Some(996),
+            "End selects the last result",
+        )?;
+        key("escape", w, cx);
+        check(
+            &mut log,
+            matches!(s.read(cx).files.dialog, Dialog::None),
+            "Escape dismisses find",
         )?;
         Ok(())
     }

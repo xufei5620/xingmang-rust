@@ -8695,6 +8695,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "xingmang-account-core"
+version = "0.1.0-dev.1"
+
+[[package]]
 name = "xingmang-canvas-core"
 version = "0.1.0-dev.1"
 dependencies = [
@@ -8722,11 +8726,13 @@ dependencies = [
  "image",
  "png 0.17.16",
  "tempfile",
+ "xingmang-account-core",
  "xingmang-canvas-core",
  "xingmang-canvas-ui",
  "xingmang-flow",
  "xingmang-legacy-import",
  "xingmang-media",
+ "xingmang-route-policy",
  "xingmang-storage",
  "xingmang-tool-planner",
 ]
@@ -8762,6 +8768,14 @@ dependencies = [
 [[package]]
 name = "xingmang-parity"
 version = "0.1.0-dev.1"
+
+[[package]]
+name = "xingmang-route-policy"
+version = "0.1.0-dev.1"
+dependencies = [
+ "serde_json",
+ "xingmang-account-core",
+]
 
 [[package]]
 name = "xingmang-storage"

@@ -1,0 +1,9 @@
+[package]
+name = "xingmang-route-policy"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+serde_json.workspace = true
+xingmang-account-core.workspace = true

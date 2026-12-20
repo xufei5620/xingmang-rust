@@ -1,8 +1,10 @@
 //! Stable world coordinates, reversible edits and versioned canvas documents.
 //! No UI, filesystem or platform dependencies.
+mod batch;
 mod document;
 mod pictures;
 
+pub use batch::{Arrangement, Fragment};
 pub use document::{
     DocumentError, MAX_DOCUMENT_BYTES, MAX_LINKS, MAX_NAME_BYTES, MAX_NODES, MAX_TEXT_BYTES,
 };
@@ -12,7 +14,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::mem;
 use xingmang_media::Picture;
 
-const MAX_HISTORY: usize = 96;
+pub const MAX_HISTORY: usize = 50;
 const MAX_HISTORY_BYTES: usize = 8 * 1024 * 1024;
 
 pub const SCALES: [usize; 5] = [0, 1000, 2000, 5000, 10000];
@@ -164,6 +166,7 @@ impl View {
 }
 #[derive(Debug)]
 enum Edit {
+    Batch(batch::BatchEdit),
     Node {
         index: usize,
         other: Node,
@@ -184,7 +187,7 @@ struct HistoryEntry {
     other_id: u64,
     // Only the edit that removes the last live reference owns the picture.
     // Dropping undo/redo history then releases the bytes automatically.
-    picture: Option<Picture>,
+    pictures: Vec<Picture>,
     // Reserve the larger string allocation in either direction. Undo can move
     // a large current value onto the redo stack without exceeding this budget.
     bytes: usize,
@@ -503,6 +506,7 @@ impl Board {
     }
     fn apply(&mut self, entry: &mut HistoryEntry, forward: bool) {
         match &mut entry.edit {
+            Edit::Batch(batch) => batch.apply(self, &mut entry.pictures, forward),
             Edit::Node {
                 index,
                 other,
@@ -526,7 +530,7 @@ impl Board {
                     *previous
                 };
                 if live.media_id != other.media_id {
-                    if let Some(picture) = entry.picture.take() {
+                    for picture in entry.pictures.drain(..) {
                         self.pictures
                             .entry(picture.id().to_owned())
                             .or_insert(picture);
@@ -537,7 +541,7 @@ impl Board {
                             .iter()
                             .any(|n| !n.hidden && n.media_id.as_ref() == Some(id))
                     {
-                        entry.picture = self.pictures.remove(id);
+                        entry.pictures.extend(self.pictures.remove(id));
                     }
                 }
             }
@@ -568,7 +572,7 @@ impl Board {
         let mut entry = HistoryEntry {
             edit,
             other_id: self.last_issued_id,
-            picture: None,
+            pictures: Vec::new(),
             bytes,
         };
         self.apply(&mut entry, true);
@@ -578,7 +582,7 @@ impl Board {
         let mut archived: usize = self
             .past
             .iter()
-            .filter_map(|e| e.picture.as_ref())
+            .flat_map(|e| &e.pictures)
             .map(|p| p.original().len())
             .sum();
         while self.past.len() > MAX_HISTORY
@@ -586,7 +590,11 @@ impl Board {
         {
             let dropped = self.past.pop_front().unwrap();
             total -= dropped.bytes;
-            archived -= dropped.picture.as_ref().map_or(0, |p| p.original().len());
+            archived -= dropped
+                .pictures
+                .iter()
+                .map(|p| p.original().len())
+                .sum::<usize>();
         }
     }
     fn commit_node(&mut self, index: usize, mut other: Node) {

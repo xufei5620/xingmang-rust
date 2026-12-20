@@ -160,12 +160,12 @@ fn undo_restores_edge_order_selection_and_user_content_and_redo_is_bounded() {
     for i in 0..120 {
         assert!(board.update_selected(|n| n.text = format!("值 {i}")));
     }
-    for _ in 0..96 {
+    for _ in 0..50 {
         assert!(board.history(false));
     }
     assert!(!board.history(false));
-    assert_eq!(board.current().unwrap().text, "值 23");
-    for _ in 0..96 {
+    assert_eq!(board.current().unwrap().text, "值 69");
+    for _ in 0..50 {
         assert!(board.history(true));
     }
     assert!(!board.history(true));

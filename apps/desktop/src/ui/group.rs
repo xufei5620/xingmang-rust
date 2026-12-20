@@ -1,0 +1,214 @@
+//! Draw feedback in screen space. A preview must not dirty the board or
+//! allocate a second document, even with all nodes selected.
+use super::*;
+use crate::{board::Arrangement, studio::SelectCmd};
+
+const OUTLINE_LIMIT: usize = 384;
+
+impl Studio {
+    pub(super) fn paint_group(&self, area: Bounds<Pixels>, w: &mut Window) {
+        if self.live.is_some() {
+            return;
+        }
+        let (offset, copy) = match self.drag {
+            Some(Drag::Group { at, tip, mode }) => (
+                [tip[0] - at[0], tip[1] - at[1]],
+                mode != crate::studio::GroupMode::Move,
+            ),
+            _ => ([0., 0.], false),
+        };
+        let moved = offset[0].hypot(offset[1]) >= 3.;
+        let box_select = matches!(self.drag, Some(Drag::Marquee { .. }));
+        if !self.multi.active() && !moved && !box_select {
+            return;
+        }
+        let width: f32 = area.size.width.into();
+        let height: f32 = area.size.height.into();
+        w.with_content_mask(Some(ContentMask { bounds: area }), |w| {
+            let mut outline = |[x, y, x2, y2]: [f32; 4], color: u32, alpha: u32| {
+                if x2 < 0. || y2 < 0. || x > width || y > height {
+                    return;
+                }
+                let left = x.max(-4.);
+                let top = y.max(-4.);
+                let right_edge = x2.min(width + 4.).max(left + 2.);
+                let bottom_edge = y2.min(height + 4.).max(top + 2.);
+                let r = Bounds::new(
+                    point(area.origin.x + px(left), area.origin.y + px(top)),
+                    size(px(right_edge - left), px(bottom_edge - top)),
+                );
+                w.paint_quad(
+                    fill(r, rgba((color << 8) | alpha))
+                        .border_widths(px(1.5))
+                        .border_color(rgb(color))
+                        .corner_radii(px(if box_select {
+                            3.
+                        } else {
+                            (self.board.view.z as f32 * 12.)
+                                .clamp(3., 24.)
+                                .min((right_edge - left) * 0.5)
+                                .min((bottom_edge - top) * 0.5)
+                        })),
+                );
+            };
+            if self.multi.active() || moved {
+                let mut bounds = [
+                    f32::INFINITY,
+                    f32::INFINITY,
+                    f32::NEG_INFINITY,
+                    f32::NEG_INFINITY,
+                ];
+                let mut visible = Vec::new();
+                let iter = self
+                    .multi
+                    .group
+                    .iter()
+                    .copied()
+                    .chain(self.board.selection.filter(|_| !self.multi.active()));
+                for i in iter {
+                    let Some(n) = self.board.nodes.get(i).filter(|n| !n.hidden) else {
+                        continue;
+                    };
+                    let [x, y, a, b] = self.board.view.rect(n);
+                    let (left, top) = (x + offset[0], y + offset[1]);
+                    let (right, bottom) = (left + a, top + b);
+                    bounds[0] = bounds[0].min(left);
+                    bounds[1] = bounds[1].min(top);
+                    bounds[2] = bounds[2].max(right);
+                    bounds[3] = bounds[3].max(bottom);
+                    if !moved && self.board.selection == Some(i) {
+                        continue;
+                    }
+                    if visible.len() <= OUTLINE_LIMIT
+                        && right >= 0.
+                        && bottom >= 0.
+                        && left <= width
+                        && top <= height
+                    {
+                        visible.push([left, top, right, bottom]);
+                    }
+                }
+                let color = if copy { 0x6aceae } else { GOLD };
+                if visible.len() <= OUTLINE_LIMIT {
+                    for r in visible {
+                        outline(r, color, if moved { 0x33 } else { 0x0d })
+                    }
+                } else {
+                    outline(bounds, color, 0x15);
+                }
+            }
+            if let Some(Drag::Marquee { at, tip, .. }) = self.drag {
+                outline(
+                    [
+                        at[0].min(tip[0]),
+                        at[1].min(tip[1]),
+                        at[0].max(tip[0]),
+                        at[1].max(tip[1]),
+                    ],
+                    GOLD,
+                    0x20,
+                )
+            }
+        });
+    }
+
+    pub(super) fn group_panel(&self, cx: &Context<Self>) -> impl IntoElement {
+        use Arrangement::*;
+        let count = self.multi.group.len();
+        let align = |id, caption: &'static str, mode| {
+            let disabled = count < 3 && matches!(mode, DistributeX | DistributeY);
+            let button = if disabled {
+                row()
+                    .id(id)
+                    .justify_center()
+                    .opacity(0.4)
+                    .tooltip(|w, c| Tooltip::new("至少选择三个节点才能分布").build(w, c))
+            } else {
+                flat(id, Cmd::Select(SelectCmd::Arrange(mode)), cx)
+            };
+            button
+                .flex_1()
+                .min_w_0()
+                .h(px(35.))
+                .bg(rgb(0x222e40))
+                .rounded(px(6.))
+                .text_size(px(13.))
+                .child(caption)
+        };
+        let line = || row().gap(px(6.)).w_full().flex_shrink_0();
+        let caption = |name| small(name).my(px(4.)).text_color(rgb(0xb9c8db));
+        stack()
+            .id("group-panel")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p(px(16.))
+            .gap(px(8.))
+            .child(
+                row()
+                    .gap(px(9.))
+                    .child(glyph(I::Layers, 17.).text_color(rgb(GOLD)))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(GOLD))
+                            .child(format!("已选择 {count} 个节点")),
+                    ),
+            )
+            .child(small("拖动一起移动，Alt 拖动创建副本。").mb(px(6.)))
+            .child(rule())
+            .child(caption("对齐"))
+            .child(
+                line()
+                    .child(align("left", "左对齐", Left))
+                    .child(align("center-x", "水平居中", CenterX))
+                    .child(align("right", "右对齐", Right)),
+            )
+            .child(
+                line()
+                    .child(align("top", "顶对齐", Top))
+                    .child(align("center-y", "垂直居中", CenterY))
+                    .child(align("bottom", "底对齐", Bottom)),
+            )
+            .child(caption("等距分布"))
+            .child(
+                line()
+                    .child(align("spread-x", "水平分布", DistributeX))
+                    .child(align("spread-y", "垂直分布", DistributeY)),
+            )
+            .child(div().my(px(6.)).child(rule()))
+            .child(
+                line()
+                    .child(
+                        flat("copy-group", Cmd::Select(SelectCmd::Copy), cx)
+                            .h(px(35.))
+                            .flex_1()
+                            .bg(rgb(0x222e40))
+                            .child(glyph(I::Copy, 15.))
+                            .child("复制"),
+                    )
+                    .child(
+                        flat("paste-group", Cmd::Select(SelectCmd::Paste), cx)
+                            .h(px(35.))
+                            .flex_1()
+                            .bg(rgb(0x222e40))
+                            .child("粘贴"),
+                    ),
+            )
+            .child(small("仅限当前窗口，保留选区内部连线。"))
+            .child(
+                flat("delete-group", Cmd::Remove, cx)
+                    .h(px(35.))
+                    .w_full()
+                    .text_color(rgb(0xf3a59a))
+                    .child(glyph(I::Trash, 15.))
+                    .child("删除选中节点"),
+            )
+            .child(
+                flat("exit-group", Cmd::Dismiss, cx)
+                    .w_full()
+                    .h(px(32.))
+                    .child(small("结束多选  Esc")),
+            )
+    }
+}

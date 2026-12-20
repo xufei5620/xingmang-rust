@@ -1,4 +1,6 @@
 use super::*;
+use xingmang_account_core::{Entry, Package, Realm};
+use xingmang_route_policy::{Line, Routes};
 use xingmang_tool_planner::{self as planner, Evidence, Platform, RUNTIMES, TOOLS};
 
 fn evidence(value: Option<Evidence>) -> Div {
@@ -13,6 +15,54 @@ fn evidence(value: Option<Evidence>) -> Div {
 }
 
 impl Studio {
+    // Show the cold start policy. The planner never watches a route, signs
+    // in or writes a preference, and must not claim to have measured latency.
+    fn realm_plan(&self, cx: &Context<Self>) -> Div {
+        let selected = Package::Bound(self.files.preview_realm).home();
+        let route = Routes::default().route(selected);
+        let hint = match route.line {
+            Line::Primary => "启动首选线路 1",
+            Line::Direct => "启动首选线路 2",
+        };
+        let features = if selected.supports_registration()
+            && selected.entry(Entry::Recover) == Entry::Recover
+        {
+            "支持注册和找回密码"
+        } else {
+            "仅登录，找回密码需前往原站"
+        };
+        let choice = |id, label: &'static str, realm| {
+            flat(id, Cmd::File(FileCmd::PreviewRealm(realm)), cx)
+                .flex_1()
+                .h(px(31.))
+                .text_size(px(13.))
+                .when(realm == selected, |d| {
+                    d.bg(rgb(ACTIVE))
+                        .text_color(rgb(GOLD))
+                        .child(glyph(I::Check, 14.))
+                })
+                .child(label)
+        };
+        stack()
+            .gap(px(7.))
+            .child(
+                row()
+                    .child(small("账号与线路"))
+                    .child(gap())
+                    .child(small("离线预览").text_color(rgb(GOLD))),
+            )
+            .child(
+                row()
+                    .rounded(px(8.))
+                    .p(px(3.))
+                    .gap(px(3.))
+                    .bg(rgb(NIGHT))
+                    .child(choice("plan-current", "星芒账号", Realm::Xingmang))
+                    .child(choice("plan-legacy", "历史账号", Realm::Legacy)),
+            )
+            .child(small(format!("{hint}  ·  {features}")))
+    }
+
     pub(super) fn planner(&self, width: f32, height: f32, cx: &Context<Self>) -> Div {
         let shell = dialogs::frame(I::Boxes, "工具与运行环境", (width - 44.).min(932.), cx);
         let Some(platform) = planner::current_platform() else {
@@ -106,8 +156,16 @@ impl Studio {
                             .child(evidence(detection.map(|d| d.runtime(runtime))))
                     })),
             )
+            .child(self.realm_plan(cx))
             .child(rule())
-            .child(small("准备顺序").text_color(rgb(GOLD)))
+            .child(
+                small(if compact && !steps.is_empty() {
+                    "准备顺序  ·  向下滚动查看"
+                } else {
+                    "准备顺序"
+                })
+                .text_color(rgb(GOLD)),
+            )
             .when(steps.is_empty(), |d| {
                 d.child(small("在左侧选择工具，查看它们共用的运行环境。"))
             })

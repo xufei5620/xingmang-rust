@@ -5,6 +5,7 @@ use crate::project::{Loaded, Project};
 use gpui::*;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
+use xingmang_account_core::Realm;
 use xingmang_media::{Picture, Transform};
 use xingmang_tool_planner::Tool;
 
@@ -21,6 +22,7 @@ pub enum Intent {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FileCmd {
     Replace(Intent),
+    Find(bool),
     Save,
     SaveAs,
     Attach,
@@ -32,6 +34,7 @@ pub enum FileCmd {
     Library,
     Tools,
     Toggle(Tool),
+    PreviewRealm(Realm),
     Detect,
     Projects,
     ChooseFolder,
@@ -51,6 +54,7 @@ pub enum Dialog {
     None,
     Library,
     Tools,
+    Find,
     Projects {
         page: usize,
     },
@@ -72,6 +76,7 @@ pub enum Dialog {
 pub struct Files {
     pub dialog: Dialog,
     pub tools: Vec<Tool>,
+    pub preview_realm: Realm,
     pub folder: Option<(PathBuf, xingmang_storage::ProjectListing)>,
     pub detected: Option<xingmang_tool_planner::Detection>,
     pub detecting: bool,
@@ -84,6 +89,7 @@ impl Files {
         Self {
             projects: std::array::from_fn(Project::example),
             tools: vec![Tool::Claude, Tool::Codex],
+            preview_realm: Realm::Xingmang,
             folder: None,
             chosen: None,
             detected: None,
@@ -171,9 +177,10 @@ impl Studio {
                     cmd,
                     Inspect | InspectThrough | InspectFrom | Locate(_) | Page(_) | Back
                 ),
+                Dialog::Find => cmd == Back,
                 Dialog::Confirm(_) => matches!(cmd, Back | Discard | SaveFirst),
                 Dialog::Report { save_copy, .. } => cmd == Back || (cmd == SaveAs && save_copy),
-                Dialog::Tools => matches!(cmd, Toggle(_) | Back | Detect),
+                Dialog::Tools => matches!(cmd, Toggle(_) | Back | Detect | PreviewRealm(_)),
                 Dialog::Library => matches!(cmd, Replace(_) | Save | SaveAs | Back | Projects),
                 Dialog::Projects { .. } => matches!(
                     cmd,
@@ -194,6 +201,7 @@ impl Studio {
             Back | Discard
                 | SaveFirst
                 | Toggle(_)
+                | PreviewRealm(_)
                 | Detect
                 | ChooseFolder
                 | RefreshFolder
@@ -237,6 +245,11 @@ impl Studio {
             }
             Library => self.files.dialog = Dialog::Library,
             Tools => self.files.dialog = Dialog::Tools,
+            PreviewRealm(realm) => {
+                self.files.dialog = Dialog::Tools;
+                self.files.preview_realm = realm;
+            }
+            Find(quick) => self.open_find(quick, w, cx),
             Projects => {
                 if let Some((path, _)) = &self.files.folder {
                     self.load_folder(path.clone(), w, cx)
@@ -282,9 +295,7 @@ impl Studio {
                     && (report.ordered.contains(&i) || report.issues.iter().any(|e| e.node == i))
                     && self.board.nodes.get(i).is_some_and(|n| !n.hidden)
                 {
-                    self.board.selection = Some(i);
-                    self.board.detail();
-                    self.sync_name(w, cx);
+                    self.jump_to(i, w, cx);
                     self.status = "已定位到节点".into()
                 }
             }
@@ -510,6 +521,7 @@ impl Studio {
             }) => {
                 self.switch(0, w, cx);
                 board.resize(self.board.view.width as f32, self.board.view.height as f32);
+                self.multi.clear();
                 self.board = board;
                 self.files.projects[0] = project;
                 self.hand = false;

@@ -138,18 +138,18 @@ fn unchanged_long_text_survives_many_renames_and_deletion_without_truncation() {
     let text = "x".repeat(MAX_TEXT_BYTES);
     assert!(board.update_selected(|n| n.text.clone_from(&text)));
     let saved = board.content_id();
-    for i in 0..95 {
+    for i in 0..49 {
         assert!(board.update_selected(|n| n.name = format!("新名称 {i}")));
     }
     assert!(board.update_selected(|n| n.hidden = true));
     assert!(board.nodes[0].text.is_empty());
-    for _ in 0..96 {
+    for _ in 0..50 {
         assert!(board.history(false));
         assert_eq!(board.current().unwrap().text, text);
     }
     assert_eq!(board.content_id(), saved);
     assert!(!board.can_undo());
-    for _ in 0..96 {
+    for _ in 0..50 {
         assert!(board.history(true));
     }
     assert!(board.current().is_none());

@@ -2,6 +2,8 @@
 resolver = "3"
 members = [
     "apps/desktop",
+    "crates/account-core",
+    "crates/route-policy",
     "crates/canvas-core",
     "crates/canvas-ui",
     "crates/flow",
@@ -18,6 +20,8 @@ version = "0.1.0-dev.1"
 edition = "2024"
 
 [workspace.dependencies]
+xingmang-account-core = { path = "crates/account-core" }
+xingmang-route-policy = { path = "crates/route-policy" }
 xingmang-canvas-core = { path = "crates/canvas-core" }
 xingmang-canvas-ui = { path = "crates/canvas-ui" }
 xingmang-flow = { path = "crates/flow" }

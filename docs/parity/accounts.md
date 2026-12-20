@@ -4,39 +4,39 @@
 
 | 编号 | 功能 | 旧版依据 | 验收场景 | 状态 |
 | --- | --- | --- | --- | --- |
-| ACC-001 | 安装包对应的账号入口 | src/renderer-v2/features/auth/package-accounts.ts#packageAccountCopy | 分别打开两套安装包的欢迎页，星芒版提供星芒登录、注册与视频剪辑，历史版仅提供历史登录，直接请求注册也回到登录页，双方均无跨站引导。 | 待迁移 |
-| ACC-002 | 安装包强制隔离 | electron/realm-account-service.test.ts:1572 | 在任一包中放入另一站的旧账号记录并尝试恢复、登录和切换。应保留该记录、拒绝跨站请求，另一站收不到密码。 | 待迁移 |
-| ACC-003 | 无包标识的兼容服务 | electron/realm-account-service.test.ts:1636 | 仅在未限定包类型的旧版兼容环境中分别登录两站，两个账号可独立保存和恢复，同邮箱同用户编号也不能混用。 | 待迁移 |
-| ACC-004 | 旧站点标识迁移 | electron/relay-sites.test.ts:70 | 分别加载旧标识 sub2api、空值和显式 solov-api，前两者按星芒站解析，只有显式历史标识进入历史站。 | 待迁移 |
-| ACC-005 | 旧版登录来源记忆 | electron/realm-account-login-hints.test.ts:36 | 在兼容环境中先后用邮箱和用户名登录，邮箱按规范匹配，用户名保留大小写。再次登录失败不改变上次成功绑定，也不转投另一站。 | 待迁移 |
+| ACC-001 | 安装包对应的账号入口 | src/renderer-v2/features/auth/package-accounts.ts#packageAccountCopy | 分别打开两套安装包的欢迎页，星芒版提供星芒登录、注册与视频剪辑，历史版仅提供历史登录，直接请求注册也回到登录页，双方均无跨站引导。 | 部分实现 |
+| ACC-002 | 安装包强制隔离 | electron/realm-account-service.test.ts:1572 | 在任一包中放入另一站的旧账号记录并尝试恢复、登录和切换。应保留该记录、拒绝跨站请求，另一站收不到密码。 | 部分实现 |
+| ACC-003 | 无包标识的兼容服务 | electron/realm-account-service.test.ts:1636 | 仅在未限定包类型的旧版兼容环境中分别登录两站，两个账号可独立保存和恢复，同邮箱同用户编号也不能混用。 | 部分实现 |
+| ACC-004 | 旧站点标识迁移 | electron/relay-sites.test.ts:70 | 分别加载旧标识 sub2api、空值和显式 solov-api，前两者按星芒站解析，只有显式历史标识进入历史站。 | 部分实现 |
+| ACC-005 | 旧版登录来源记忆 | electron/realm-account-login-hints.test.ts:36 | 在兼容环境中先后用邮箱和用户名登录，邮箱按规范匹配，用户名保留大小写。再次登录失败不改变上次成功绑定，也不转投另一站。 | 部分实现 |
 | ACC-006 | 账号客服入口 | electron/relay-sites.test.ts:51 | 未登录时分别从两套包打开客服入口，再以模拟已登录账号打开。目标应匹配当前包或已登录账号的企业微信客服，不受残留账号资料干扰。 | 待迁移 |
-| ACC-007 | 账号输入校验 | src/renderer-v2/features/auth/AuthFlow.tsx:241 | 星芒版用用户名或邮箱登录，历史版仅用注册邮箱。空账号、空密码或历史版填昵称均就地提示，不发登录请求。 | 待迁移 |
-| ACC-008 | 中文输入法邮箱 | src/renderer-v2/features/auth/state.ts#normalizeLoginAccount | 用带全角＠、中文句号和首尾空格的有效邮箱登录，转换为半角邮箱。普通用户名仅去首尾空格，保留内部标点。 | 待迁移 |
-| ACC-009 | 协议确认 | src/renderer-v2/features/auth/AuthFlow.tsx:248 | 填对登录资料但不勾协议时提交，先显示确认框。取消后保留输入且未登录，选择同意后仅提交一次。 | 待迁移 |
+| ACC-007 | 账号输入校验 | src/renderer-v2/features/auth/AuthFlow.tsx:241 | 星芒版用用户名或邮箱登录，历史版仅用注册邮箱。空账号、空密码或历史版填昵称均就地提示，不发登录请求。 | 部分实现 |
+| ACC-008 | 中文输入法邮箱 | src/renderer-v2/features/auth/state.ts#normalizeLoginAccount | 用带全角＠、中文句号和首尾空格的有效邮箱登录，转换为半角邮箱。普通用户名仅去首尾空格，保留内部标点。 | 部分实现 |
+| ACC-009 | 协议确认 | src/renderer-v2/features/auth/AuthFlow.tsx:248 | 填对登录资料但不勾协议时提交，先显示确认框。取消后保留输入且未登录，选择同意后仅提交一次。 | 部分实现 |
 | ACC-010 | 协议和隐私政策 | src/renderer-v2/features/auth/LegalDocument.tsx#LegalDocument | 分别打开两份文档，返回后保留表单。模拟空文档、读取失败和受限链接，应分别显示空态、重读入口和链接提示，文档图片仅显示替代文字。 | 待迁移 |
-| ACC-011 | 登录状态复核 | src/renderer-v2/features/auth/AuthFlow.tsx:286 | 模拟登录成功后实际会话已退出或切到另一站同编号账号，停在预填登录框并提示再次登录。仅会话与结果一致时进入客户端并应用记住密码选项。 | 待迁移 |
-| ACC-012 | 登录错误处理 | src/renderer-v2/features/auth/state.ts#authFailure | 分别模拟密码错误、账号受限、请求过频、离线和连接超时，展示相应中文提示。限流提示等待一分钟，网络错误提供重试，错误信息不回显密码。 | 待迁移 |
-| ACC-013 | 本地存储异常 | src/renderer-v2/features/auth/state.ts:264 | 分别模拟本机已存满 16 个账号、磁盘已满和 macOS 钥匙串拒绝，提示移除旧记录、清理空间或重新打开并授权，不能自动删除已有账号。 | 待迁移 |
-| ACC-014 | 记住与取消记住密码 | src/renderer-v2/features/auth/AuthFlow.tsx:289 | 勾选后成功登录，重开登录框只回填本站资料。取消勾选并成功登录后清除本站记录，保存失败只提示记住密码失败，登录仍有效。 | 待迁移 |
+| ACC-011 | 登录状态复核 | src/renderer-v2/features/auth/AuthFlow.tsx:286 | 模拟登录成功后实际会话已退出或切到另一站同编号账号，停在预填登录框并提示再次登录。仅会话与结果一致时进入客户端并应用记住密码选项。 | 部分实现 |
+| ACC-012 | 登录错误处理 | src/renderer-v2/features/auth/state.ts#authFailure | 分别模拟密码错误、账号受限、请求过频、离线和连接超时，展示相应中文提示。限流提示等待一分钟，网络错误提供重试，错误信息不回显密码。 | 部分实现 |
+| ACC-013 | 本地存储异常 | src/renderer-v2/features/auth/state.ts:264 | 分别模拟本机已存满 16 个账号、磁盘已满和 macOS 钥匙串拒绝，提示移除旧记录、清理空间或重新打开并授权，不能自动删除已有账号。 | 部分实现 |
+| ACC-014 | 记住与取消记住密码 | src/renderer-v2/features/auth/AuthFlow.tsx:289 | 勾选后成功登录，重开登录框只回填本站资料。取消勾选并成功登录后清除本站记录，保存失败只提示记住密码失败，登录仍有效。 | 部分实现 |
 | ACC-015 | 本机密码保护 | electron/account-credential-store.test.ts:90 | 关闭系统加密能力或载入其他系统用户保存的记录，表单不回填，磁盘无明文密码。恢复加密能力后原有有效记录仍可用。 | 待迁移 |
-| ACC-016 | 仅本次运行登录 | electron/realm-account-service.test.ts:1535 | 在无密钥环的 Linux 临时会话模式登录并切换两个账号，应提示仅本次有效并隐藏记住密码，退出程序后重开为未登录。 | 待迁移 |
-| ACC-017 | 验证器二次登录 | electron/realm-account-service.test.ts:192 | 已登录甲时登录需要两步验证的星芒账号乙，验证完成前甲仍可识别且乙未被记住。验证成功才切换到乙，验证流程凭据仅存在内存。 | 待迁移 |
-| ACC-018 | 验证码与备用码 | src/renderer-v2/features/auth/state.ts#parseTwoFactorCode | 输入全角数字、空格和短横线混排的六位数字，应正常识别。长度错误或含字母的验证器代码不可提交，切换备用码后允许非空文本并保留内部字符。 | 待迁移 |
-| ACC-019 | 二次验证到期 | electron/realm-account-service.test.ts:257 | 令待验证流程超过五分钟、服务端返回过期或发起另一轮密码登录，再提交旧验证码均需重新输入密码，不能激活旧账号。 | 待迁移 |
-| ACC-020 | 历史账号二次验证 | src/renderer-v2/features/auth/AuthFlow.tsx:254 | 模拟历史站要求双重验证，客户端引导至对应官网，不显示星芒站验证器表单，也不向星芒站发送验证码。 | 待迁移 |
-| ACC-021 | 注册能力与安全验证 | src/renderer-v2/features/auth/AuthFlow.tsx:388 | 未取得注册状态、关闭注册或关闭密码注册时无法提交。开启人机验证时给出官网注册入口，完成后可回客户端登录。 | 待迁移 |
-| ACC-022 | 注册状态重试 | src/renderer-v2/features/auth/AuthFlow.tsx:171 | 模拟读取注册开关超时，约两秒后自动再读一次，仍失败可手动重读。离线时等待联网，明确不可重试的错误不循环请求。 | 待迁移 |
-| ACC-023 | 注册用户名跟随邮箱 | src/renderer-v2/features/auth/AuthFlow.tsx:353 | 填邮箱后用户名取邮箱前缀，最多 20 个字符。手改用户名后再改邮箱不得覆盖，清空用户名后恢复跟随。 | 待迁移 |
-| ACC-024 | 邮箱拼写提醒 | src/renderer-v2/features/auth/AuthFlow.tsx:372 | 输入可识别的常见邮箱域名拼写错误，离开输入框或首次发送时给出修正建议。可接受建议，也能再次点击坚持用原地址。 | 待迁移 |
-| ACC-025 | 注册字段与邀请码 | src/renderer-v2/features/auth/state.ts#validateRegistration | 分别输入无效邮箱、空用户名、超过 20 位的用户名及不足 8 位或超过 20 位的密码，显示对应字段错误。邀请码可空，可粘贴裸码或含 aff 的邀请链接，缺码链接或超过 32 位的码被拒绝。 | 待迁移 |
-| ACC-026 | 注册验证码开关 | src/renderer-v2/features/auth/AuthFlow.tsx:392 | 关闭邮箱验证后允许无验证码注册，开启时区分还未点获取和已发送但漏填。成功发送后才启动倒计时，发信失败可按原因重试。 | 待迁移 |
-| ACC-027 | 邮件验证码输入 | src/renderer-v2/features/auth/AuthFlow.test.tsx:135 | 粘贴含数字、字母、全角字符或分隔符的验证码及整段邮件文字，六个输入位正确提取代码。填满后修改中间一位不得挤掉末位。 | 待迁移 |
-| ACC-028 | 发送冷却 | src/renderer-v2/features/auth/useCooldown.ts#useCooldown | 发送注册验证码或重置邮件成功后，相应按钮显示 60 秒倒计时，提前重复点击不发信。切出窗口再返回按实际截止时间恢复。 | 待迁移 |
-| ACC-029 | 注册冲突与协议 | src/renderer-v2/features/auth/AuthFlow.tsx:401 | 字段已正确但未勾协议时先确认再注册。模拟用户名占用，聚焦用户名改填。邮箱被占用时提供带入邮箱登录或找回密码的入口。 | 待迁移 |
-| ACC-030 | 注册成功后登录 | src/renderer-v2/features/auth/AuthFlow.tsx:412 | 创建账号成功后用所填用户名自动登录并核实当前会话。登录失败应告知账号已创建并回到登录页，不重复注册或误报已登录。 | 待迁移 |
-| ACC-031 | 找回密码的站点限制 | src/renderer-v2/features/auth/AuthFlow.tsx:595 | 在星芒版从登录页进入找回密码，带入有效邮箱并按步骤发信。历史版仅引导到历史账号官网，不能调用星芒站重置接口。 | 待迁移 |
-| ACC-032 | 重置邮件解析 | src/renderer-v2/features/auth/state.ts#parseRecoveryCode | 粘贴裸重置码或本站带唯一有效码的重置链接应可继续。异站链接、非网页协议、缺码、重复参数及含空白的码均拒绝。 | 待迁移 |
-| ACC-033 | 设置新密码并登录 | src/renderer-v2/features/auth/AuthFlow.tsx:486 | 用有效重置码取得临时密码，填写两次相同的 8 至 20 位新密码。先以临时密码登录，若需两步验证则完成后再改密，核实会话后才提示成功。 | 待迁移 |
+| ACC-016 | 仅本次运行登录 | electron/realm-account-service.test.ts:1535 | 在无密钥环的 Linux 临时会话模式登录并切换两个账号，应提示仅本次有效并隐藏记住密码，退出程序后重开为未登录。 | 部分实现 |
+| ACC-017 | 验证器二次登录 | electron/realm-account-service.test.ts:192 | 已登录甲时登录需要两步验证的星芒账号乙，验证完成前甲仍可识别且乙未被记住。验证成功才切换到乙，验证流程凭据仅存在内存。 | 部分实现 |
+| ACC-018 | 验证码与备用码 | src/renderer-v2/features/auth/state.ts#parseTwoFactorCode | 输入全角数字、空格和短横线混排的六位数字，应正常识别。长度错误或含字母的验证器代码不可提交，切换备用码后允许非空文本并保留内部字符。 | 部分实现 |
+| ACC-019 | 二次验证到期 | electron/realm-account-service.test.ts:257 | 令待验证流程超过五分钟、服务端返回过期或发起另一轮密码登录，再提交旧验证码均需重新输入密码，不能激活旧账号。 | 部分实现 |
+| ACC-020 | 历史账号二次验证 | src/renderer-v2/features/auth/AuthFlow.tsx:254 | 模拟历史站要求双重验证，客户端引导至对应官网，不显示星芒站验证器表单，也不向星芒站发送验证码。 | 部分实现 |
+| ACC-021 | 注册能力与安全验证 | src/renderer-v2/features/auth/AuthFlow.tsx:388 | 未取得注册状态、关闭注册或关闭密码注册时无法提交。开启人机验证时给出官网注册入口，完成后可回客户端登录。 | 部分实现 |
+| ACC-022 | 注册状态重试 | src/renderer-v2/features/auth/AuthFlow.tsx:171 | 模拟读取注册开关超时，约两秒后自动再读一次，仍失败可手动重读。离线时等待联网，明确不可重试的错误不循环请求。 | 部分实现 |
+| ACC-023 | 注册用户名跟随邮箱 | src/renderer-v2/features/auth/AuthFlow.tsx:353 | 填邮箱后用户名取邮箱前缀，最多 20 个字符。手改用户名后再改邮箱不得覆盖，清空用户名后恢复跟随。 | 部分实现 |
+| ACC-024 | 邮箱拼写提醒 | src/renderer-v2/features/auth/AuthFlow.tsx:372 | 输入可识别的常见邮箱域名拼写错误，离开输入框或首次发送时给出修正建议。可接受建议，也能再次点击坚持用原地址。 | 部分实现 |
+| ACC-025 | 注册字段与邀请码 | src/renderer-v2/features/auth/state.ts#validateRegistration | 分别输入无效邮箱、空用户名、超过 20 位的用户名及不足 8 位或超过 20 位的密码，显示对应字段错误。邀请码可空，可粘贴裸码或含 aff 的邀请链接，缺码链接或超过 32 位的码被拒绝。 | 部分实现 |
+| ACC-026 | 注册验证码开关 | src/renderer-v2/features/auth/AuthFlow.tsx:392 | 关闭邮箱验证后允许无验证码注册，开启时区分还未点获取和已发送但漏填。成功发送后才启动倒计时，发信失败可按原因重试。 | 部分实现 |
+| ACC-027 | 邮件验证码输入 | src/renderer-v2/features/auth/AuthFlow.test.tsx:135 | 粘贴含数字、字母、全角字符或分隔符的验证码及整段邮件文字，六个输入位正确提取代码。填满后修改中间一位不得挤掉末位。 | 部分实现 |
+| ACC-028 | 发送冷却 | src/renderer-v2/features/auth/useCooldown.ts#useCooldown | 发送注册验证码或重置邮件成功后，相应按钮显示 60 秒倒计时，提前重复点击不发信。切出窗口再返回按实际截止时间恢复。 | 部分实现 |
+| ACC-029 | 注册冲突与协议 | src/renderer-v2/features/auth/AuthFlow.tsx:401 | 字段已正确但未勾协议时先确认再注册。模拟用户名占用，聚焦用户名改填。邮箱被占用时提供带入邮箱登录或找回密码的入口。 | 部分实现 |
+| ACC-030 | 注册成功后登录 | src/renderer-v2/features/auth/AuthFlow.tsx:412 | 创建账号成功后用所填用户名自动登录并核实当前会话。登录失败应告知账号已创建并回到登录页，不重复注册或误报已登录。 | 部分实现 |
+| ACC-031 | 找回密码的站点限制 | src/renderer-v2/features/auth/AuthFlow.tsx:595 | 在星芒版从登录页进入找回密码，带入有效邮箱并按步骤发信。历史版仅引导到历史账号官网，不能调用星芒站重置接口。 | 部分实现 |
+| ACC-032 | 重置邮件解析 | src/renderer-v2/features/auth/state.ts#parseRecoveryCode | 粘贴裸重置码或本站带唯一有效码的重置链接应可继续。异站链接、非网页协议、缺码、重复参数及含空白的码均拒绝。 | 部分实现 |
+| ACC-033 | 设置新密码并登录 | src/renderer-v2/features/auth/AuthFlow.tsx:486 | 用有效重置码取得临时密码，填写两次相同的 8 至 20 位新密码。先以临时密码登录，若需两步验证则完成后再改密，核实会话后才提示成功。 | 部分实现 |
 | ACC-034 | 临时密码和复制失败 | src/renderer-v2/features/auth/AuthFlow.tsx:521 | 选择暂不设置新密码，可显示、隐藏、复制临时密码并用它登录。拒绝剪贴板访问时自动选中文本并提示手动复制，登录后提醒及时改密。 | 待迁移 |
 | ACC-035 | 重置后改密失败 | src/renderer-v2/features/auth/AuthFlow.tsx:301 | 模拟改密被明确拒绝和回执丢失。前者按会话状态提供临时密码登录或继续，后者说明结果未知并预填新密码供尝试，不把临时密码记作已确认新密码。 | 待迁移 |
 | ACC-036 | 重置后清理旧密码 | electron/ipc/handlers/account.ts:293 | 用绑定邮箱完成密码重置，清除可证明属于该账号的旧记忆。其他账号、另一站及无法确定归属的记录不变。 | 待迁移 |
@@ -175,24 +175,24 @@
 | ACC-169 | 来源验证异常 | electron/account-source-switch.test.ts:74 | 分别模拟验证时服务临时不可用、余额耗尽、限流和分组无渠道。前三者区分原因并保留已写配置，确认分组无渠道才回滚，不把限流误报为余额不足。 | 待迁移 |
 | ACC-170 | 恢复官方登录 | electron/account-source-switch.test.ts:136 | 从账号密钥切回官方登录不发中转请求。本机无登录记录时提示如何登录，探测失败时保留未知状态，操作中途失败恢复备份。 | 待迁移 |
 | ACC-171 | 连接线路设置 | src/renderer-v2/features/app/RelayRouteSettings.tsx#RelayRouteSettings | 从登录页或设置页打开连接线路，仅展示本包账号的自动、只用线路 1、只用线路 2。保存中禁用重复操作，登录页返回后保留已填表单。 | 待迁移 |
-| ACC-172 | 线路重启生效 | src/renderer-v2/features/app/RelayRouteSettings.tsx#RelayRouteRestartNotice | 更改偏好后显示待重开，当前连接仍沿用启动时选择。点现在重开先提示保存工作，取消可稍后处理，重启确认新偏好生效后移除提示。 | 待迁移 |
-| ACC-173 | 旧线路偏好兼容 | electron/relay-sites.test.ts:363 | 缺少偏好默认自动，旧版保存的 primary 和 direct 分别保留为只用线路 1 和只用线路 2。历史别名可识别旧地址，不作为自动切换候选。 | 待迁移 |
-| ACC-174 | 固定线路 | electron/relay-route-controller.test.ts:168 | 固定任选一条线路并模拟多次连接失败，该站不参与自动探测或自动切换，显示为用户指定。专属接口的既定分流不改变保存的选择。 | 待迁移 |
-| ACC-175 | 自动线路初始值 | electron/relay-route-controller.test.ts:145 | 两站均无可用历史结论时，星芒先用线路 2，历史站先尝试线路 1。历史站未确认可用线路之前，工具配置保持原地址。 | 待迁移 |
-| ACC-176 | 星芒首次连接 | electron/relay-route-controller.test.ts:397 | 新环境首次探测，线路 2 失败且线路 1 可用时立即改用线路 1。两线都在优先等待期内可用时选线路 2，均失败则保留现状并稍后重试。 | 待迁移 |
-| ACC-177 | 历史站首选与旧结论 | electron/relay-route-controller.test.ts:217 | 载入旧版历史站因早期偏好保存的线路 2 记录时重新优先线路 1。若旧记录明确来自线路 1 故障，保留线路 2；星芒站的记录不受影响。 | 待迁移 |
-| ACC-178 | 日常故障切换 | electron/relay-route-controller.test.ts:367 | 已确认首选线路后，常规探测连续三次失败且备用可用才更换，中间成功一次重新计数。两线均失败不切换，单次业务拒绝不触发切线。 | 待迁移 |
-| ACC-179 | 恢复首选线路 | electron/relay-route-controller.test.ts:556 | 备用仍正常时每两分钟检查首选线路，持续十分钟均成功才恢复。中途失败重新计时，备用已故障且首选可用时不等待十分钟。 | 待迁移 |
-| ACC-180 | 网络变化与手动复查 | electron/relay-route-controller.test.ts:1069 | 模拟唤醒或连续换网，等待网络稳定后合并复查两线。手动重新检查也复查两线，当前线路复测确认失效且另一线可用时切换。 | 待迁移 |
-| ACC-181 | 请求中断触发复查 | electron/relay-route-controller.test.ts:695 | 五分钟内首选线路三次无响应或响应中断，即使健康探测正常也检查备用线路。备用不可用不切换，主动取消和普通业务错误不累计。 | 待迁移 |
-| ACC-182 | 只检查在用站点 | electron/relay-route-controller.test.ts:1305 | 仅启用当前安装包所需站点，启动、手动复查和网络恢复都不探测闲置站点。兼容模式后续首次启用其他站点才为它启动检测。 | 待迁移 |
-| ACC-183 | 线路探测有效性 | electron/relay-route-controller.test.ts:1648 | 模拟返回成功 JSON、网页、重定向和错误响应，只有合规成功响应算可达。探测不带登录凭据，不跟随跳转，非 HTTPS 地址直接拒绝。 | 待迁移 |
-| ACC-184 | 线路结论持久化 | electron/relay-route-controller.test.ts:1559 | 换线后重启恢复已确认线路和最近变化原因。损坏或陌生字段不被当作有效结论，旧格式仍可读，慢写入不得覆盖较新的判断。 | 待迁移 |
-| ACC-185 | 读请求备用线路 | electron/relay-line-fetch.test.ts:166 | 自动模式下模拟连接失败、网关页或异常拦截页，符合条件的读取只在同站另一线重试一次。业务服务器明确拒绝时不换线，最终记录实际承载请求的线路。 | 待迁移 |
-| ACC-186 | 慢读和中途断流 | electron/relay-line-fetch.test.ts:489 | 读取迟迟无响应时备用线先给有效结果可结束原请求。备用线只返回网页时保留对原线的等待，已经开始传输后中断不自动重放。 | 待迁移 |
-| ACC-187 | 写请求防重复 | electron/relay-line-fetch.test.ts:215 | 模拟充值、改密、创建密钥和发送邮件。仅确知未送达时允许换线重发，已可能生效、流式请求或已返回部分内容均不能自动重放，发邮件即使用读取形式也按写操作处理。 | 待迁移 |
-| ACC-188 | 线路专属接口 | electron/relay-line-fetch.test.ts:858 | 在自动或固定线路 2 下读取价格表，直接走线路 1。其他被线路 2 明确拦下的接口按站点与路径记忆半小时，到时再尝试，不扩大到其他路径。 | 待迁移 |
-| ACC-189 | 工具与应用线路分离 | electron/system-service-tool-route.test.ts:521 | 模拟星芒账号的工具线路改变且客户端线路未变，设置应分别显示两条实际线路，工具只迁到工具线路。历史账号仍跟随应用线路。 | 待迁移 |
+| ACC-172 | 线路重启生效 | src/renderer-v2/features/app/RelayRouteSettings.tsx#RelayRouteRestartNotice | 更改偏好后显示待重开，当前连接仍沿用启动时选择。点现在重开先提示保存工作，取消可稍后处理，重启确认新偏好生效后移除提示。 | 部分实现 |
+| ACC-173 | 旧线路偏好兼容 | electron/relay-sites.test.ts:363 | 缺少偏好默认自动，旧版保存的 primary 和 direct 分别保留为只用线路 1 和只用线路 2。历史别名可识别旧地址，不作为自动切换候选。 | 部分实现 |
+| ACC-174 | 固定线路 | electron/relay-route-controller.test.ts:168 | 固定任选一条线路并模拟多次连接失败，该站不参与自动探测或自动切换，显示为用户指定。专属接口的既定分流不改变保存的选择。 | 部分实现 |
+| ACC-175 | 自动线路初始值 | electron/relay-route-controller.test.ts:145 | 两站均无可用历史结论时，星芒先用线路 2，历史站先尝试线路 1。历史站未确认可用线路之前，工具配置保持原地址。 | 部分实现 |
+| ACC-176 | 星芒首次连接 | electron/relay-route-controller.test.ts:397 | 新环境首次探测，线路 2 失败且线路 1 可用时立即改用线路 1。两线都在优先等待期内可用时选线路 2，均失败则保留现状并稍后重试。 | 部分实现 |
+| ACC-177 | 历史站首选与旧结论 | electron/relay-route-controller.test.ts:217 | 载入旧版历史站因早期偏好保存的线路 2 记录时重新优先线路 1。若旧记录明确来自线路 1 故障，保留线路 2；星芒站的记录不受影响。 | 部分实现 |
+| ACC-178 | 日常故障切换 | electron/relay-route-controller.test.ts:367 | 已确认首选线路后，常规探测连续三次失败且备用可用才更换，中间成功一次重新计数。两线均失败不切换，单次业务拒绝不触发切线。 | 部分实现 |
+| ACC-179 | 恢复首选线路 | electron/relay-route-controller.test.ts:556 | 备用仍正常时每两分钟检查首选线路，持续十分钟均成功才恢复。中途失败重新计时，备用已故障且首选可用时不等待十分钟。 | 部分实现 |
+| ACC-180 | 网络变化与手动复查 | electron/relay-route-controller.test.ts:1069 | 模拟唤醒或连续换网，等待网络稳定后合并复查两线。手动重新检查也复查两线，当前线路复测确认失效且另一线可用时切换。 | 部分实现 |
+| ACC-181 | 请求中断触发复查 | electron/relay-route-controller.test.ts:695 | 五分钟内首选线路三次无响应或响应中断，即使健康探测正常也检查备用线路。备用不可用不切换，主动取消和普通业务错误不累计。 | 部分实现 |
+| ACC-182 | 只检查在用站点 | electron/relay-route-controller.test.ts:1305 | 仅启用当前安装包所需站点，启动、手动复查和网络恢复都不探测闲置站点。兼容模式后续首次启用其他站点才为它启动检测。 | 部分实现 |
+| ACC-183 | 线路探测有效性 | electron/relay-route-controller.test.ts:1648 | 模拟返回成功 JSON、网页、重定向和错误响应，只有合规成功响应算可达。探测不带登录凭据，不跟随跳转，非 HTTPS 地址直接拒绝。 | 部分实现 |
+| ACC-184 | 线路结论持久化 | electron/relay-route-controller.test.ts:1559 | 换线后重启恢复已确认线路和最近变化原因。损坏或陌生字段不被当作有效结论，旧格式仍可读，慢写入不得覆盖较新的判断。 | 部分实现 |
+| ACC-185 | 读请求备用线路 | electron/relay-line-fetch.test.ts:166 | 自动模式下模拟连接失败、网关页或异常拦截页，符合条件的读取只在同站另一线重试一次。业务服务器明确拒绝时不换线，最终记录实际承载请求的线路。 | 部分实现 |
+| ACC-186 | 慢读和中途断流 | electron/relay-line-fetch.test.ts:489 | 读取迟迟无响应时备用线先给有效结果可结束原请求。备用线只返回网页时保留对原线的等待，已经开始传输后中断不自动重放。 | 部分实现 |
+| ACC-187 | 写请求防重复 | electron/relay-line-fetch.test.ts:215 | 模拟充值、改密、创建密钥和发送邮件。仅确知未送达时允许换线重发，已可能生效、流式请求或已返回部分内容均不能自动重放，发邮件即使用读取形式也按写操作处理。 | 部分实现 |
+| ACC-188 | 线路专属接口 | electron/relay-line-fetch.test.ts:858 | 在自动或固定线路 2 下读取价格表，直接走线路 1。其他被线路 2 明确拦下的接口按站点与路径记忆半小时，到时再尝试，不扩大到其他路径。 | 部分实现 |
+| ACC-189 | 工具与应用线路分离 | electron/system-service-tool-route.test.ts:521 | 模拟星芒账号的工具线路改变且客户端线路未变，设置应分别显示两条实际线路，工具只迁到工具线路。历史账号仍跟随应用线路。 | 部分实现 |
 | ACC-190 | 工具首次探测 | electron/tool-route-controller.test.ts:232 | 新安装时工具首选线路 2 首次失败且线路 1 可达，即可退到线路 1。已有结论时按三次失败判定，缓慢但持续传输的探测不算断线。 | 待迁移 |
 | ACC-191 | 工具线路恢复等待 | electron/tool-route-controller.test.ts:504 | 近七日故障次数依次为零或一次、两次、三次、四次以上时，恢复等待期依次为零、一小时、六小时和二十四小时。重启保留剩余时间，常规恢复需每两分钟连续六次通过。 | 待迁移 |
 | ACC-192 | 服务切换期 | electron/tool-route-controller.test.ts:395 | 模拟服务状态提示正在切换，首个故障起等待五分钟。期间恢复则不迁移，仍失败时只切到可用备用线，两线都不可用时提示故障而非一直显示切换中。 | 待迁移 |

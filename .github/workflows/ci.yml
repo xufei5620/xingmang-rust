@@ -33,6 +33,7 @@ jobs:
           -p xingmang-canvas-core -p xingmang-legacy-import
           -p xingmang-storage -p xingmang-tool-planner
           -p xingmang-media -p xingmang-parity -p xingmang-flow
+          -p xingmang-account-core -p xingmang-route-policy
 
   windows:
     runs-on: windows-2025

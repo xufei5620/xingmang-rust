@@ -88,7 +88,7 @@
 | CNV-068 | 空画布 | canvas-v2/src/editor/canvas-empty-guide.test.ts:23 | 打开无节点项目，显示开始指引和操作入口，首次添加成功后退场。 | 待实机 |
 | CNV-069 | 选择与平移 | canvas-v2/src/App.tsx:9386 | 左键框选覆盖部分即可选中，Shift 叠选，中键、右键、滚动或空格按住拖动平移，双击不额外缩放。 | 部分实现 |
 | CNV-070 | 点选与拖动 | canvas-v2/src/App.tsx:9398 | 选中的节点与边浮到前面，点击输入框时不足三像素的抖动不拖走节点。 | 部分实现 |
-| CNV-071 | 状态栏 | canvas-v2/src/App.tsx:9641 | 依次选择节点、清空选择、改变缩放和上游内容，核对选中数、节点边数、缩放、待更新数及媒体连接状态。 | 待迁移 |
+| CNV-071 | 状态栏 | canvas-v2/src/App.tsx:9641 | 依次选择节点、清空选择、改变缩放和上游内容，核对选中数、节点边数、缩放、待更新数及媒体连接状态。 | 部分实现 |
 | CNV-072 | 专注模式 | canvas-v2/src/App.tsx:9189 | 切换专注模式隐藏再恢复侧栏，节点位置和视口中心保持不变。 | 待迁移 |
 | CNV-073 | 适配和聚焦 | canvas-v2/src/editor/viewport-restoration-app.test.ts:27 | 分别适配全部、切换总览和聚焦选区，节点操作区不被固定面板遮挡，空选区不可聚焦。 | 部分实现 |
 | CNV-074 | 视口恢复 | canvas-v2/src/editor/viewport-restoration-app.test.ts:76 | 打开项目后尚未完成视口恢复时手动平移或缩放，迟到的恢复不得抢回视图。 | 待迁移 |
@@ -98,18 +98,18 @@
 | CNV-078 | 连线和吸附偏好 | canvas-v2/src/persistence/canvas-view-controls.test.ts:6 | 旧项目默认显示连线并开启吸附，改动只影响当前项目视图，偏好存储失败仍可编辑。 | 待迁移 |
 | CNV-079 | 节点库折叠 | canvas-v2/src/persistence/canvas-ui-preferences.v2.test.ts:61 | 重开项目时节点库从收起状态开始，损坏或未知版本的偏好回退到可用状态。 | 待迁移 |
 | CNV-080 | 窄窗布局 | canvas-v2/src/editor/narrow-library-app.test.ts:78 | 缩窄窗口并打开侧面板，节点库让出空间，再点节点库标签时收起挤占空间的面板，宽窗允许并存。 | 待迁移 |
-| CNV-081 | 导航快捷键 | canvas-v2/src/editor/shortcuts.ts:43 | 单按 A 开关素材库，单按 Z 切换概览，Ctrl 或 Command 加 F 查找，加 K 快速插入。 | 待迁移 |
-| CNV-082 | 编辑快捷键 | canvas-v2/src/editor/shortcuts.ts:47 | 用 Ctrl 或 Command 加 A、C、V、D 全选、复制、粘贴、生成副本，加 Z 撤销，加 Shift 和 Z 重做，Delete 或退格删除选中项。 | 待迁移 |
-| CNV-083 | 文件与运行快捷键 | canvas-v2/src/editor/shortcuts.ts:53 | 用 Ctrl 或 Command 加 S、O、回车、G、Shift 加 G、L 分别保存、打开、运行、分组、解组、布局。 | 待迁移 |
+| CNV-081 | 导航快捷键 | canvas-v2/src/editor/shortcuts.ts:43 | 单按 A 开关素材库，单按 Z 切换概览，Ctrl 或 Command 加 F 查找，加 K 快速插入。 | 部分实现 |
+| CNV-082 | 编辑快捷键 | canvas-v2/src/editor/shortcuts.ts:47 | 用 Ctrl 或 Command 加 A、C、V、D 全选、复制、粘贴、生成副本，加 Z 撤销，加 Shift 和 Z 重做，Delete 或退格删除选中项。 | 部分实现 |
+| CNV-083 | 文件与运行快捷键 | canvas-v2/src/editor/shortcuts.ts:53 | 用 Ctrl 或 Command 加 S、O、回车、G、Shift 加 G、L 分别保存、打开、运行、分组、解组、布局。 | 部分实现 |
 | CNV-084 | 键盘帮助 | canvas-v2/src/editor/shortcut-help.test.ts:6 | 检查帮助同时覆盖 Windows 和 macOS，输入法组合、编辑框和模态对话框内不触发画布命令。 | 部分实现 |
-| CNV-085 | 查找排序 | canvas-v2/src/editor/node-search.v2.test.ts:17 | 按名称、提示词和模型查找，名称前缀优先，同一节点只列一次，提示词显示命中片段，空查询不列出全部。 | 待迁移 |
-| CNV-086 | 长列表导航 | canvas-v2/src/components/canvas-palette-results.test.ts:53 | 查找和快速插入各构造 124 个匹配项，用翻页、首尾键、回车能到达最后一项，删除后不激活旧结果。 | 待迁移 |
-| CNV-087 | 快速添加 | canvas-v2/src/editor/quick-node-placement-app.test.ts:75 | 在空白处双击或从工具栏连续添加节点，空闲落点保持原位，被占用时避让已有图片、嵌套子节点和锁定组。 | 待迁移 |
+| CNV-085 | 查找排序 | canvas-v2/src/editor/node-search.v2.test.ts:17 | 按名称、提示词和模型查找，名称前缀优先，同一节点只列一次，提示词显示命中片段，空查询不列出全部。 | 部分实现 |
+| CNV-086 | 长列表导航 | canvas-v2/src/components/canvas-palette-results.test.ts:53 | 查找和快速插入各构造 124 个匹配项，用翻页、首尾键、回车能到达最后一项，删除后不激活旧结果。 | 部分实现 |
+| CNV-087 | 快速添加 | canvas-v2/src/editor/quick-node-placement-app.test.ts:75 | 在空白处双击或从工具栏连续添加节点，空闲落点保持原位，被占用时避让已有图片、嵌套子节点和锁定组。 | 部分实现 |
 | CNV-088 | 新节点定位 | canvas-v2/src/editor/node-focus.test.ts:19 | 新增高节点时可见底部操作区，已可见时不移动视图，用户自行导航或删除节点后取消迟到的定位。 | 待迁移 |
 | CNV-089 | 右键目标 | canvas-v2/src/editor/context-menu-scope.test.ts:12 | 右键未选节点只操作该节点，在多选内打开菜单则维持当时多选范围。 | 待迁移 |
 | CNV-090 | 上下文命令 | canvas-v2/src/editor/context-menu.v2.test.ts:30 | 根据可运行、已锁定、已禁用及是否包含组切换命令，不能执行的节点不提供运行。 | 待迁移 |
 | CNV-091 | 菜单焦点 | canvas-v2/src/components/CanvasContextMenu.test.ts:90 | 用方向键只走可见项，Esc 关闭并归还焦点，Tab 与外部点击不抢焦点，禁用项不触发动作。 | 待迁移 |
-| CNV-092 | 选区工具栏 | canvas-v2/src/components/selection-toolbar-model.test.ts:21 | 展开两组操作，当前不可用项说明原因，锁定及运行状态与选区一致，窄屏或屏幕底部仍可操作。 | 待迁移 |
+| CNV-092 | 选区工具栏 | canvas-v2/src/components/selection-toolbar-model.test.ts:21 | 展开两组操作，当前不可用项说明原因，锁定及运行状态与选区一致，窄屏或屏幕底部仍可操作。 | 部分实现 |
 | CNV-093 | 资源树 | canvas-v2/src/components/resource-tree-model.test.ts:17 | 浏览嵌套组、折叠、按名称或编号搜索，搜索期间临时展开匹配项的祖先，范围选择不含隐藏子项。 | 待迁移 |
 | CNV-094 | 树上编辑 | canvas-v2/src/components/resource-tree-model.test.ts:120 | 从资源树重命名、锁定和成组，每次操作可单步撤销和重做，保留既有组配置。 | 待迁移 |
 | CNV-095 | 树菜单目标 | canvas-v2/src/components/ResourceTreeMenu.test.ts:41 | 已在画布选中甲时打开乙的行菜单，命令仅作用于乙，筛选隐藏乙时关闭菜单，焦点在树时不误删甲。 | 待迁移 |
@@ -125,19 +125,19 @@
 | CNV-100 | 嵌套分组 | canvas-v2/src/editor/grouping.v2.test.ts:29 | 组内再次成组仍保持位置，包含父子循环、缺失父组或超深层级的请求不得写入。 | 待迁移 |
 | CNV-101 | 组标题与边界 | canvas-v2/src/editor/grouping-layout.test.ts:28 | 嵌套成组时为标题留空间并逐级扩展祖先，其他子节点位置不变，祖先锁定导致无法扩展时不改任何节点。 | 待迁移 |
 | CNV-102 | 整理组内内容 | canvas-v2/src/editor/organize-groups.test.ts:49 | 选中组后从内向外按实际高度整理，扩张时避让邻居，无选区时整理全部组，锁定节点冲突则整体拒绝。 | 待迁移 |
-| CNV-103 | 跨组对齐 | canvas-v2/src/editor/selection-layout.test.ts:43 | 选择根节点与组内节点，分别向左右、上下及两个轴的中心对齐，按真实尺寸定位，未选节点不变。 | 待迁移 |
-| CNV-104 | 等距分布 | canvas-v2/src/editor/selection-layout.test.ts:72 | 选择三个以上不同大小节点，按横向和纵向分布使间距一致，锁定节点及锁定祖先固定，一步撤销恢复全部几何。 | 待迁移 |
+| CNV-103 | 跨组对齐 | canvas-v2/src/editor/selection-layout.test.ts:43 | 选择根节点与组内节点，分别向左右、上下及两个轴的中心对齐，按真实尺寸定位，未选节点不变。 | 部分实现 |
+| CNV-104 | 等距分布 | canvas-v2/src/editor/selection-layout.test.ts:72 | 选择三个以上不同大小节点，按横向和纵向分布使间距一致，锁定节点及锁定祖先固定，一步撤销恢复全部几何。 | 部分实现 |
 | CNV-105 | 自动布局 | canvas-v2/src/editor/auto-layout.v2.test.ts:14 | 对有分支的图重复整理，依赖从左到右且结果稳定，其他父级和锁定节点不移动。 | 待迁移 |
 | CNV-106 | 横纵排列 | canvas-v2/src/editor/group-selection-regression.test.ts:57 | 分别执行水平排列、垂直排列和智能布局，含锁定子项的组不被整体移走。 | 待迁移 |
 | CNV-107 | 对齐辅助线 | canvas-v2/src/editor/snap-guides.v2.test.ts:27 | 拖近多个节点时两轴分别吸附最近边缘或中心，辅助线只跨对应节点，远离阈值或关闭吸附后自由定位。 | 待迁移 |
 | CNV-108 | 吸附落点 | canvas-v2/src/editor/drag-snap.v2.test.ts:29 | 松手后保存的坐标与最后吸附位置一致，同时拖多节点时相对间距不被单点吸附破坏。 | 待迁移 |
-| CNV-109 | 拖动复制 | canvas-v2/src/editor/alt-drag.v2.test.ts:36 | Alt 拖动复制选区和内部边，Shift 加 Alt 拖动还保留外部输入，两者都不复制外部输出。 | 待迁移 |
+| CNV-109 | 拖动复制 | canvas-v2/src/editor/alt-drag.v2.test.ts:36 | Alt 拖动复制选区和内部边，Shift 加 Alt 拖动还保留外部输入，两者都不复制外部输出。 | 部分实现 |
 | CNV-110 | 复制组 | canvas-v2/src/editor/alt-drag.v2.test.ts:52 | 复制组时递归复制后代并重映射父级，只复制局部子节点时留在原组。 | 待迁移 |
-| CNV-111 | 选区复制 | canvas-v2/src/editor/clipboard.v2.test.ts:22 | 粘贴后节点和边均有新编号，仅保留内部连线，只偏移顶层节点，源选区与原相对位置不变。 | 待迁移 |
-| CNV-112 | 粘贴校验 | canvas-v2/src/editor/clipboard.test.ts:14 | 对缺父级、非法端口、重复边、超限内容和未知可执行节点整批拒绝，不插入残缺节点。 | 待迁移 |
-| CNV-113 | 复制结果 | canvas-v2/src/editor/clipboard.test.ts:33 | 副本保留可用素材、已选结果和候选顺序，剥离运行中的尝试、远程任务标识和凭据。 | 待迁移 |
-| CNV-114 | 跨项目粘贴 | canvas-v2/src/App.tsx:6255 | 同一桌面工作区复制的选区可在切换项目后用系统粘贴事件还原，无法核对的外来私有素材或固定来源整批拒绝并提示创建副本。 | 待迁移 |
-| CNV-115 | 文本剪贴板 | canvas-v2/src/editor/clipboard-transport.test.ts:30 | 在输入框、有文本选择或模态框时仅处理普通文本，桌面不显示主动读剪贴板的菜单项。 | 待迁移 |
+| CNV-111 | 选区复制 | canvas-v2/src/editor/clipboard.v2.test.ts:22 | 粘贴后节点和边均有新编号，仅保留内部连线，只偏移顶层节点，源选区与原相对位置不变。 | 部分实现 |
+| CNV-112 | 粘贴校验 | canvas-v2/src/editor/clipboard.test.ts:14 | 对缺父级、非法端口、重复边、超限内容和未知可执行节点整批拒绝，不插入残缺节点。 | 部分实现 |
+| CNV-113 | 复制结果 | canvas-v2/src/editor/clipboard.test.ts:33 | 副本保留可用素材、已选结果和候选顺序，剥离运行中的尝试、远程任务标识和凭据。 | 部分实现 |
+| CNV-114 | 跨项目粘贴 | canvas-v2/src/App.tsx:6255 | 同一桌面工作区复制的选区可在切换项目后用系统粘贴事件还原，无法核对的外来私有素材或固定来源整批拒绝并提示创建副本。 | 部分实现 |
+| CNV-115 | 文本剪贴板 | canvas-v2/src/editor/clipboard-transport.test.ts:30 | 在输入框、有文本选择或模态框时仅处理普通文本，桌面不显示主动读剪贴板的菜单项。 | 部分实现 |
 | CNV-116 | 缺失上游 | canvas-v2/src/editor/copied-inputs.test.ts:21 | 只复制中间节点和下游，保留历史结果并标记待更新，复制完整依赖链则保留有效状态。 | 待迁移 |
 | CNV-117 | 端口类型 | canvas-v2/src/ports.v2.test.ts:46 | 从输出端连接同类型输入应成功，未声明端口或类型不匹配时拒绝，旧文本及图像别名仍能连接。 | 待迁移 |
 | CNV-118 | 多输入端口 | canvas-v2/src/ports.v2.test.ts:57 | 图像编辑允许多图引用，已有输入仍能反向接入，视频和音频不得连入图像编辑。 | 待迁移 |
